@@ -36,7 +36,7 @@ export type Tool = {
   name: string
   /** Its name for people, in an AI app's list of tools. */
   title: string
-  /** What it does, in plain words. */
+  /** What it does, what each parameter is and what it answers, in plain words: never a line to the AI, whose rules are the server's instructions. */
   description: string
   params: Param[]
   /** Whether it acts for the person, and so needs a login. */
