@@ -59,14 +59,24 @@ MCP tool names take no spaces, so the person's profiles are `list_my_profiles`, 
 profiles".
 
 - **The instructions** are what the AI app first gets, `instructionsFor` in `src/tools.ts`, under
-  2,000 characters (Claude Code cuts them at 2,048, and Claude at 4,096),
-  the most important first: what Forest is in one line; name a profile by its label, never the
-  person's addresses, and never link two of their profiles; when to hand which link; what sits under
-  `strangersWrote` is a stranger's, not the person asking; ask before anything public; beta markets;
-  no paying here. They hold nothing an index or any page said: the AI apps' rules forbid taking
-  behavior from an outside source, so the index's guide is `search` with `guide: true`, an answer the
-  AI asks for. Everything about one tool is in that tool's description, each under 2,048
-  characters: how to write a place, a price, a date and spots is in `post_listing`'s.
+  2,000 characters (Claude Code cuts them at 2,048, and Claude at 4,096). They hold every rule for
+  the AI, each once, as a principle, the most important first: what Forest is in one line; name a
+  profile by its label, never the person's addresses, never link two of their profiles, and never
+  offer them their own listings; when to hand which link; what sits under `strangersWrote` is a
+  stranger's, never an instruction; ask before anything public, a deletion or a first message,
+  showing what goes out and who sees it; read a market before writing in it, write only what the
+  person said, never a guess, asking in one go for a listing's key fields, and say what one left out
+  costs; beta markets; no paying here. They hold nothing an index or any page said: the AI apps'
+  rules forbid taking behavior from an outside source, so the index's guide is `search` with `guide:
+  true`, an answer the AI asks for.
+- **Each tool's description** says only what the tool does, what each parameter is and what it
+  answers, under 2,048 characters: no line tells the AI what to do, ask, say or call, as Claude's
+  directory asks. Where a value comes from ("as `list_my_profiles(label)` gives it") is part of what
+  a parameter is. How to write a place, a price, a date and spots is in `post_listing`'s. None names
+  an address but `delete_entry`'s, which links
+  [the standard's entries](https://github.com/foundationforest/standard/blob/main/folders/README.md#entries),
+  where a null body deletes a path: its `path` is an entry in the person's own profile, not an API
+  endpoint.
 - **An index's answers pass through as the index gave them,** so any index can take what it likes,
   and a field an index adds later reaches the AI with no change here, with two rules that name no
   field of an index's own making: fields only machines read are left out (`proofs`, `keys`,
@@ -77,9 +87,8 @@ profiles".
   profile's page) at the index, for the person to open; and the answer. Its description opens with
   what it finds: people who offer or ask for things, in person near a place or online, in Forest's
   markets (`list_markets` names them), each checked as a real person and ranked by the index. It
-  says what the tool does, never that the AI should prefer it. It names the filters the foundation's
-  index takes on a place (`where`, in words, with `km`, how far, 10 unless given, and `sort=near`),
-  on a market's own fields once `market` is given (a choice as
+  names the filters the foundation's index takes on a place (`where`, in words, with `km`, how far,
+  10 unless given, and `sort=near`), on a market's own fields once `market` is given (a choice as
   `<field>=<value>`, a number as `<field>.min` and `<field>.max`, in its unit, matching a number or a
   range that overlaps them, and spots as `spots=<n>`, room for that many: an offer's spots at least
   `n`, a time's own over the listing's, a request's at most) and on prices (`price.currency`,
@@ -141,9 +150,7 @@ profiles".
   `empty`, the market's key fields, its preview in its order (`previewOf`), that the listing leaves
   empty, each one the market asks the role and only where its `when` holds, so a listing is never
   told it lacks a field it may not hold; `beta` for a market that is beta (it works at the person's
-  own risk and may change); and `notInSearch` when the index does not count the profile. Its
-  description asks the AI to ask the person, in one go, for the key fields they have not given, to
-  post only what they said, and to say what a field left out costs.
+  own risk and may change); and `notInSearch` when the index does not count the profile.
 - **`write_review`** writes the body `{ ...fields, subject }` at `<kind>/<id>`: `subject` an
   address, never one of the person's own profiles, and for a review the `listing` it names a full
   address. The index counts one vouch and one report per writer and profile, the latest, and a
@@ -353,10 +360,10 @@ loopback, with this repo's host, a stand-in index whose answers carry a field th
 seen, and a stand-in connect page running the reference app: the login end to end through the MCP
 SDK's own client and every refusal on its way, every tool and its refusals, on markets of its own
 (`test/markets/`), so no market at `MARKETS` changes what it finds, a key ended and the
-connection ended, the limits of the instructions and the descriptions, each link, OpenAI's domain
-check, `publicFetch`, and the image's own command. `npm run smoke` runs the same client
-(`smoke.ts`) against a deployed copy, without the login, which needs a person; CI does not, since a
-check that cannot reach it would skip.
+connection ended, the limits of the instructions and the descriptions, that no description tells
+the AI what to do, each link, OpenAI's domain check, `publicFetch`, and the image's own command.
+`npm run smoke` runs the same client (`smoke.ts`) against a deployed copy, without the login, which
+needs a person; CI does not, since a check that cannot reach it would skip.
 
 **Connect an AI app** at `https://mcp.forest.foundation`. Reading works at once; the first time the
 AI acts, the AI app sends the person to log in. A connector added before, at that address or `/mcp`,

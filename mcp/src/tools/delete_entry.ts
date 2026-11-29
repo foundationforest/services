@@ -10,10 +10,10 @@ import type { Args, Ctx, Param } from '../params.ts'
 export const name = 'delete_entry'
 export const title = 'Delete a listing, review, vouch or report'
 export const description =
-  "Delete one of the person's listings, reviews, vouches or reports, in the profile named by label. Ask the person first: it cannot be undone. path is listing/<id>, review/<id>, vouch/<id> or report/<id>, as list_my_profiles(label) gives them (a listing's id, a written entry's path). Needs the person's login."
+  "Deletes one of the person's own listings, reviews, vouches or reports, in their profile named by label. path names an entry in that profile's folder, not an API endpoint: listing/<id>, review/<id>, vouch/<id> or report/<id>, as list_my_profiles(label) gives it (a listing's id, a written entry's path). The entry is written again with a null body, which deletes its path (Forest's standard: https://github.com/foundationforest/standard/blob/main/folders/README.md#entries). It cannot be undone. Answers the path deleted. Needs the person's login."
 export const params: Param[] = [
   { name: 'label', type: 'string', required: true, description: "The person's profile, by its label: <market>/<role>, such as tutoring/tutor." },
-  { name: 'path', type: 'string', required: true, description: 'listing/<id>, review/<id>, vouch/<id> or report/<id>.' },
+  { name: 'path', type: 'string', required: true, description: "An entry in the person's own profile, by its path: listing/<id>, review/<id>, vouch/<id> or report/<id>, as list_my_profiles(label) gives it. Not an API endpoint." },
 ]
 export const login = true
 export const annotations = { readOnlyHint: false, destructiveHint: true, openWorldHint: true }
