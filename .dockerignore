@@ -8,8 +8,8 @@ markets/
 e2e/
 host/data
 index/data
+index/places.sqlite*
 mcp/data
-places/data
 verifier/data
 verifier/models
 verifier/test/faces

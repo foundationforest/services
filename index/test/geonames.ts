@@ -1,7 +1,7 @@
-// A small world for the tests, in the sources' own formats, served on loopback as the real sources
-// serve them: GeoNames' files (two of them zipped) and three states' postal areas, each area a
-// square, so every centre and size is worked out by hand. Every colonia's point in the postal file
-// is 0, 0, which the build must never use.
+// A small world for the place file's tests, in GeoNames' own formats, served on loopback as
+// GeoNames serves them: its four files, cities500 zipped. Towns and city sections on every
+// continent, other names in several languages and scripts, namesakes of one band, a place no longer
+// there, places across 180 degrees, and nine villages at one point.
 
 import { createServer, type Server } from 'node:http'
 import { mkdtempSync } from 'node:fs'
@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { zipSync } from 'fflate'
 
-import { build, type Check } from '../scripts/build.ts'
+import { build, type Check } from '../scripts/places.ts'
 
 const tsv = (lines: Array<Array<string | number>>) => lines.map((r) => r.join('\t')).join('\n') + '\n'
 
@@ -40,12 +40,19 @@ export const CITIES = tsv([
   city(17, 'La Romana', 18.42733, -68.97285, 'PPLA', 'DO', '12', '', 208437),
   city(18, 'Tokyo', 35.6895, 139.69171, 'PPLC', 'JP', '40', '', 9733276, 'Tokio,東京,東京都'),
   city(19, 'Shibuya', 35.6589, 139.70665, 'PPLX', 'JP', '40', '', 230609),
+  // Names whose script has vowel signs, which the text search would split a word at, and accents
+  // that are not Latin.
+  city(25, 'Dhaka', 23.7104, 90.40744, 'PPLC', 'BD', '81', '', 10356500, 'Dacca,ঢাকা'),
+  city(26, 'Bangkok', 13.75398, 100.50144, 'PPLC', 'TH', '40', '', 5104476, 'Krung Thep,กรุงเทพมหานคร'),
+  city(27, 'Athens', 37.98376, 23.72784, 'PPLC', 'GR', 'ESYE31', '', 664046, 'Atene,Αθήνα'),
   // Two of one band, the whole name typed, one by its own name and one by another.
   city(20, 'Aldea', 16.2, -93.1, 'PPL', 'MX', '05', '107', 600),
   city(21, 'Pueblo', 16.3, -93.2, 'PPL', 'MX', '05', '107', 700, 'Aldea'),
   // A section with no place within 30 km but sections, and a town with no state.
   city(22, 'Barrio Solo', -17.3, 178.4, 'PPLX', 'FJ', '03', '', 900),
   city(23, 'Levuka', -17.68, 178.83, 'PPL', 'FJ', '', '', 1100),
+  // Nine villages at one point, of one size.
+  ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => city(30 + n, `Pinar ${n}`, -29.9, 28.4, 'PPL', 'LS', '', '', 600)),
 ])
 export const ADMIN1 = tsv([
   ['MX.19', 'Nuevo León', 'Nuevo Leon', 3522542],
@@ -59,6 +66,9 @@ export const ADMIN1 = tsv([
   ['IT.07', 'Lazio', 'Lazio', 3174976],
   ['DO.12', 'La Romana', 'La Romana', 3500956],
   ['JP.40', 'Tokyo', 'Tokyo', 1850144],
+  ['BD.81', 'Dhaka Division', 'Dhaka Division', 1337179],
+  ['TH.40', 'Bangkok', 'Bangkok', 1609348],
+  ['GR.ESYE31', 'Attica', 'Attica', 6692632],
 ])
 export const ADMIN2 = tsv([
   ['MX.19.039', 'Monterrey', 'Monterrey', 1],
@@ -81,54 +91,20 @@ export const COUNTRIES = '# GeoNames country info\n#ISO\tISO3\tISO-Numeric\tfips
   ['DO', 'DOM', 214, 'DR', 'Dominican Republic'],
   ['JP', 'JPN', 392, 'JA', 'Japan'],
   ['LS', 'LSO', 426, 'LT', 'Lesotho'],
+  ['BD', 'BGD', 50, 'BG', 'Bangladesh'],
+  ['TH', 'THA', 764, 'TH', 'Thailand'],
+  ['GR', 'GRC', 300, 'GR', 'Greece'],
 ])
 
-/** A postal-file line: its point is always 0, 0. */
-const colonia = (code: string, name: string, state: string, municipio: string) => ['MX', code, name, state, '00', municipio, '000', municipio, '00', '0.0', '0.0', 1]
-export const POSTAL = tsv([
-  colonia('66220', 'Del Valle', 'Nuevo León', 'San Pedro Garza García'),
-  colonia('66220', 'Jardines Del Valle', 'Nuevo León', 'San Pedro Garza García'),
-  colonia('66220', 'Del Valle', 'Nuevo León', 'San Pedro Garza García'),
-  colonia('66050', 'Del Valle', 'Nuevo León', 'General Escobedo'),
-  colonia('03100', 'Del Valle', 'Distrito Federal', 'Benito Juárez'),
-  colonia('25000', 'Centro', 'Coahuila de Zaragoza', 'Saltillo'),
-  colonia('99999', 'Sin Área', 'Nuevo León', 'Monterrey'),
-  ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => colonia('64000', `Lomas ${n}`, 'Nuevo León', 'Monterrey')),
-])
+export type Sources = { geonames: string; asked: string[]; busy: Set<string>; close(): Promise<void> }
 
-/** A square ring of side `side` degrees round a centre, counterclockwise unless asked. */
-export function square(lat: number, lon: number, side: number, clockwise = false): number[][] {
-  const h = side / 2
-  const ring = [[lon - h, lat - h], [lon + h, lat - h], [lon + h, lat + h], [lon - h, lat + h], [lon - h, lat - h]]
-  return clockwise ? ring.reverse() : ring
-}
-const feature = (code: number | string, type: 'Polygon' | 'MultiPolygon', coordinates: unknown) => ({ type: 'Feature', properties: { d_codigo: code }, geometry: { type, coordinates } })
-export const STATES = {
-  '19-NL': [
-    feature(66220, 'Polygon', [square(25.658, -100.3719, 0.02)]),
-    feature(66050, 'Polygon', [square(25.8035, -100.3181, 0.02)]),
-    feature(64000, 'Polygon', [square(25.67, -100.31, 0.01)]),
-  ],
-  // 03100, as the copy gives it: a number. An area with a hole in its north-east quarter.
-  '09-Cdmx': [feature(3100, 'Polygon', [square(19.38, -99.16, 0.04), square(19.39, -99.15, 0.02)])],
-  // 25000 in two features: two squares, and a third whose ring runs clockwise.
-  '05-Coah': [
-    feature(25000, 'MultiPolygon', [[square(25.42, -101.0, 0.01)], [square(25.42, -100.98, 0.01)]]),
-    feature('25000', 'Polygon', [square(25.44, -101.0, 0.01, true)]),
-  ],
-}
-
-export type Sources = { geonames: string; correos: string; asked: string[]; busy: Set<string>; close(): Promise<void> }
-
-/** The sources on loopback. A path in `busy` answers 429 once, with Retry-After: 0. */
+/** GeoNames on loopback. A path in `busy` answers 429 once, with Retry-After: 0. */
 export async function serveSources(): Promise<Sources> {
   const files: Record<string, Uint8Array> = {
     '/geonames/dump/countryInfo.txt': new TextEncoder().encode(COUNTRIES),
     '/geonames/dump/admin1CodesASCII.txt': new TextEncoder().encode(ADMIN1),
     '/geonames/dump/admin2Codes.txt': new TextEncoder().encode(ADMIN2),
     '/geonames/dump/cities500.zip': zipSync({ 'cities500.txt': new TextEncoder().encode(CITIES) }),
-    '/geonames/zip/MX.zip': zipSync({ 'MX.txt': new TextEncoder().encode(POSTAL), 'readme.txt': new TextEncoder().encode('GeoNames postal codes\n') }),
-    ...Object.fromEntries(Object.entries(STATES).map(([s, features]) => [`/correos/${s}.geojson`, new TextEncoder().encode(JSON.stringify({ type: 'FeatureCollection', features }))])),
   }
   const asked: string[] = []
   const busy = new Set<string>()
@@ -145,12 +121,12 @@ export async function serveSources(): Promise<Sources> {
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
-  return { geonames: `${base}/geonames`, correos: `${base}/correos`, asked, busy, close: () => new Promise((resolve) => server.close(() => resolve())) }
+  return { geonames: `${base}/geonames`, asked, busy, close: () => new Promise((resolve) => server.close(() => resolve())) }
 }
 
-export const tmp = () => mkdtempSync(join(tmpdir(), 'places-'))
+export const tmp = () => mkdtempSync(join(tmpdir(), 'index-places-'))
 
-/** The small world's file, built in a new directory. */
+/** The small world's place file, built in a new directory. */
 export async function buildFixture(sources: Sources, o: { dir?: string; checks?: Check[]; log?: (line: string) => void } = {}) {
-  return build({ dir: o.dir ?? tmp(), sources: { geonames: sources.geonames, correos: sources.correos }, states: Object.keys(STATES), checks: o.checks, log: o.log })
+  return build({ dir: o.dir ?? tmp(), sources: { geonames: sources.geonames }, checks: o.checks, log: o.log })
 }

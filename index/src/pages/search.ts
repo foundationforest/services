@@ -5,16 +5,16 @@
 //
 //   q            words in the listing, each a word's start, all of them (FTS5)
 //   market, role only that market, only listings by that role
-//   where        words for a place, such as a town's name: places' first place found for them
-//                (../places.ts) is the place, as if near and near.name gave it; nothing found, no
-//                place. A page's form sends the name it showed back: words that are that name, with
-//                near beside them, are no new words, and an emptied box clears the place
+//   where        words for a place, such as a town's name: the first place the place file finds for
+//                them (../places.ts) is the place, as if near and near.name gave it; nothing found,
+//                no place. A page's form sends the name it showed back: words that are that name,
+//                with near beside them, are no new words, and an emptied box clears the place
 //   near, km     near=lat,lon and km, how far the searcher would go (10 unless given): a listing with
 //                a place whose circle reaches that far, the distance between the two points at most km
 //                plus its radiusKm; each result then carries km, its distance between the two
 //                points; a listing with no place is left out
-//   near.name    the name to show for near, as a page's links carry it once places named it; with
-//                none, places names it now (words.ts, captionOf)
+//   near.name    the name to show for near, as a page's links carry it once it was named; with
+//                none, the place file names it now (../places.ts, captionOf)
 //   minRating    a profile rated at least this; one with no rating is left out
 //   minReviews   a profile scored by at least this many raters
 //   price.currency, price.per, price.min, price.max
@@ -132,7 +132,7 @@ export function askedBy(markets: Markets, m: Market, role: string | undefined): 
 /** Whether a query's price filter is on: a currency, with an amount or sort=price. */
 export const pricedIn = (q: { [filter: string]: string | undefined }) => !!q['price.currency'] && (!!q['price.min'] || !!q['price.max'] || q.sort === 'price')
 
-/** The place results are near: its point, as near writes one, the name to show for it, null when places named none, and how far, in km. */
+/** The place results are near: its point, as near writes one, the name to show for it, null when none was named, and how far, in km. */
 export type Near = { near: string; name: string | null; km: number }
 
 export type SearchPage = {
@@ -183,21 +183,21 @@ function pointsOf(body: { [key: string]: unknown }): Array<{ lat: number; lon: n
 }
 
 /**
- * The place a query names: where's words, when they are new, as places finds them; else near, with
- * the name its link carries, or the one places gives it now. Null with neither, or when places finds
- * nothing.
+ * The place a query names: where's words, when they are new, as the place file finds them; else
+ * near, with the name its link carries, or the one the place file gives it now. Null with neither,
+ * or when the words find nothing.
  */
-async function placeOf(ctx: Context, q: URLSearchParams): Promise<Near | null> {
+function placeOf(ctx: Context, q: URLSearchParams): Near | null {
   const within = Math.max(number(q, 'km') ?? KM, 0)
   const carried = (q.get('near.name') ?? '').trim()
   const where = q.get('where')
   if (where !== null && where.trim() !== carried) {
-    const found = where.trim() ? await ctx.places.find(where) : null
+    const found = where.trim() ? ctx.places.find(where) : null
     return found ? { near: found.near, name: found.name, km: within } : null
   }
   const at = NEAR.exec(q.get('near') ?? '')
   if (!at) return null
-  return { near: at[0], name: carried || (await ctx.places.caption(Number(at[1]), Number(at[2]), within)), km: within }
+  return { near: at[0], name: carried || ctx.places.caption(Number(at[1]), Number(at[2]), within), km: within }
 }
 
 /** What a query finds, every page of it counted, one page of it given. */
@@ -245,7 +245,7 @@ export async function find(ctx: Context, q: URLSearchParams): Promise<Found> {
       return costs.length ? [{ ...r, cost: Math.min(...costs) }] : []
     })
   }
-  const place = await placeOf(ctx, q)
+  const place = placeOf(ctx, q)
   if (place) {
     const [lat, lon] = place.near.split(',').map(Number) as [number, number]
     // Two places match when their circles touch: the searcher's, of radius km, and the listing's.
@@ -277,8 +277,8 @@ export async function find(ctx: Context, q: URLSearchParams): Promise<Found> {
 
 /**
  * The query as a page's links carry it: as given, but where's words, which are now its place, and
- * the page's offset; the place as near, near.name and km once there is one, so no link asks places
- * again.
+ * the page's offset; the place as near, near.name and km once there is one, so no link looks the
+ * words up again.
  */
 export function carried(query: { [filter: string]: string }, place: Near | null): { [filter: string]: string } {
   const { where: _, near: __, 'near.name': ___, km: ____, offset: _____, ...rest } = query

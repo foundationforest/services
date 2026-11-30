@@ -26,11 +26,11 @@ a page, with what this index made of each of its proofs.
   for the whole deal, or `{ "amount": "30", "currency": "USD", "per": "hour" }` per hour where its
   field may be; in a listing by a role that spots is for, it is for one spot. A place is a circle,
   `{ "lat": "40.42", "lon": "-3.70", "radiusKm": 5 }`, with no name; radius 0 is an exact spot. These
-  pages name it by the places service, which this index asks for the name nearest its centre. A date
-  is one day, `{ "on" }`, a weekly repeat, `{ "every": ["monday"] }` with a `from` and a `to` if
-  wanted, or a span, `{ "from", "to" }`, and each may hold hours, `start` and an `end` if wanted, as
-  clock times, with their `zone`, a time zone by name. A choice is one
-  of its field's values, such as a language by its code, `es`. In this index's JSON, a rating, a
+  pages name it from this index's own place file, GeoNames' towns and city sections, by the name
+  nearest its centre. A date is one day, `{ "on" }`, a weekly repeat, `{ "every": ["monday"] }`
+  with a `from` and a `to` if wanted, or a span, `{ "from", "to" }`, and each may hold hours,
+  `start` and an `end` if wanted, as clock times, with their `zone`, a time zone by name. A choice
+  is one of its field's values, such as a language by its code, `es`. In this index's JSON, a rating, a
   trust and a uniqueness are plain numbers; in its signed `statement`, a rating is text.
 
 ## What each profile shows
@@ -63,7 +63,7 @@ its label, `xl` as "XL" or a language's code `es` as "Spanish"; a number in its 
 as "45 minutes", and a range so, "9 to 11 years", "18 years or more"; a date's days and hours, in
 full on a listing's page, "Saturday, December 5 · 10:00 to 13:00", and as a line elsewhere, "Sat,
 Dec 5 at 10:00", with no zone beside them: they are the hours where the listing's place is. A place
-reads by its size and the name the places service gives its centre, "Within 5 km of Chamberí,
+reads by its size and the name this index's place file gives its centre, "Within 5 km of Chamberí,
 Madrid", "Exact spot near Sol, Madrid", or by its size alone with none, "Within 5 km", linked to its
 point on a map. A price reads as the markets read it: "€40" for the whole deal, "$25 an hour", and
 "€25 each" where it is for one spot; a request's under its market's label for that role, "Budget
@@ -113,11 +113,11 @@ none, and `found` how many results each market holds, every page of them, such a
 - `q`: words in the listing, each a word's start, all of them: what its writer wrote, and how its
   choices read, such as Spanish; never its places, dates, numbers or prices;
 - `market`, `role`: only that market, only listings by that role;
-- `where`, words for a place, such as a town's name: the first place the places service finds for
-  them is the place, its point `near` and its name `near.name`; nothing found, no place, and
+- `where`, words for a place, such as a town's name: the first place this index's place file finds
+  for them is the place, its point `near` and its name `near.name`; nothing found, no place, and
   `place` is null;
 - `near=lat,lon`, a place by its point, and `near.name`, the name to show for it, which this index
-  asks the places service for when it is left out; `where` with the same words as `near.name` is no
+  gives from its place file when it is left out; `where` with the same words as `near.name` is no
   new place, as a page's form sends it back, and an empty `where` beside them clears it;
 - `km`, how far the searcher would go from the place (10 unless given): a listing whose place's
   circle touches that one, the distance between the two points at most `km` plus the place's
@@ -218,7 +218,7 @@ the market's preview, and `contact` last; `pieces` is each one's piece, as its m
 `photo` field naming photos; `units` is each number field's unit, such as `{ "ages": "years" }`; `labels` is, for
 each choice field it holds, how each value it holds reads, such as `{ "size": { "xl": "XL" },
 "languages": { "es": "Spanish" } }`; `captions` is, for each place field it holds, the name the
-places service gives each place's centre, in its answers' order, null where it gives none, such as
+place file gives each place's centre, in its answers' order, null where it gives none, such as
 `{ "area": ["Chamberí, Madrid"] }`; `reviews` is the reviews its profile received that count, `{
 "count", "latest" }`, the two newest as its profile's page gives them. The page shows its photos,
 its fields, who posted it, their two latest reviews, and how to reach them: the `contact` its body
@@ -230,8 +230,7 @@ gives, in the writer's words, and `message`. A listing that is not listed has it
     GET https://index.forest.foundation/about.json
 
 `{ "index", "lists", "credit" }`: this index's address and the lists it reads by, as `/index.json`
-gives them, and the credit the places service's answers carry, for the names of places on these
-pages. Its page says what this index is, links to the JSON, this file and the source, and lists
+gives them, and the credit for the names of places on these pages, GeoNames'. Its page says what this index is, links to the JSON, this file and the source, and lists
 what it reads, its address and the credit.
 
 ## The tree

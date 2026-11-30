@@ -3,8 +3,8 @@
 // parts, never from queries of its own, so the page and its `.json` twin never disagree. The fixed
 // parts are the markets at MARKETS, for each market's color, icon and fields, and lists/apps.json, for
 // the app a page opens: both are read once, at start, and the same for every page. A page's object
-// may hold what the places service said (places.ts), so `data` is asked once per request and both
-// the page and its twin are drawn from what it gave.
+// may hold the names of places (places.ts), so `data` is asked once per request and both the page
+// and its twin are drawn from what it gave.
 //
 // Everything interpolated is escaped unless it is already built HTML (`Raw`, html.ts). No page runs
 // any JavaScript; the only script element is the JSON-LD block, which browsers never execute.
@@ -33,7 +33,7 @@ import { icon } from './icons.ts'
 
 export { esc, html, Raw } from './html.ts'
 
-/** What a page reads the store with, the places service it asks for names, and `base`, where the pages are published, for the links its JSON gives. */
+/** What a page reads the store with, the place file it names places from, and `base`, where the pages are published, for the links its JSON gives. */
 export type Context = { store: Store; lists: Lists; markets: Markets; self: string; base: string; places: Places }
 
 /** The site's fixed parts every page is drawn with: the markets, each market's icon and number among them, and the apps. */

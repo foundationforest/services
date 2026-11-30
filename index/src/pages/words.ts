@@ -4,9 +4,9 @@
 //
 //   an amount  in its currency, as a price filter's chip says it: €15, $12.50, MX$1,300; as written
 //              when it is no number or its currency no code
-//   a place    its size and the caption the places service gives its centre: Within 10 km of
-//              Camden, London; Exact spot near Sol, Madrid; with no caption, Within 10 km, An exact
-//              spot
+//   a place    its size and the caption the place file gives its centre (../places.ts): Within
+//              10 km of Camden, London; Exact spot near Sol, Madrid; with no caption, Within 10 km,
+//              An exact spot
 //
 // Pure functions: the pages draw with them, and the tests read them alone.
 
@@ -26,17 +26,8 @@ export function amountText(amount: unknown, currency: unknown): string {
   return `${String(amount)} ${String(currency)}`
 }
 
-/** A place in words: its size, then the caption places gave its centre, where it gave one. */
+/** A place in words: its size, then the caption the place file gave its centre, where it gave one. */
 export function placeText(p: { radiusKm: number }, caption?: string | null): string {
   if (caption) return p.radiusKm === 0 ? `Exact spot near ${caption}` : `Within ${p.radiusKm} km of ${caption}`
   return p.radiusKm === 0 ? 'An exact spot' : `Within ${p.radiusKm} km`
-}
-
-/**
- * Which of places' names for a point names a circle there: the first, nearest first, whose own size
- * times 5 is at least the circle's, so a town names a wide circle and a colonia a small one; else the
- * nearest. None when places gave none.
- */
-export function captionOf(answers: Array<{ caption: string; radiusKm: number }>, radiusKm: number): string | null {
-  return (answers.find((a) => a.radiusKm * 5 >= radiusKm) ?? answers[0])?.caption ?? null
 }
