@@ -135,8 +135,11 @@ describe('reading, with no login', () => {
     // Search says how a market's own fields and prices filter, at the foundation's index; the markets
     // say each one's summary and status.
     assert.match(byName.search!, /a choice as <field>=<value>.*a number as <field>\.min and <field>\.max, in the field's unit.*a listing whose number or range overlaps them/)
-    assert.match(byName.search!, /a price as price\.currency and price\.per with price\.min and price\.max, by what one of its per costs, and sort=price for the cheapest first/)
-    assert.match(byName.search!, /spots as spots=<n>, room for that many: an offer whose spots, a time's own where it holds some, else the listing's, are at least n at a time not full, a request's at most n/)
+    assert.match(byName.search!, /a price as price\.currency, with price\.per hour or left out for the whole deal, and price\.min and price\.max, by its amount, and sort=price for the cheapest first/)
+    assert.match(byName.search!, /spots as spots=<n>, room for that many: an offer whose spots are at least n, a request's at most n, a full one left out/)
+    // It names no market's field: the markets say each one's, through list_markets.
+    assert.match(byName.search!, /a filter on each field of that market's listings by the field's name, as list_markets\(name\) gives it/)
+    for (const t of tools) assert.doesNotMatch(t.description ?? '', /\b(learns|languages|ages|area|subjects|levels)\b/, `${t.name} names no market's field`)
     // It opens with what it finds, names the place filter, and never asks the AI to prefer it.
     assert.match(byName.search!, /^Finds people who offer or ask for things, in person near a place or online, in Forest's markets \(list_markets names them\), each checked as a real person and ranked by the index\. /)
     assert.match(byName.search!, /a place as where, in words, such as \{ "where": "Camden, London" \}, with km, how far, 10 unless given, and sort=near for the nearest first/)
@@ -146,20 +149,19 @@ describe('reading, with no login', () => {
     // How to write a place, a price, a date and spots is in post_listing's description, not the instructions.
     for (const line of [
       'a number may be { from, to }, an end left out for no limit',
-      'Spots: one whole number, "0" when full; a time with its own holds them in its date answer, { "on": "2026-11-28", "start": "10:00", "zone": "Europe/Lisbon", "spots": "3" }',
-      'Price: a list of every price, each with its per and, for more than one of it, its count',
-      '25 for 45 minutes is count "0.75"; a minimum goes in the note',
+      'Spots: one whole number, "0" when full.',
+      'Price: one answer, { "amount": "40", "currency": "EUR" } for the whole deal, or with "per": "hour" where the field may be per hour; a minimum goes in the description.',
       'Place: a circle { lat, lon, radiusKm } around a neighbourhood or town, never a street address',
       'radiusKm 0 for coordinates given, 1 for a spot placed from memory and named in the text',
       'Hours are clock times with a time zone by name, such as Europe/Madrid.',
       'Several answers in a field mean any of them; things that go together are another listing',
       'beta (it works, at the person\'s own risk, and may change)',
       'does not count the profile, so the listing will not show in search',
-      "A listing's key fields are its market's preview; one left empty costs it: with no area, nobody searching nearby finds it",
+      "A listing's key fields are its market's preview; one left empty costs it: with no place, nobody searching nearby finds it",
       'The answer names in empty the key fields still empty',
     ]) assert.ok(byName.post_listing!.includes(line), line)
     assert.ok(!/fields left out stay.*send every field/.test(byName.post_listing!), 'no line to copy a listing and send it all')
-    assert.ok(!/morning|"count": \d/.test(byName.post_listing!), 'no part of the day, no numeric count')
+    assert.ok(!/morning|"count"|\bnote\b|"spots": "\d/.test(byName.post_listing!), 'no part of the day, no count, no note, no spots in a date')
     // delete_entry's path is an entry in the person's own profile, not an endpoint, with the standard's word on deleting one.
     assert.match(byName.delete_entry!, /path names an entry in that profile's folder, not an API endpoint: listing\/<id>, review\/<id>, vouch\/<id> or report\/<id>, as list_my_profiles\(label\) gives it/)
     assert.ok(byName.delete_entry!.includes(`written again with a null body, which deletes its path (Forest's standard: ${ENTRIES})`))
@@ -233,15 +235,17 @@ describe('reading, with no login', () => {
     assert.deepEqual(Object.keys(one.fields), ['listing', 'review', 'vouch', 'report'])
     // Each role's words, in the order ask gives them: the title and the description first, then the
     // preview, each after the fields its when names, then the rest, contact last; a role's own words
-    // over the field's.
+    // over the field's. Levels takes several from a student only, so each role's words hold its own
+    // several and takes, and no other field's differ.
     const asked = (role: string, kind?: string, about?: string) => markets.ask('lessons', role, kind, about)
     const words = ({ name, label, question, hint, start }: Asked) => ({ name, label, question, ...(hint !== undefined && { hint }), ...(start !== undefined && { start }) })
+    const levels = (a: Asked) => (a.name === 'levels' ? { ...(a.several && { several: true }), takes: a.takes } : {})
     for (const role of ['tutor', 'student']) {
-      assert.deepEqual(one.roles[role].listing, asked(role).map(words), `${role}'s listing`)
+      assert.deepEqual(one.roles[role].listing, asked(role).map((a) => ({ ...words(a), ...levels(a) })), `${role}'s listing`)
       assert.deepEqual(one.roles[role].review, asked(role, 'review', role).map(words), `a review of a ${role}`)
     }
     assert.deepEqual(one.roles.tutor.listing.map((f: { name: string }) => f.name), ['title', 'description', 'subjects', 'price', 'mode', 'place', 'languages', 'levels', 'minutes', 'ages', 'hours', 'contact'])
-    assert.deepEqual(one.roles.student.listing.find((f: { name: string }) => f.name === 'price'), { name: 'price', label: 'Budget', question: 'What would you pay at most?' })
+    assert.deepEqual(one.roles.student.listing.find((f: { name: string }) => f.name === 'price'), { name: 'price', label: 'Budget', question: 'What would you pay at most?', start: {} })
     assert.deepEqual(one.roles.student.listing.find((f: { name: string }) => f.name === 'place'), { name: 'place', label: 'Area', question: 'Area', hint: 'Your neighbourhood and town, not your address.', start: { radiusKm: 2 } })
     // A review's paid is for a review of a student only.
     assert.deepEqual([one.roles.student.review, one.roles.tutor.review].map((r: Array<{ name: string }>) => r.map((f) => f.name)), [['subject', 'listing', 'score', 'text', 'paid'], ['subject', 'listing', 'score', 'text']])
@@ -255,9 +259,13 @@ describe('reading, with no login', () => {
     assert.deepEqual(rules.minutes, { piece: 'number', unit: 'minutes', takes: asked('tutor').find((f) => f.name === 'minutes')!.takes })
     assert.deepEqual(rules.place, { piece: 'place', when: { mode: ['in-person'] }, takes: '{ lat, lon, radiusKm }: lat and lon as decimal text, and radiusKm in whole kilometres' })
     assert.match(rules.hours.takes, /with zone, a time zone by name such as Europe\/Madrid$/)
-    assert.match(rules.price.takes, /^a list of one or more, each different, each \{ amount, currency, per, count, note \}/)
+    assert.deepEqual(rules.price, { piece: 'price', hourly: true, takes: '{ amount, currency, per }: amount as decimal text, currency a code such as USD, and per "hour" for a price per hour, or left out for the whole deal' })
     // A choice's values with how each reads; a shared list by its name, and how its values are written.
-    assert.deepEqual(rules.levels, { piece: 'choice', several: true, choices: { primary: 'Primary school', secondary: 'Secondary', university: 'University', adult: 'Adults' }, takes: 'a list of one or more, each different, each one of primary, secondary, university, adult' })
+    // Levels' rules hold what both roles share; how each writes its answer is in its words.
+    assert.deepEqual(rules.levels, { piece: 'choice', choices: { primary: 'Primary school', secondary: 'Secondary', university: 'University', adult: 'Adults' } })
+    const levelsOf = (role: string) => one.roles[role].listing.find((f: { name: string }) => f.name === 'levels')
+    assert.deepEqual([levelsOf('tutor').several, levelsOf('tutor').takes], [undefined, 'one of primary, secondary, university, adult'])
+    assert.deepEqual([levelsOf('student').several, levelsOf('student').takes], [true, 'a list of one or more, each different, each one of primary, secondary, university, adult'])
     assert.deepEqual(rules.languages, { piece: 'choice', several: true, list: 'languages', takes: 'a list of one or more, each different, each a language as its ISO 639-1 code in lower case, such as "es"' })
     assert.deepEqual(one.fields.review.paid, { piece: 'choice', roles: ['student'], choices: { yes: 'Yes', no: 'No' }, takes: 'one of yes, no' })
     assert.deepEqual(Object.keys(one.fields.vouch), ['subject', 'text'])
@@ -406,9 +414,12 @@ describe('acting for the person', () => {
   test("post_listing, refused: a field that does not fit, naming it, in checkEntry's words; nothing written; a bad id; photos", async () => {
     const refusals: Array<[Body, RegExp]> = [
       [{ ...lesson('x'), colour: 'red' }, /a listing in lessons has no field colour/],
-      [{ price: 30 }, /price takes a list of one or more, each different, each \{ amount, currency, per, count, note \}/],
-      [{ ...lesson('x'), price: { amount: '30', currency: 'USD', per: 'hour' } }, /price takes a list of one or more/],
-      [{ ...lesson('x'), price: [] }, /price takes a list of one or more/],
+      [{ price: 30 }, /^price takes \{ amount, currency, per \}: amount as decimal text, currency a code such as USD, and per "hour" for a price per hour, or left out for the whole deal$/],
+      [{ ...lesson('x'), price: [{ amount: '30', currency: 'USD', per: 'hour' }] }, /^price takes \{ amount, currency, per \}/],
+      [{ ...lesson('x'), price: { amount: '300', currency: 'USD', per: 'month' } }, /^price takes \{ amount, currency, per \}/],
+      [{ ...lesson('x'), price: { amount: '25', currency: 'USD', per: 'hour', count: '0.75' } }, /^price takes \{ amount, currency, per \}/],
+      [{ ...lesson('x'), levels: ['secondary', 'university'] }, /^levels takes one of primary, secondary, university, adult$/],
+      [{ ...lesson('x'), hours: [{ on: '2027-01-09', start: '10:00', zone: 'Europe/Madrid', spots: '3' }] }, /hours takes .*with zone, a time zone by name/],
       [{ ...lesson('x'), ages: { from: '11', to: '9' } }, /ages takes .*from no more than to/],
       [{ subjects: ['knitting'] }, /subjects takes a list of one or more, each different, each one of /],
       [{ ...lesson('x'), languages: ['xx'] }, /languages takes a list of one or more, each different, each one of the values in the languages list/],
@@ -434,7 +445,7 @@ describe('acting for the person', () => {
     assert.equal(updated.updated, true)
     const { ages: _, ...rest } = before
     assert.deepEqual((await at(TUTOR, 'listing/maths'))!.body, { ...rest, description: 'Maths and more.' })
-    assert.match((await call('post_listing', { label: TUTOR, id: 'maths', fields: { price: [] } })).refused, /price takes a list of one or more/)
+    assert.match((await call('post_listing', { label: TUTOR, id: 'maths', fields: { price: [] } })).refused, /^price takes \{ amount, currency, per \}/)
     assert.equal((await at(TUTOR, 'listing/maths'))!.body!.description, 'Maths and more.', 'a refused update changes nothing')
   })
 
@@ -655,7 +666,7 @@ describe('acting for the person', () => {
       const view = await readFolder([w.host], w.own[SELLER]!, Date.now())
       const body = view.current.get('listing/coat')!.entry.body!
       await write([w.host], [entry(main, 'listing/coat', { ...body, photos: [PHOTO.sha256], files: [PHOTO] }, nextTime(Date.now(), view, 'listing/coat'))])
-      for (const fields of [{ description: 'A warm wool coat.' }, { description: 'A coat.', size: null }, { price: [{ amount: '40', currency: 'EUR' }] }]) {
+      for (const fields of [{ description: 'A warm wool coat.' }, { description: 'A coat.', size: null }, { price: { amount: '40', currency: 'EUR' } }]) {
         assert.equal((await call('post_listing', { label: SELLER, id: 'coat', fields }, c.client)).updated, true)
         const now = (await at(SELLER, 'listing/coat'))!.body!
         assert.deepEqual([now.photos, now.files], [[PHOTO.sha256], [PHOTO]], `its photos stay: ${JSON.stringify(fields)}`)
