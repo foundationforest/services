@@ -1,7 +1,7 @@
-// `/about`, twin `/about.json`: this index's address, the lists it reads by, and the credit the
-// places service's answers carry, for the names of places on these pages. Drawn as what this index
-// is, in three short paragraphs; links to its JSON, its file for AI agents and its source; then,
-// quietly, what it reads, its address, the key that signs what each profile shows, and the credit.
+// `/about`, twin `/about.json`: this index's address, the lists it reads by, and the credit for the
+// names of places on these pages, GeoNames' (../places.ts). Drawn as what this index is, in three
+// short paragraphs; links to its JSON, its file for AI agents and its source; then, quietly, what it
+// reads, its address, the key that signs what each profile shows, and the credit.
 
 import type { Lists } from '../lists.ts'
 import { icon } from './icons.ts'
@@ -14,7 +14,7 @@ export type ListsShown = {
   maxAgeDays: number
 }
 
-/** `credit`: what the places service's answers credit, for the names of places on these pages; null before it has answered. */
+/** `credit`: the credit for the names of places on these pages; null with no place file. */
 export type About = { index: string; lists: ListsShown; credit: string | null }
 
 /** The lists this index reads by, as `/` and `/about` give them: each key with its confidence, and `self` as this index's address. */
@@ -32,7 +32,7 @@ const linkHtml = (href: string, name: string, words: string) => html`<a class="l
 
 export const about: Page<About> = {
   name: 'about',
-  data: async ({ lists, self, places }) => ({ index: self, lists: listsOf(lists, self), credit: await places.credit() }),
+  data: async ({ lists, self, places }) => ({ index: self, lists: listsOf(lists, self), credit: places.credit }),
   title: () => 'Forest index: about',
   body(o, base) {
     return html`<h1>About this index</h1>

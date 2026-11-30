@@ -18,7 +18,7 @@ and browse these pages by links, with nothing to install and no login. For AI ag
 the hosts in lists/hosts.json ── entries ─────────┐
                                                   ├──▶ filter ──▶ rank ──▶ pages, JSON, the tree
 the markets, at MARKETS ── what a listing holds ──┘                            ▲
-                                       places, at PLACES_URL ── names of places ┘
+                               places.sqlite, from GeoNames ── names of places ┘
 ```
 
 One process. Every `READ_SECONDS` it makes a pass: it reads what is new on each host, then filters,
@@ -26,7 +26,7 @@ ranks, signs what changed and builds its tree again, from everything it holds; b
 serves. Each verb is one place in the code: **filter** (`src/filter.ts`), which profiles count;
 **rank** (`src/rank.ts`), pure functions, one per part of the ranking, run once per market;
 **format** (`src/pages/`), one file per page, building its JSON and drawing its HTML from it,
-asking the places service for the names of places as it builds (What it asks places).
+naming places from its own place file as it builds (Its place names).
 
 ### What it reads
 
@@ -51,24 +51,75 @@ market's file, with the package's four answers, `checkEntry`, `match`, `read` an
 checkout of [foundationforest/markets](https://github.com/foundationforest/markets) at the commit
 in `../MARKETS`, never over the network. It reads nothing else.
 
-### What it asks places
+### Its place names
 
 A place on a host is a circle, three numbers and no name, and a page with no script can ask
-nothing itself, so while it builds a page, never in a pass, the index asks the places service
-([`../places`](../places/README.md), at `PLACES_URL`, `src/places.ts`) two things:
+nothing itself, so while it builds a page, never in a pass, the index names places from a file of
+its own, `places.sqlite` (`src/places.ts`), opened read-only: every town and city section in
+GeoNames' `cities500`, under CC BY 4.0, which the About page credits. It asks no other service, so
+the words typed in Where and a circle's point never leave the index, and nothing is logged.
 
-| It asks | For | Path |
+```
+GeoNames: towns, their other names, states, countries ──▶ npm run places ──▶ places.sqlite ──▶ Where, names
+                                                          (checks it first)  (read-only)
+```
+
+`npm run places` (`scripts/places.ts`) downloads GeoNames' four files
+(https://download.geonames.org/export) into memory, writes the file, checks it with the index's own
+code (`scripts/checks.ts`), and only then keeps it: a build whose checks fail writes no file.
+
+| What | GeoNames' file | Gives |
 |---|---|---|
-| The first place found for the words a person types in Where | its point, as `near` writes one, and its caption, the name to show | `/v1/find?q=<words>` |
-| The places nearest a circle's centre, the point rounded to two decimals | the name to show for a listing's place, and for a search's place a link gives with no name | `/v1/name?near=<lat>,<lon>` |
+| Towns and city sections | `dump/cities500.zip`: every populated place of 500 people or more, and each seat of an administrative area | name, other names, point, people, country |
+| Where each is | `dump/admin1CodesASCII.txt`, `dump/admin2Codes.txt`, `dump/countryInfo.txt` | its state, its district, its country's name |
 
-Of the places nearest a centre, the name is the caption of the first whose `radiusKm` times 5 is at
-least the circle's, so a town names a wide circle and a colonia a small one; else the nearest's.
-Places' answers change only with a new file, so each is kept in memory for a day, by its question,
-up to 10,000 of each kind. One that fails or takes more than 5 seconds is not kept: the place
-shows by its size alone, and Where finds no place. What leaves the index is the words typed in
-Where and points rounded to two decimals, and nothing is logged; places stores nothing and logs no
-question. Each answer carries places' credit, which the About page shows.
+- **A town** is every place in `cities500` but those GeoNames marks as no longer there: abandoned
+  (`PPLQ`), historical (`PPLH`) and destroyed (`PPLW`). It keeps every other name GeoNames gives it,
+  in any language or script, its codes and spellings among them, once each, but those its own name
+  already matches. Its size is its band, by its people:
+
+| People | Band | `radiusKm` |
+|---|---|---|
+| under 10,000 | 0 | 1 |
+| 10,000 to 49,999 | 1 | 2 |
+| 50,000 to 199,999 | 2 | 3 |
+| 200,000 to 999,999 | 3 | 5 |
+| 1,000,000 to 4,999,999 | 4 | 10 |
+| 5,000,000 and over | 5 | 20 |
+
+- **Its context** is its district (GeoNames' second level: a county, a province, a municipality),
+  its state and its country, with any part that repeats the name or the part before it left out:
+  "Provincia de Madrid, Madrid, Spain". Words find a place by it; no page shows it.
+- **Its caption,** the name that stands alone, the one line a page shows for a circle: a city
+  section's name goes with its city, "Chamberí, Madrid"; a town's with its state, "Monterrey, Nuevo
+  León". GeoNames gives a section no city, so its city is the place with the most people within 30
+  km of it, in its country, that is not a section itself; with none, its state. A part that is the
+  name itself gives way to the next: the state, then the country.
+- **The checks** ask the file what a page would ask, one country each, across the world: "lagos"
+  giving Lagos, Nigeria before Lagos, Portugal, "ঢাকা" giving Dhaka, a circle of 10 km at Nairobi's
+  centre named Nairobi, and the counts of towns, countries and other names; `scripts/checks.ts`
+  lists them all.
+
+**Where** takes the first place found for its words: its point is `near`, its caption the name.
+Each word matches the start of a word, whatever its accents, capitals or vowel signs, in any
+script, and every word must match: in a place's own name, in one of its other names, or in its own
+name and its context together. The order: a name, its own or another, holding every word comes
+before a match that needs the context; then a place of 200,000 people or more, the whole name
+typed, its own name before another, a bigger band, and the most people; then by name. A namesake is
+likelier meant than a town that only starts with the words: "roma" is Rome before La Romana. Words
+with fewer than 2 letters, or more than 100 characters, find nothing.
+
+**When another name matched,** it is the name shown, so a person gets the place in their own words
+and no one needs to know their language. A name the words differ from only by accents or capitals
+comes first, shown as GeoNames spells it: "ciudad de mexico" shows Ciudad de México. Then one written
+with capitals, where its script has them, since GeoNames' names all in lower case are machine
+spellings; among names that differ only so, the spelling most of GeoNames' towns use, then the one
+with accents, so "roma" shows Roma, not the Hungarian Róma; else the shortest. Its own name matching,
+even as the start of a word, is shown instead: "rom" gives Rome.
+
+**A circle's name** comes from the 8 places nearest its centre, the point rounded to two decimals:
+the caption of the first whose `radiusKm` times 5 is at least the circle's, so a city names a wide
+circle and a village or a section a small one; else the nearest's.
 
 ### Which profiles count
 
@@ -225,7 +276,7 @@ reads the hosts again, ranks, and exits; the secret is never touched.
 
 Every page is HTML for people, drawn by one template (`src/pages/template.ts`) from the page's JSON
 object, which is also served at the same path with `.json`: the two never disagree, and anything a
-page shows is in its object, the names places gave among it. Beside the object, a page is drawn only
+page shows is in its object, the names of places among it. Beside the object, a page is drawn only
 with what stays fixed while the index runs: the markets at `MARKETS`, for each market's number,
 icon, summary and fields and whether the directory still lists it, and `lists/apps.json`, for the
 app it opens.
@@ -272,8 +323,8 @@ page carries schema.org JSON-LD.
   date's days and hours, "Saturday, December 5 · 10:00 to 13:00" in full and "Sat, Dec 5 at 10:00"
   as a line, with no zone beside them: they are the hours where the listing's place is. A listing
   that does not fit its market shows each answer by its shape.
-- **A place** reads as the Forest app says it, by its size and the name places gives its centre
-  (What it asks places): "Within 10 km of Camden, London", a circle of 0 km "Exact spot near Sol,
+- **A place** reads as the Forest app says it, by its size and the name its place file gives its
+  centre (Its place names): "Within 10 km of Camden, London", a circle of 0 km "Exact spot near Sol,
   Madrid"; with no name, "Within 10 km", "An exact spot"; on a listing's page with a link to its point
   at openstreetmap.org.
 - **A price** is the answer of each field whose piece is a price, found by the market's file, and
@@ -291,11 +342,11 @@ max-age=30, stale-while-revalidate=300`. Every field, for programs: [`skill.md`]
 | Path | JSON |
 |---|---|
 | `/`, twin `/index.json` | `{ index, markets: [{ name, summary, description, status, roles, listed, words }], lists }`: its address, every market in the directory with its summary, its description if it has one, and its status (`live` or `beta`), its role words, how many listings each role has `listed` and each role's word for its listings (`offers` or `requests`), and its lists, each key with its confidence; drawn as one search box and a tile per market, filled with its color, its icon big at its top right, its name, and every role's count in its word, 0 included, "48 offers · 12 requests" |
-| `/about`, twin `/about.json` | `{ index, lists, credit }`: its address and its lists, as `/` gives them, and the credit places' answers carry, for the names of places (null before places has answered); drawn as what this index is, links to its JSON, `skill.md` and source, then what it reads, its address and the credit |
+| `/about`, twin `/about.json` | `{ index, lists, credit }`: its address and its lists, as `/` gives them, and the credit for the names of places, GeoNames'; drawn as what this index is, links to its JSON, `skill.md` and source, then what it reads, its address and the credit |
 | `/markets/<name>` | `{ index, market, listings: { <role>: [<result>] }, role, query, total, results, place, currencies }`: the market's file verbatim, its `preview` and `status` among it, and every listing this index lists, by role, in Top rated's order; and the page's view of one side, `role`, the query's or else the market's first: search's filters below, but `market`, as `query` gives them, `total` how many of that side's listings they find, `results` a page of them in their order, `place` as search gives it, and `currencies`, those that side's listings price in, most used first. Drawn as its icon on its color, its name, Beta beside it when beta, its summary and what beta means, its description in a fold behind a quiet link, More about this market; its sides as tabs, each with how many listings it lists, each keeping the words and the place; Where and its filters, one GET form to this page, a fold for Where, for each choice and number field that side is asked (a choice as chips, Any first, or as a picker past 12 values; a number as a range in its unit; spots as one number), for the price, "Up to" an amount, per hour or total where that side's price may be per hour, picked as the market opens it, in a currency, that side's most used first, and for the rating, Any, 8 or 9 or more; how many and the order; its results; Show more |
-| `/search` | `{ index, total, results: [<result>], query, markets, place, found }`, with any of `q` (each word a word's start in the listing, all of them), `market`, `role`; a place: `where`, words for it, places' first place found (What it asks places), or `near=lat,lon` with `near.name`, the name to show for it, which places gives when it is left out; `km`, how far the searcher would go (10 unless given: a listing whose place's circle touches that one, the distance between the two points at most `km` plus its `radiusKm`); `minRating`, `minReviews` (raters), with `market` a filter per choice and number field of that market's listings, each matched by the markets package's `match`, all of them together (a choice as `<field>=<value>`, a listing whose field holds that value, among its answers for one with several; a number as `<field>.min` and `<field>.max`, in its unit, a listing whose number or range overlaps them, a missing end limiting nothing; spots as `spots=<n>`, room for that many by the listing's own spots: an offer's at least that, a request's at most that, a full one, "0", left out; a listing that leaves the field out left out); a price filter, on once it gives an amount or with `sort=price`: `price.currency` with `price.per`, `price.min` and `price.max` (a listing with a price in that currency, per hour with `price.per=hour` or for the whole deal when it is left out, whose amount is in bounds: prices compare only within one currency and one per); `sort`, `rating` (Top rated, the default), `near` (Nearest, with a place) or `price` (Cheapest, with a price filter); `limit` (20, at most 100) and `offset`. `query` is each of these as given, `markets` every market's name, `place` the place results are near, `{ near, name, km }`, `name` null when places names none, or null with no place, and `found` how many results each market holds. A page's form sends back the name it showed: `where` with the same words as `near.name` is no new place, and an emptied box clears it. Drawn as Where, a fold with its box and how far, 2, 5, 10, 25 or 50 km, reading "Anywhere" or "Camden, London · 10 km"; a chip per market with results, to its page with the words and the place kept; how many and the order, only those that apply; the results; Show more, each link carrying the place as `near`, `near.name` and `km` and never `where` |
+| `/search` | `{ index, total, results: [<result>], query, markets, place, found }`, with any of `q` (each word a word's start in the listing, all of them), `market`, `role`; a place: `where`, words for it, the first place its place file finds (Its place names), or `near=lat,lon` with `near.name`, the name to show for it, which the place file gives when it is left out; `km`, how far the searcher would go (10 unless given: a listing whose place's circle touches that one, the distance between the two points at most `km` plus its `radiusKm`); `minRating`, `minReviews` (raters), with `market` a filter per choice and number field of that market's listings, each matched by the markets package's `match`, all of them together (a choice as `<field>=<value>`, a listing whose field holds that value, among its answers for one with several; a number as `<field>.min` and `<field>.max`, in its unit, a listing whose number or range overlaps them, a missing end limiting nothing; spots as `spots=<n>`, room for that many by the listing's own spots: an offer's at least that, a request's at most that, a full one, "0", left out; a listing that leaves the field out left out); a price filter, on once it gives an amount or with `sort=price`: `price.currency` with `price.per`, `price.min` and `price.max` (a listing with a price in that currency, per hour with `price.per=hour` or for the whole deal when it is left out, whose amount is in bounds: prices compare only within one currency and one per); `sort`, `rating` (Top rated, the default), `near` (Nearest, with a place) or `price` (Cheapest, with a price filter); `limit` (20, at most 100) and `offset`. `query` is each of these as given, `markets` every market's name, `place` the place results are near, `{ near, name, km }`, `name` null when none is named, or null with no place, and `found` how many results each market holds. A page's form sends back the name it showed: `where` with the same words as `near.name` is no new place, and an emptied box clears it. Drawn as Where, a fold with its box and how far, 2, 5, 10, 25 or 50 km, reading "Anywhere" or "Camden, London · 10 km"; a chip per market with results, to its page with the words and the place kept; how many and the order, only those that apply; the results; Show more, each link carrying the place as `near`, `near.name` and `km` and never `where` |
 | `/profiles/<address>` | `{ index, address, profile, checks, ratings, trust, uniqueness, statement, signature, listings, reviews, vouches, reports, words, proofs, message }`: drawn for a buyer: its animal, its market and role, its badges, its rating and how many reviews count, the first `message` link as Message and the rest as links, its listings as its market shows them, and the reviews it received, each with its score, its entry's month in UTC, its text, and its writer's animal and short name; its rating, trust and uniqueness in the fold What these mean, the rest, its vouches among it, in a second fold. One that does not count has no rating, 0, 0, and no `statement` or `signature`. Each listing, review, vouch and report gives its entry's `time` (ms since 1970) and says whether it counts and, when not, `why`, and gives the other profile's `market`, `role` and `checks`, its writer's on one received and its subject's on one given, as this index holds them (`null`, `null` and none for one with no profile entry here); each review its `weight`; `words`, each writer's one word and its weight; `message`, a link to message it from each app in `lists/apps.json` |
-| `/profiles/<address>/listing/<id>` | `{ index, profile, market, role, listing, checks, ratings, trust, uniqueness, fields, pieces, units, labels, captions, reviews, message }`: one listing, at its address under `/profiles`; `listing` as its profile's page gives it, `fields` the fields its market asks its role's listings, in the order the markets package's `ask` gives them, `title` and `description` first, then the `preview`'s, and `contact` last, `pieces` each one's piece, `units` each number field's unit, `labels` how each choice value it holds reads, `captions` the name places gives each of its places' centres, by field, null where it gives none, `reviews` the reviews its profile received that count, `{ count, latest }`, the two newest as its profile's page gives them, and `message` each app's link to message the profile about this listing (its `about`). Drawn the same with photos or without, photos adding the top: on a phone full width, swiped, each with "1 / 3"; on a laptop one at a time, with round arrows to each photo's anchor. Then its market and role, its `title` as its heading, or with none its description's first line, each price, who posted it (their animal, short name, rating with how many reviews, badges, linking to their page), its fields but photo ones, each label above its value, each place with a link to its point at openstreetmap.org, its `contact` as written, the rest of its description (all of it under a `title`), its two latest reviews and a link to all, and a line linking its JSON. On a phone a bar at the foot holds its price and Message; on a laptop the right column stays in view. Its page's title is its first price and its `title`, or with none its first line; a listing not listed has its page too, saying why |
+| `/profiles/<address>/listing/<id>` | `{ index, profile, market, role, listing, checks, ratings, trust, uniqueness, fields, pieces, units, labels, captions, reviews, message }`: one listing, at its address under `/profiles`; `listing` as its profile's page gives it, `fields` the fields its market asks its role's listings, in the order the markets package's `ask` gives them, `title` and `description` first, then the `preview`'s, and `contact` last, `pieces` each one's piece, `units` each number field's unit, `labels` how each choice value it holds reads, `captions` the name the place file gives each of its places' centres, by field, null where it gives none, `reviews` the reviews its profile received that count, `{ count, latest }`, the two newest as its profile's page gives them, and `message` each app's link to message the profile about this listing (its `about`). Drawn the same with photos or without, photos adding the top: on a phone full width, swiped, each with "1 / 3"; on a laptop one at a time, with round arrows to each photo's anchor. Then its market and role, its `title` as its heading, or with none its description's first line, each price, who posted it (their animal, short name, rating with how many reviews, badges, linking to their page), its fields but photo ones, each label above its value, each place with a link to its point at openstreetmap.org, its `contact` as written, the rest of its description (all of it under a `title`), its two latest reviews and a link to all, and a line linking its JSON. On a phone a bar at the foot holds its price and Message; on a laptop the right column stays in view. Its page's title is its first price and its `title`, or with none its first line; a listing not listed has its page too, saying why |
 | `/v1/reputation` | `{ index, root, time, signature, leaves }`, `leaves` how many; 404 with no tree |
 | `/v1/reputation/leaves` | `{ root, leaves: [{ profile, score }] }`, every leaf by address; 404 with no tree. No URL serves one leaf and its path: asking for one would tell the index, and whoever logs its requests, which profile is the caller's |
 | `/sitemap.xml`, `/robots.txt` | The home page, the About page, each market, each counted profile, each listing it lists |
@@ -332,8 +383,16 @@ holds its own.
   `https://app.forest.foundation/message?to={address}` and
   `https://app.forest.foundation/message?to={address}&listing={listing}`; `listing` is for the app,
   and one that does not read it ignores it. Without the file, the pages link to no app.
-- **Places** (`PLACES_URL`): the foundation's, https://places.forest.foundation; each answer kept a
-  day, up to 10,000 of each kind, each question given 5 seconds.
+- **Place names** (`places.sqlite`): built by `npm run places` in the image's first stage, which
+  downloads about 16 MB from GeoNames and writes a file of about 100 MB, about 237,000 towns and
+  city sections in about 246 countries with about 970,000 other names. A build reuses that stage
+  from the builder's cache until the files it copies change (`deploy/Dockerfile`), so the names are
+  as of that stage's build, and a GeoNames outage stops no other deploy.
+- **Its numbers for places:** 8 places a question, to pick a circle's name from; 30 km for a
+  section's city, a city and its suburbs; 200,000 people is big, a town that outranks a namesake;
+  2 letters at least and 100 characters at most; points to two decimals; a GeoNames file that
+  answers 429 or 5xx asked again up to 5 times, after the wait it asks for or 10, 20, 40 and 80
+  seconds.
 - **How often:** a pass 30 seconds after the last ends. A host that takes more than 60 seconds to
   serve a page fails that read; the next pass tries again.
 - **What it keeps:** every entry its hosts served that checks, each proof check's answer, every root,
@@ -350,26 +409,26 @@ holds its own.
 | `DATA_DIR` | required | Its secret and the one file, on a volume |
 | `PUBLIC_URL` | `https://index.forest.foundation` | Where the pages are published: an origin |
 | `READ_SECONDS` | `30` | Seconds between the end of one pass and the start of the next |
-| `PLACES_URL` | `https://places.forest.foundation` | The places service the pages ask for the names of places: an origin |
 | `PORT` | `8080` | |
 
-A setting, a list or the config file that does not read, or an `index-seed.json` that does not hold
-a secret, stops the start, naming what is wrong.
+A setting, a list or the config file that does not read, an `index-seed.json` that does not hold a
+secret, or no `places.sqlite` in this directory, stops the start, naming what is wrong.
 
 ```
 ./standard.sh                                              # from the repo root: the standard and the markets, at their pins
 (cd host && npm ci)                                        # this repo's host, which the tests run
-(cd places && npm ci)                                      # this repo's places, which the tests run
 cd index && npm ci                                         # the standard's packages, linked by name from ../standard/
 npm run check && npm test
+npm run places                                             # downloads about 16 MB from GeoNames, writes places.sqlite
 DATA_DIR=./data PUBLIC_URL=http://127.0.0.1:8080 npm start
 ```
 
-`test/` covers, on loopback, with this repo's host and this repo's places on its own tests' small
-world, real verifications and reputation proofs from the circuits' committed proving files, and
-markets of its own (`test/markets/`): the filter, the ranking and its guarantees, which feedback
-counts, the markets' check and words, search's filters, room by spots among them, and its three
-orders, Where and places' answers kept, the tree, every page drawn from its twin with its JSON-LD,
+`test/` covers, on loopback, with this repo's host, a place file built from its own small world in
+GeoNames' formats, real verifications and reputation proofs from the circuits' committed proving
+files, and markets of its own (`test/markets/`): the filter, the ranking and its guarantees, which
+feedback counts, the markets' check and words, search's filters, room by spots among them, and its
+three orders, the place file's build and what stops it, finding in every script and naming a point,
+Where, the tree, every page drawn from its twin with its JSON-LD,
 the greens and the font, each page's parts, the price and place words, the animals pinned to the
 app's, the tiles' contrast, the apps' links, and the index end to end over HTTP, rebuilds included.
 
@@ -406,10 +465,17 @@ app's, the tiles' contrast, the apps' links, and the index end to end over HTTP,
 - **Everything after reading is computed again each pass,** in one process, each proof checked once;
   one sitemap file; a profile's page lists every entry about it; search reads every match before it
   pages.
-- **Where takes the first place places finds:** a name many towns share finds the one places puts
+- **Where takes the first place found:** a name many towns share finds the one the order puts
   first.
-- **A place's name is the nearest places holds,** however far, and only while places answers: with
-  none, a place shows by its size alone.
+- **A place's name says only what is near its circle's centre:** the nearest town or city section
+  big enough for the circle, of 500 people or more, however far; never that the circle lies in it.
+- **Only the names GeoNames gives:** a town missing a name people use is not found by it, and
+  states and countries are as GeoNames writes them, often in English: "München, Bavaria".
+- **Another name is matched alone,** never with the context: "münchen germany" finds no Munich.
+- **Words match from their start:** no spelling mistakes, no middle of a word.
+- **A town's size is its band,** from its people, not its area.
+- **The place names are as of the place stage's build:** GeoNames changes every day and keeps no
+  old files, so two builds can differ.
 - **Browsing by links goes market by market,** and filters live in the query, which some AI
   readers drop.
 - **Pages in English only.**
@@ -454,3 +520,7 @@ between two profiles of one market, and a seed has one profile per market and ro
 can link two profiles of one seed, so this index cannot catch it. The ranking bounds it: a rater's
 reviews of one profile, across all its listings, count as one score, so many listings don't multiply
 it; and two faces lift each other only from 50 to 64.
+
+**Why its own place file, and not a service to ask?**
+Two programs that need the same thing each hold their own copy, rather than one calling the other:
+nothing waits on a service being up, and the words typed in Where never leave the index.

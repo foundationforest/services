@@ -1,117 +1,277 @@
-// What this index asks the places service (../places/README.md), at PLACES_URL, while it builds a
-// page, since a page with no script can ask nothing itself: the first place found for the words a
-// person types in Where (`/v1/find`), and the names nearest a circle's centre (`/v1/name`, at the
-// point rounded to two decimals, as places rounds it), of which captionOf picks the one to show.
-// Places' answers change only with a new file, so each is kept here for a day, by its question,
-// up to MAX of each kind, the oldest going first. One that fails or takes more than TIMEOUT_MS is
-// not kept, and the page shows the place without its name; nothing is logged, so no one's words
-// or points reach this index's logs. With no PLACES_URL, it asks nothing: no name, and Where finds
-// no place. The credit every answer carries is the About page's.
+// The index's own place names (README.md, Its place names): one SQLite file, places.sqlite, which
+// `npm run places` (scripts/places.ts) builds from GeoNames and checks with this code before it keeps
+// it, opened here read-only. A page with no script can ask nothing itself, so while it builds a page
+// the index names places from this file, and asks no other service: the words typed in Where and a
+// circle's point never leave the index, and nothing is logged.
+//
+//   find   some words: up to 8 places, best first, of which Where takes the first
+//   name   a point: up to 8 places, nearest first, of which captionOf picks the one that names a
+//          circle there
+//
+// A point is rounded to two decimals before anything reads it, whoever calls. This file imports
+// nothing else of the index's, so the image builds the place file in a stage of its own
+// (deploy/Dockerfile) from this file and the build's two scripts alone.
 
-import { captionOf } from './pages/words.ts'
+import { existsSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 
-export const TIMEOUT_MS = 5000
-export const KEEP_MS = 24 * 60 * 60 * 1000
-export const MAX = 10_000
+export const FILE = 'places.sqlite'
+/** How many places a question gives, at most. */
+export const MAX = 8
+/** A city section's city is within this many kilometres of it. */
+export const NEAR_KM = 30
+/** A town's size band: from how many live there, its radius. */
+export const BANDS = [
+  { people: 0, km: 1 },
+  { people: 10_000, km: 2 },
+  { people: 50_000, km: 3 },
+  { people: 200_000, km: 5 },
+  { people: 1_000_000, km: 10 },
+  { people: 5_000_000, km: 20 },
+]
+/** A place in this band or above, 200,000 people or more, comes before the whole name typed. */
+const BIG = 3
+/** The longest question, in characters, and the fewest letters its words hold: fewer finds nothing. */
+export const MAX_LENGTH = 100
+export const MIN_LETTERS = 2
+/** What the names of places credit, on the About page. */
+export const CREDIT = 'Places from GeoNames (https://www.geonames.org), CC BY 4.0.'
+
+// How words are compared, the same in the build and in every question: marks removed (each
+// letter's accents and every script's vowel signs, by Unicode's NFD), lower case, and split on
+// anything that is not a letter or a digit. The file's text search holds each name and context as
+// fold() gives them, and every question is folded so before it is searched, so a word matches the
+// same way in every script. (FTS5's own folding removes Latin accents only, and splits a word at a
+// vowel sign in Bengali, Devanagari, Tamil or Thai.)
+
+/** The words of `text`, folded. */
+export function words(text: string): string[] {
+  return text
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+}
+
+/** `text` folded to its words, one space between each. */
+export const fold = (text: string): string => words(text).join(' ')
+
+/**
+ * Every place, with what its order needs: `folded` its name as fold() gives it, `band` its size
+ * band, `people` how many live there, and `within` what may follow its name to stand alone, best
+ * first, one a line. `names` holds a town's other names, each folded too, with how many of
+ * GeoNames' towns use that spelling. `words` searches each place's name and context, folded,
+ * `others` the other names, folded, each by its place's or its name's id: each holds only its
+ * index, and neither the sizes only a relevance score reads. `spots` finds places by their point;
+ * `about` holds when the file was built and from what.
+ */
+export const SCHEMA = `
+create table places (
+  id integer primary key,
+  name text not null,
+  context text not null,
+  folded text not null,
+  lat real not null,
+  lon real not null,
+  radiusKm integer not null,
+  country text not null,
+  band integer not null,
+  people integer not null,
+  within text not null
+);
+create table names (id integer primary key, place integer not null, name text not null, folded text not null, uses integer not null);
+create virtual table words using fts5 (name, context, content = '', tokenize = 'unicode61 remove_diacritics 0', columnsize = 0);
+create virtual table others using fts5 (name, content = '', tokenize = 'unicode61 remove_diacritics 0', columnsize = 0);
+create virtual table spots using rtree (id, minLat, maxLat, minLon, maxLon);
+create table about (key text primary key, value text not null);
+`
+
+/**
+ * A place found: the name that matched, its context (the line saying where it is), its caption
+ * (the name that stands alone, the one line a page shows for a circle), its point, its radius in
+ * whole kilometres and its country, two letters.
+ */
+export type Place = { name: string; context: string; caption: string; lat: number; lon: number; radiusKm: number; country: string }
+export type Point = { lat: number; lon: number }
+
+const round2 = (x: number) => Math.round(x * 100) / 100
+
+/** Kilometres from the point `$lat`, `$lon` to each place, by the haversine formula. */
+const DISTANCE = `2 * 6371.0088 * asin(sqrt(
+  pow(sin(radians(p.lat - $lat) / 2), 2) + cos(radians($lat)) * cos(radians(p.lat)) * pow(sin(radians(p.lon - $lon) / 2), 2)))`
+
+const SHOWN = 'p.name, p.context, p.lat, p.lon, p.radiusKm, p.country, p.within'
+
+// Find: each place once, by how it matched. `kind` 0 is its own name holding every word, 1 another
+// of its names, 2 its name and context together; `whole`, the name that matched typed whole; and
+// `others`, every other name of it that holds every word, for showing the one closest to the words.
+//
+// The order: a name, its own or another, holding every word before a match that needs the context;
+// then a place of 200,000 people or more, the whole name typed, its own name before another, a
+// bigger band, and the most people. Far from anyone, a namesake is likelier meant than a town that
+// only starts with the words. Then by name and context, so one question always has one answer.
+const FIND = `
+with hits as (
+  select p.id as place, case when p.id in (select rowid from words where words match $named) then 0 else 2 end as kind,
+    null as other, instr($typed, ' ' || p.folded || ' ') > 0 as whole
+  from words join places p on p.id = words.rowid
+  where words match $all
+  union all
+  select n.place, 1, n.uses || ' ' || n.name, instr($typed, ' ' || n.folded || ' ') > 0
+  from others join names n on n.id = others.rowid
+  where others match $all
+), best as (
+  select place, min(kind) as kind,
+    max(case when kind <> 1 then whole end) as ownWhole, max(case when kind = 1 then whole end) as otherWhole,
+    group_concat(other, char(10)) as others
+  from hits group by place
+)
+select ${SHOWN}, b.kind, b.others
+from best b join places p on p.id = b.place
+order by b.kind < 2 desc, p.band >= ${BIG} desc, case when b.kind = 1 then b.otherWhole else b.ownWhole end desc,
+  b.kind, p.band desc, p.people desc, p.name, p.context
+limit ${MAX}`
+
+// Name's order: nearest, then a bigger band, the most people, then by name and context. The box is
+// searched in one or two pieces of longitude, two where it crosses 180 degrees.
+const NAMED = `
+select ${SHOWN}, km from (
+  select p.*, ${DISTANCE} as km from spots s join places p on p.id = s.id
+  where s.minLat <= $north and s.maxLat >= $south
+    and ((s.minLon <= $east and s.maxLon >= $west) or (s.minLon <= $east2 and s.maxLon >= $west2))
+) p order by km, band desc, people desc, name, context limit ${MAX}`
+/** Half-widths of the box, in degrees, tried in turn until its inner circle holds the 8th place. */
+const BOXES = [0.05, 0.2, 1, 5, 30, 180]
+const KM_PER_DEGREE = (Math.PI / 180) * 6371.0088
+
+/**
+ * Of the other names that matched, each with how many towns use its spelling, the one to show. A
+ * name the words typed differ from only by accents or capitals comes first, shown as GeoNames
+ * spells it: a person typing often leaves accents out, so "ciudad de mexico" shows Ciudad de
+ * México. Then: one written with capitals, where its script has them, as GeoNames' all-lower-case
+ * names are machine spellings; among names that differ only so, the spelling most towns use, then
+ * one with accents, so "roma" shows Roma, the name of hundreds of places, not the Hungarian Róma;
+ * else the shortest; else the first in code point order.
+ */
+export function closest(question: string, names: Array<{ name: string; uses: number }>): string {
+  const folded = fold(question)
+  const accented = (n: string) => /\p{M}/u.test(n.normalize('NFD'))
+  const rank = ({ name: n, uses }: { name: string; uses: number }) => {
+    const typed = fold(n) === folded
+    return [typed ? 0 : 1, n === n.toLowerCase() && n !== n.toUpperCase() ? 1 : 0, typed ? -uses : 0, typed && !accented(n) ? 1 : 0, n.length]
+  }
+  const before = (a: { name: string; uses: number }, b: { name: string; uses: number }) => {
+    const x = rank(a), y = rank(b)
+    const i = x.findIndex((v, j) => v !== y[j])
+    return i === -1 ? (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) : x[i]! - y[i]!
+  }
+  return [...names].sort(before)[0]!.name
+}
+
+/** A name that stands alone, a place's caption: the name, then the first of `within` that is not the name itself. */
+export function alone(name: string, within: string): string {
+  const after = within.split('\n').find((part) => part && fold(part) !== fold(name))
+  return after ? `${name}, ${after}` : name
+}
+
+/**
+ * Which of the names for a point names a circle there: the first, nearest first, whose own size
+ * times 5 is at least the circle's, so a city names a wide circle and a village or a section a
+ * small one; else the nearest. None when there are none.
+ */
+export function captionOf(answers: Array<{ caption: string; radiusKm: number }>, radiusKm: number): string | null {
+  return (answers.find((a) => a.radiusKm * 5 >= radiusKm) ?? answers[0])?.caption ?? null
+}
+
+export type Lookup = ReturnType<typeof openPlaces>
+
+/** The file, read-only. A missing file stops the start, naming it. */
+export function openPlaces(file: string) {
+  if (!existsSync(file)) throw new Error(`${file} is missing: npm run places makes it`)
+  const db = new DatabaseSync(file, { readOnly: true })
+  const find = db.prepare(FIND)
+  const named = db.prepare(NAMED)
+  const about = db.prepare('select key, value from about')
+  const shown = (r: Record<string, unknown>, name = r.name as string): Place => ({
+    name,
+    context: r.context as string,
+    caption: alone(name, r.within as string),
+    lat: r.lat as number,
+    lon: r.lon as number,
+    radiusKm: r.radiusKm as number,
+    country: r.country as string,
+  })
+
+  return {
+    db,
+    /** Up to 8 places one of whose names, or whose name and context, hold every word, best first; none for too few letters or too many characters. */
+    find(question: string): Place[] {
+      const all = words(question)
+      if (!all.length || question.length > MAX_LENGTH || all.join('').length < MIN_LETTERS) return []
+      const match = all.map((w) => `"${w}"*`).join(' ')
+      const found = find.all({ $all: match, $named: `name : (${match})`, $typed: ` ${fold(question)} ` })
+      const others = (r: Record<string, unknown>) => (r.others as string).split('\n').map((o) => ({ uses: Number(o.slice(0, o.indexOf(' '))), name: o.slice(o.indexOf(' ') + 1) }))
+      return found.map((r) => shown(r, r.kind === 1 ? closest(question, others(r)) : (r.name as string)))
+    },
+    /** Up to 8 places nearest the point, nearest first; none for a point off the globe. */
+    name(point: Point): Place[] {
+      const lat = round2(point.lat), lon = round2(point.lon)
+      if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) return []
+      let found: Array<Record<string, unknown>> = []
+      for (const d of BOXES) {
+        // A box that reaches a pole takes every longitude, since they all meet there.
+        const pole = Math.abs(lat) + d >= 90
+        const west = pole ? -180 : lon - d, east = pole ? 180 : lon + d
+        found = named.all({
+          $lat: lat,
+          $lon: lon,
+          $north: lat + d,
+          $south: lat - d,
+          $west: Math.max(west, -180),
+          $east: Math.min(east, 180),
+          // The piece across 180 degrees, or nothing.
+          $west2: east > 180 ? -180 : west < -180 ? west + 360 : 1,
+          $east2: east > 180 ? east - 360 : west < -180 ? 180 : 0,
+        })
+        // The box's inner circle: as far as the box reaches on every side.
+        const inner = d * KM_PER_DEGREE * (pole ? 1 : Math.cos(((Math.abs(lat) + d) * Math.PI) / 180))
+        if (found.length === MAX && (found[MAX - 1]!.km as number) <= inner) break
+      }
+      return found.map((r) => shown(r))
+    },
+    /** When the file was built, from what, and how many places it holds. */
+    about(): Record<string, unknown> {
+      return Object.fromEntries(about.all().map((r) => [r.key as string, JSON.parse(r.value as string)]))
+    },
+    close: () => db.close(),
+  }
+}
 
 /** The place Where found: its point as `near` writes one, `lat,lon`, and its caption, the name to show. */
 export type Found = { near: string; name: string }
 
+/** What the pages ask of the names of places. */
 export type Places = {
-  /** The first place places finds for these words, or null: none found, or places did not answer. */
-  find(words: string): Promise<Found | null>
-  /** The name to show for a circle, by its centre and its size; null when places names none or did not answer. */
-  caption(lat: number, lon: number, radiusKm: number): Promise<string | null>
-  /** The credit places' answers carry, or null before places has answered. */
-  credit(): Promise<string | null>
+  /** The first place found for these words, or null. */
+  find(words: string): Found | null
+  /** The name to show for a circle, by its centre and its size, or null. */
+  caption(lat: number, lon: number, radiusKm: number): string | null
+  /** The credit for the names of places; null with no file. */
+  credit: string | null
+  close(): void
 }
 
-/** One answer of places', as far as this index reads it. */
-type Answer = { caption: string; radiusKm: number; place: { lat: string; lon: string } }
-
-const DECIMAL = /^-?\d+(\.\d+)?$/
-const isAnswer = (v: unknown): v is Answer => {
-  const a = v as Answer | null
-  return !!a && typeof a.caption === 'string' && !!a.caption && Number.isInteger(a.radiusKm) && !!a.place && DECIMAL.test(String(a.place.lat)) && DECIMAL.test(String(a.place.lon))
-}
-
-/** Answers kept for a day by their question, at most MAX, the oldest dropped first. */
-class Kept<T> {
-  private readonly held = new Map<string, { at: number; value: T }>()
-  private readonly now: () => number
-  constructor(now: () => number) {
-    this.now = now
-  }
-  get(key: string): T | undefined {
-    const k = this.held.get(key)
-    if (k && this.now() - k.at < KEEP_MS) return k.value
-    this.held.delete(key)
-    return undefined
-  }
-  set(key: string, value: T): void {
-    this.held.delete(key)
-    this.held.set(key, { at: this.now(), value })
-    if (this.held.size > MAX) this.held.delete(this.held.keys().next().value!)
-  }
-}
-
-/** A point to two decimals, as places rounds one: `40.42,-3.7`. */
-const rounded = (n: number) => String(Math.round(n * 100) / 100 || 0)
-
-export function placesAt(url: string | null, now: () => number = Date.now): Places {
-  const found = new Kept<Found | null>(now)
-  const named = new Kept<Answer[]>(now)
-  let credit: { at: number; text: string } | null = null
-
-  /** Places' places for a path, [] for a question it refuses (too few letters), or null when it did not answer. */
-  async function ask(path: string): Promise<Answer[] | null> {
-    if (url === null) return null
-    try {
-      const res = await fetch(`${url}${path}`, { signal: AbortSignal.timeout(TIMEOUT_MS) })
-      if (res.status === 400) return []
-      if (!res.ok) return null
-      const body = (await res.json()) as { places?: unknown; credit?: unknown }
-      if (typeof body.credit === 'string') credit = { at: now(), text: body.credit }
-      return Array.isArray(body.places) ? body.places.filter(isAnswer) : null
-    } catch {
-      return null
-    }
-  }
-
+/** The names of places from this file; with none, as only a test runs it, no place is found or named. */
+export function placesAt(file: string | null): Places {
+  const places = file === null ? null : openPlaces(file)
   return {
-    async find(words) {
-      const key = words.trim().toLowerCase().replace(/\s+/g, ' ')
-      if (!key) return null
-      const kept = found.get(key)
-      if (kept !== undefined) return kept
-      const answers = await ask(`/v1/find?q=${encodeURIComponent(key)}`)
-      if (answers === null) return null
-      const first = answers[0]
-      const out = first ? { near: `${first.place.lat},${first.place.lon}`, name: first.caption } : null
-      found.set(key, out)
-      return out
+    find(text) {
+      const first = places?.find(text)[0]
+      return first ? { near: `${first.lat},${first.lon}`, name: first.caption } : null
     },
-    async caption(lat, lon, radiusKm) {
-      const key = `${rounded(lat)},${rounded(lon)}`
-      let answers = named.get(key)
-      if (answers === undefined) {
-        const asked = await ask(`/v1/name?near=${key}`)
-        if (asked === null) return null
-        named.set(key, (answers = asked))
-      }
-      return captionOf(answers, radiusKm)
-    },
-    async credit() {
-      if (url !== null && (!credit || now() - credit.at >= KEEP_MS)) {
-        try {
-          const res = await fetch(`${url}/`, { signal: AbortSignal.timeout(TIMEOUT_MS) })
-          const body = res.ok ? ((await res.json()) as { credit?: unknown }) : {}
-          if (typeof body.credit === 'string') credit = { at: now(), text: body.credit }
-        } catch {
-          // Places did not answer: the credit last seen, if any.
-        }
-      }
-      return credit?.text ?? null
-    },
+    caption: (lat, lon, radiusKm) => (places ? captionOf(places.name({ lat, lon }), radiusKm) : null),
+    credit: places ? CREDIT : null,
+    close: () => places?.close(),
   }
 }

@@ -109,8 +109,8 @@ test('a field holding several places: a search near any of them finds the listin
   assert.deepEqual(await near('near=37.40,-5.98&km=1'), [[both, 1.1]])
   // Between the two towns, far from either circle: nothing.
   assert.deepEqual(await near('near=39.00,-4.80&km=10'), [])
-  // Its page says each place in words, with a link to its point on the map: here with no places
-  // service to name them, by their size alone.
+  // Its page says each place in words, with a link to its point on the map: here with no place file
+  // to name them, by their size alone.
   const html = (await page(i, `/profiles/${both}`)).text
   assert.match(html, /<dt>Courts<\/dt><dd>Within 1 km<br><a href="https:\/\/www\.openstreetmap\.org\/\?mlat=40\.42[^"]*">See on a map<svg[\s\S]*?<\/a><br>Within 1 km<br><a href="https:\/\/www\.openstreetmap\.org\/\?mlat=37\.39[^"]*">See on a map<svg/)
   assert.deepEqual((await twin<ListingPage>(i, `/profiles/${both}.json`)).body.captions, { courts: [null, null] })

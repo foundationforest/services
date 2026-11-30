@@ -3,10 +3,11 @@
 // alone, the JSON-LD every page carries, the top bar and the foot, the font served here and nothing
 // asked of another site, the forms with no script, the one rule for the greens; the results in their
 // one look, a grid or a list by their market's preview; search's filters and its three orders; Where,
-// against this repo's places on its own small world; a market's page, its sides and its one filters
-// form; a listing's page and its twin, its photos, its prices as the markets read them and its places in the app's words, who
-// posted it and the reviews they received, and the app's link about it; the profile page; the front
-// page's tiles; the About page and places' credit; and every URL the files for AI agents name.
+// against the place file of a small world in GeoNames' formats; a market's page, its sides and its
+// one filters form; a listing's page and its twin, its photos, its prices as the markets read them
+// and its places in the app's words, who posted it and the reviews they received, and the app's link
+// about it; the profile page; the front page's tiles; the About page and the credit for the names of
+// places; and every URL the files for AI agents name.
 
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -22,6 +23,7 @@ import { animalOf } from '../src/animals.ts'
 import { colorFor } from '../src/avatar.ts'
 import { ROOT } from '../src/index.ts'
 import { loadLists } from '../src/lists.ts'
+import { CREDIT } from '../src/places.ts'
 import { answerText, BETA, inWords, layoutOf, offerOf, photosOf, type Result, titleOf, valueText } from '../src/pages/common.ts'
 import { home } from '../src/pages/home.ts'
 import { market, type MarketPage } from '../src/pages/market.ts'
@@ -31,7 +33,7 @@ import { search, type SearchPage } from '../src/pages/search.ts'
 import { about } from '../src/pages/about.ts'
 import { draw, esc, type Page, short, siteOf } from '../src/pages/template.ts'
 import { validateJsonLd } from './schemaorg/validate.ts'
-import { at, index, listsDir, verifier, MARKETS, page, post, profile, publishProfile, startHost, startPlaces, TEST_APPS, twin } from './world.ts'
+import { at, index, listsDir, verifier, MARKETS, page, placeFile, post, profile, publishProfile, startHost, TEST_APPS, twin } from './world.ts'
 
 const BASE = 'https://index.test.example'
 /** The site's fixed parts, as the index draws its pages with them: the markets, and the apps the test lists name. */
@@ -45,7 +47,7 @@ const COAT = ['04ea806c667cd600b86061122fb9a7192c76405d58e14d63d29c51825dc7ec86'
 const by = verifier()
 const keys = [{ key: by.key, verifier: by.name, label: 'face check', confidence: 0.75 }]
 let host: Awaited<ReturnType<typeof startHost>>
-let places: Awaited<ReturnType<typeof startPlaces>>
+let places: string
 let i: Awaited<ReturnType<typeof index>>
 const people: { [name: string]: Awaited<ReturnType<typeof profile>> } = {}
 /** Each entry written below, by its address, `<profile>/<path>`, with its own time. */
@@ -53,7 +55,7 @@ const times = new Map<string, number>()
 
 before(async () => {
   host = await startHost()
-  places = await startPlaces()
+  places = await placeFile()
   for (const [name, label] of Object.entries({ a: 'lessons/tutor', b: 'lessons/tutor', c: 'lessons/tutor', s1: 'lessons/student', s2: 'lessons/student', seller: 'wardrobe/seller', repairer: 'repairs/repairer' })) {
     people[name] = await profile(label, [by])
   }
@@ -115,13 +117,12 @@ before(async () => {
   ]
   for (const e of written) times.set(`${e.profile}/${e.path}`, e.time)
   await post(host.url, written)
-  i = await index({ hosts: [host.url], keys }, { places: places.url })
+  i = await index({ hosts: [host.url], keys }, { places })
   await i.pass()
 })
 after(async () => {
   await i.close()
   await host.close()
-  await places.close()
 })
 
 const keysOf = (o: object) => Object.keys(o).sort()
@@ -502,17 +503,16 @@ test("search's orders: Top rated by default, a place reordering nothing; Nearest
   assert.ok(links.includes(`<a href="${BASE}/search?q=maths&amp;near=40.53%2C-3.70&amp;near.name=North&amp;km=10">Top rated</a>`), links)
 })
 
-test('Where: typed words become near and the place\'s name, by places; every link carries them, never the words', async () => {
-  const asked = (await (await fetch(`${places.url}/v1/find?q=chamberi`)).json()) as { places: Array<{ caption: string; place: { lat: string; lon: string } }> }
-  const chamberi = { near: `${asked.places[0]!.place.lat},${asked.places[0]!.place.lon}`, name: asked.places[0]!.caption, km: 10 }
-  assert.equal(chamberi.name, 'Chamberí, Madrid')
-  // The first place places finds: its point is near, its caption the name; the words stay in the
+test("Where: typed words become near and the place's name, by the place file; every link carries them, never the words", async () => {
+  // Chamberí, in the small world, at 40.43404, -3.70379, kept to four decimals.
+  const chamberi = { near: '40.434,-3.7038', name: 'Chamberí, Madrid', km: 10 }
+  // The first place the file finds: its point is near, its caption the name; the words stay in the
   // query as given. The results are those within reach, still Top rated.
   const typed = await s('where=chamberi')
   assert.deepEqual([typed.place, typed.query], [chamberi, { where: 'chamberi' }])
   assert.deepEqual(who(typed), ['a', 'seller'])
   assert.deepEqual((await s('where=chamberi&km=2')).place, { ...chamberi, km: 2 })
-  // An AI's link carries near alone: places names it now, as a circle of km there.
+  // An AI's link carries near alone: the file names it now, as a circle of km there.
   assert.deepEqual((await s('near=40.53,-3.70')).place, { near: '40.53,-3.70', name: 'Chamberí, Madrid', km: 10 })
   // A link that carries the name is not asked again.
   assert.deepEqual((await s('near=40.53,-3.70&near.name=North of Madrid')).place, { near: '40.53,-3.70', name: 'North of Madrid', km: 10 })
@@ -551,29 +551,6 @@ test('Where: typed words become near and the place\'s name, by places; every lin
   assert.deepEqual([...where.matchAll(/<input type="radio" name="km" value="(\d+)"( checked)?>/g)].map((m) => `${m[1]}${m[2] ? '*' : ''}`), ['2', '5', '10*', '25', '50'])
   assert.ok(where.includes('<input type="hidden" name="q" value="maths">') && where.includes('<button class="btn go" type="submit">Search</button>'))
   assert.ok(where.includes(`<a class="link" href="${BASE}/search?q=maths">Anywhere</a>`))
-})
-
-test("places' answers are kept: a name asked once is not asked again, and a page with no answer still opens, its place unnamed", async () => {
-  const own = await startPlaces()
-  const kept = await index({ hosts: [host.url], keys }, { places: own.url })
-  try {
-    await kept.pass()
-    const a = addressOf('a')
-    assert.deepEqual((await twin<ListingPage>(kept, `/profiles/${a}/listing/a.json`)).body.captions, { place: ['Madrid, Spain'] })
-    assert.equal((await twin<SearchPage>(kept, '/search.json?where=chamberi')).body.place!.name, 'Chamberí, Madrid')
-    await own.close()
-    // Places is gone: what it said is kept; what it was never asked has no name, and the pages open.
-    assert.deepEqual((await twin<ListingPage>(kept, `/profiles/${a}/listing/a.json`)).body.captions, { place: ['Madrid, Spain'] })
-    assert.equal((await twin<SearchPage>(kept, '/search.json?where=chamberi')).body.place!.name, 'Chamberí, Madrid')
-    assert.deepEqual((await twin<SearchPage>(kept, '/search.json?near=10.00,10.00')).body.place, { near: '10.00,10.00', name: null, km: 10 })
-    assert.equal((await twin<SearchPage>(kept, '/search.json?where=munich')).body.place, null)
-    const coat = await page(kept, `/profiles/${addressOf('seller')}/listing/coat`)
-    assert.equal(coat.status, 200)
-    assert.ok(coat.text.includes('<dt>Location</dt><dd>Within 2 km<br>'))
-    assert.ok(mainOf((await page(kept, '/search?near=10.00,10.00')).text).includes('10.00, 10.00 · 10 km'))
-  } finally {
-    await kept.close()
-  }
 })
 
 test('the files for AI agents: every URL of this index they name answers', async () => {
@@ -626,7 +603,7 @@ test("a listing's page and its twin: its fields in its market's order, its place
   assert.deepEqual(o.pieces, { title: 'text', ...Object.fromEntries(Object.entries(lessons.listing).map(([name, f]) => [name, f.piece])), contact: 'text' })
   assert.deepEqual(o.units, { minutes: 'minutes', ages: 'years' })
   assert.deepEqual(o.labels, { subjects: { maths: 'Maths', physics: 'Physics' }, languages: { en: 'English', es: 'Spanish' }, mode: { 'in-person': 'In person' } })
-  // Its place named by places at its centre: Madrid, whose size times 5 reaches its 5 km.
+  // Its place named at its centre: Madrid, whose size times 5 reaches its 5 km.
   assert.deepEqual(o.captions, { place: ['Madrid, Spain'] })
   // The reviews its profile received that count: how many, and the two newest, as its page gives them.
   assert.equal(o.reviews.count, 2)
@@ -741,7 +718,7 @@ test("photos: each file a listing's fields name, linked at its profile entry's f
   assert.ok(html.includes('<div class="kv"><dt>Condition</dt><dd>Like new</dd></div>'))
   assert.ok(html.includes('<div class="kv"><dt>Size</dt><dd>XL</dd></div>'))
   assert.deepEqual(o.labels, { wearer: { women: 'Women' }, kind: { coat: 'Coat' }, size: { xl: 'XL' }, condition: { 'like-new': 'Like new' } })
-  // Its place named by places: Chamberí, the nearest, whose size times 5 reaches its 2 km.
+  // Its place named: Chamberí, the nearest, whose size times 5 reaches its 2 km.
   assert.ok(html.includes('<div class="kv"><dt>Location</dt><dd>Within 2 km of Chamberí, Madrid<br><a href="https://www.openstreetmap.org/?mlat=40.50&amp;mlon=-3.70#map=15/40.50/-3.70">See on a map<svg'))
   // Its title, the description's first line; the rest under About, in full.
   assert.ok(html.includes('<h1>A wool coat, worn twice.</h1><div class="prices"><p><span class="d">€40</span></p></div>'))
@@ -797,8 +774,8 @@ test('the apps a page links to: lists/apps.json, a message link and an about lin
   assert.deepEqual(loadLists(ROOT).apps, [{ name: 'Forest app', message: 'https://app.forest.foundation/message?to={address}', about: 'https://app.forest.foundation/message?to={address}&listing={listing}' }])
   assert.deepEqual(loadLists(listsDir({ ...keysList, apps: null })).apps, [])
 
-  // Without the file, and with no places: a profile's page and a listing's page link to no app, and
-  // a place shows by its size alone.
+  // Without lists/apps.json, and with no place file: a profile's page and a listing's page link to
+  // no app, and a place shows by its size alone.
   const none = await index({ ...keysList, apps: null })
   try {
     await none.pass()
@@ -1014,9 +991,9 @@ test('the About page and its twin: what this index is, its links, what it reads,
   assert.deepEqual(keysOf(o), ['credit', 'index', 'lists'])
   assert.equal(o.index, i.address)
   assert.deepEqual(o.lists, (await twin<{ lists: unknown }>(i, '/index.json')).body.lists)
-  // Places' own credit, as its answers carry it: GeoNames and Correos de México, each CC BY 4.0.
-  assert.equal(o.credit, ((await (await fetch(`${places.url}/`)).json()) as { credit: string }).credit)
-  assert.match(o.credit, /GeoNames[\s\S]*CC BY 4\.0[\s\S]*Correos de México[\s\S]*CC BY 4\.0/)
+  // The credit for the names of places: GeoNames, CC BY 4.0.
+  assert.equal(o.credit, CREDIT)
+  assert.equal(o.credit, 'Places from GeoNames (https://www.geonames.org), CC BY 4.0.')
   const html = mainOf((await page(i, '/about')).text)
   inOrder(html, [
     '<h1>About this index</h1>',

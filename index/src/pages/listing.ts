@@ -1,7 +1,7 @@
 // `/profiles/<address>/listing/<id>`: one listing, at its own address under /profiles. Its photos,
 // its fields in the order its market asks its role (its title and description first, then its
-// preview's) with each one's piece and each number's unit, the name places gives each of its
-// places' centres, who posted it and what that profile shows with the two latest reviews it
+// preview's) with each one's piece and each number's unit, the name the place file gives each of
+// its places' centres, who posted it and what that profile shows with the two latest reviews it
 // received, and how to reach them: the contact the listing gives, and a link to message the profile
 // about this listing from each app lists/apps.json names (its `about`). A listing that is not listed
 // has its page too, saying why, as its profile's page does.
@@ -48,7 +48,7 @@ export type ListingPage = {
   units: { [field: string]: string }
   /** For each choice field it holds, how each value it holds reads, such as `{ size: { xl: "XL" } }`. */
   labels: { [field: string]: { [value: string]: string } }
-  /** For each place field it holds, the caption places gives each place's centre, in its answers' order; null where places names none. */
+  /** For each place field it holds, the caption the place file gives each place's centre, in its answers' order; null where it names none. */
   captions: { [field: string]: Array<string | null> }
   /** The reviews its profile received that count here: how many, and the newest LATEST, as its profile's page gives them. */
   reviews: { count: number; latest: ReviewEntry[] }
@@ -98,13 +98,13 @@ export const listing: Page<ListingPage> = {
     const asked = askedOf(markets, found.market, found.role)
     const body = parse<{ [key: string]: unknown }>(found.body)
     // Each place field's places, by its piece, or by its shape where its market names none, each
-    // named by places at its centre, as words.ts picks the name for its size.
+    // named by the place file at its centre, as captionOf picks the name for its size (../places.ts).
     const pieces = piecesOf(asked)
     const captions: ListingPage['captions'] = {}
     for (const [name, v] of Object.entries(body)) {
       const answers = (Array.isArray(v) ? v : [v]).filter(isPlace)
       if (!answers.length || (name in pieces && pieces[name] !== 'place')) continue
-      captions[name] = await Promise.all(answers.map((p) => places.caption(Number(p.lat), Number(p.lon), p.radiusKm)))
+      captions[name] = answers.map((p) => places.caption(Number(p.lat), Number(p.lon), p.radiusKm))
     }
     const received = (
       store.db

@@ -1,2 +1,3 @@
-# Run by hand: the seed and the file, made in DATA_DIR.
+# Run by hand: the seed and the file, made in DATA_DIR, and the place file npm run places makes.
 data/
+places.sqlite*

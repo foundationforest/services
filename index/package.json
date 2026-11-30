@@ -11,6 +11,7 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/main.ts",
     "rebuild": "node --disable-warning=ExperimentalWarning src/main.ts rebuild",
+    "places": "node --disable-warning=ExperimentalWarning scripts/places.ts",
     "test": "node --disable-warning=ExperimentalWarning --test --test-force-exit --test-concurrency=1 test/*.test.ts",
     "check": "tsc --noEmit"
   },
@@ -20,7 +21,8 @@
     "@foundationforest/keys": "file:../standard/keys",
     "@foundationforest/markets": "file:../markets/build",
     "@foundationforest/proofs": "file:../standard/proofs",
-    "@phosphor-icons/core": "2.1.1"
+    "@phosphor-icons/core": "2.1.1",
+    "fflate": "0.8.3"
   },
   "devDependencies": {
     "@types/node": "22.20.2",

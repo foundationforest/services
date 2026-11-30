@@ -16,7 +16,7 @@ import { pathToFileURL } from 'node:url'
 import { ROOT } from '../src/index.ts'
 import { SEED_FILE } from '../src/seed.ts'
 import { openStore } from '../src/store.ts'
-import { MARKETS, at, cleanup, index, listsDir, verifier, post, profile, publishProfile, startHost, tmp } from './world.ts'
+import { MARKETS, at, cleanup, index, listsDir, placeFile, verifier, post, profile, publishProfile, startHost, tmp } from './world.ts'
 
 /** A child process's exit code once its output is all read, or 'still running' once `ms` pass, when it is killed. */
 function exitOf(child: ReturnType<typeof spawn>, ms: number): Promise<number | null | 'still running'> {
@@ -134,6 +134,8 @@ test('`node src/main.ts rebuild`, with something still open, says it rebuilt and
   const dir = join(parent, 'index')
   mkdirSync(dir)
   for (const f of ['src', 'package.json', 'llms.txt', 'skill.md']) cpSync(join(ROOT, f), join(dir, f), { recursive: true })
+  // Its place file, as the image holds one beside src/: the small world's.
+  cpSync(await placeFile(), join(dir, 'places.sqlite'))
   const lists = listsDir({ hosts: [host.url], keys: [{ key: by.key, verifier: by.name, label: 'face check', confidence: 0.75 }] })
   for (const f of ['lists', 'config']) cpSync(join(lists, f), join(dir, f), { recursive: true })
   symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'))
