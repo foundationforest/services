@@ -48,24 +48,39 @@ function rulesOf(asked: Asked) {
   return { ...rules, ...list, ...(choices && { choices: Object.fromEntries(choices.map((c) => [c.value, c.label])) }), takes }
 }
 
+/** Whether two rules are the same: they are JSON the package made, so the same text. */
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
 /**
  * What a market asks, from the package's ask: its file but its fields, with its preview; each
  * field's rules once, by kind (`fields`); and each role's words, in the order a form asks them
  * (`roles`): for its listings, and for a review about a profile of that role, whose fields and words
  * the role reviewed picks. A vouch's and a report's are the same for every role.
+ *
+ * A rule may differ by role: a field several only from the roles it names, a price for one spot in a
+ * listing by a role that spots is for, and so how its answer is written. So `fields` holds each rule
+ * that is the same for every role asked the field, and a role's words hold, beside them, each of its
+ * own that is not, so no role reads another's.
  */
 export function describe(markets: Markets, market: Market) {
   const { listing: _, review: __, ...file } = market
-  const fields: { [kind: string]: { [name: string]: ReturnType<typeof rulesOf> } } = Object.fromEntries(KINDS.map((kind) => [kind, {}]))
-  const keep = (kind: string, asked: Asked[]) => {
-    for (const a of asked) fields[kind]![a.name] ??= rulesOf(a)
-    return asked.map(wordsOf)
+  const fields: { [kind: string]: { [name: string]: Partial<ReturnType<typeof rulesOf>> } } = Object.fromEntries(KINDS.map((kind) => [kind, {}]))
+  const keep = (kind: string, byRole: Array<[string, Asked[]]>) => {
+    const all = new Map<string, Array<ReturnType<typeof rulesOf>>>()
+    for (const [, asked] of byRole) for (const a of asked) all.set(a.name, [...(all.get(a.name) ?? []), rulesOf(a)])
+    for (const [name, rules] of all) fields[kind]![name] = Object.fromEntries(Object.entries(rules[0]!).filter(([key, value]) => rules.every((r) => same(r[key as keyof typeof r], value))))
+    return Object.fromEntries(
+      byRole.map(([role, asked]) => [
+        role,
+        asked.map((a) => ({ ...wordsOf(a), ...Object.fromEntries(Object.entries(rulesOf(a)).filter(([key]) => !Object.hasOwn(fields[kind]![a.name]!, key))) })),
+      ]),
+    )
   }
-  const roles = Object.fromEntries(
-    market.roles.map(({ role }) => [role, { listing: keep('listing', markets.ask(market.name, role)), review: keep('review', markets.ask(market.name, role, 'review', role)) }]),
-  )
+  const listings = keep('listing', market.roles.map(({ role }) => [role, markets.ask(market.name, role)]))
+  const reviews = keep('review', market.roles.map(({ role }) => [role, markets.ask(market.name, role, 'review', role)]))
+  const roles = Object.fromEntries(market.roles.map(({ role }) => [role, { listing: listings[role]!, review: reviews[role]! }]))
   const first = market.roles[0]!.role
-  const vouch = keep('vouch', markets.ask(market.name, first, 'vouch'))
-  const report = keep('report', markets.ask(market.name, first, 'report'))
+  const vouch = keep('vouch', [[first, markets.ask(market.name, first, 'vouch')]])[first]!
+  const report = keep('report', [[first, markets.ask(market.name, first, 'report')]])[first]!
   return { market: { ...file, preview: previewOf(market) }, fields, roles, vouch, report }
 }

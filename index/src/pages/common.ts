@@ -2,11 +2,12 @@
 // as the JSON gives it, a listing as every page gives it (its page and its photos among it), a
 // search or market result, and how the HTML draws each from the object: a market's icon on its
 // color, a profile's animal, the badges, a rating, a result in its one look (a picture and three
-// lines in a grid, or two lines in a list, by its market's preview), the words of an answer as the markets read it, each
-// price and place in the app's words (words.ts), a beta market's flag and line, the line for a
-// market gone from the directory, and the fold that says what a profile's numbers mean.
+// lines in a grid, or two lines in a list, by its market's preview), the words of an answer and of
+// each price as the markets read it, each place in the app's words (words.ts), a beta market's flag
+// and line, the line for a market gone from the directory, and the fold that says what a profile's
+// numbers mean.
 
-import { type Asked, type DateValue, type Field, type Markets, nameWords, previewOf } from '@foundationforest/markets'
+import { type Asked, type Field, type Markets, nameWords, type PriceValue, previewOf } from '@foundationforest/markets'
 
 import { ANIMALS, animalOf } from '../animals.ts'
 import { colorFor, NO_NUMBER } from '../avatar.ts'
@@ -15,7 +16,6 @@ import type { ListedApp } from '../lists.ts'
 import { parse, type Store } from '../store.ts'
 import { icon, marketIconOf } from './icons.ts'
 import { html, Raw, type Site, urls } from './template.ts'
-import { priceParts, priceText } from './words.ts'
 
 /**
  * What a profile shows: its ratings, from 1 to 10 to one decimal, with how many raters scored it;
@@ -62,6 +62,9 @@ export const messageOf = (apps: ListedApp[], address: string) => apps.map((a) =>
 export const aboutOf = (apps: ListedApp[], address: string, listing: string) =>
   apps.map((a) => ({ name: a.name, url: a.about.replaceAll('{address}', encodeURIComponent(address)).replaceAll('{listing}', encodeURIComponent(listing)) }))
 
+/** Each market's ask, by role, once: the markets are fixed while the index runs. */
+const ASKED = new WeakMap<Markets, Map<string, Asked[]>>()
+
 /**
  * The fields a market asks a role's listing, in order, as the markets' `ask` gives them: its
  * description first, then its preview's, each after the fields its `when` names, then the rest,
@@ -70,7 +73,11 @@ export const aboutOf = (apps: ListedApp[], address: string, listing: string) =>
  */
 export function askedOf(markets: Markets, market: string | null, role: string | null): Asked[] {
   const m = market === null ? undefined : markets.market(market)
-  return m && m.roles.some((r) => r.role === role) ? markets.ask(m.name, role!) : []
+  if (!m || !m.roles.some((r) => r.role === role)) return []
+  const byRole = ASKED.get(markets) ?? ASKED.set(markets, new Map()).get(markets)!
+  const key = `${m.name}/${role}`
+  if (!byRole.has(key)) byRole.set(key, markets.ask(m.name, role!))
+  return byRole.get(key)!
 }
 
 /** Each asked field's piece: `photo` names photos, `price`, `place` and the rest of the markets' eight. */
@@ -156,7 +163,7 @@ export const countText = (n: number, word: string) => `${n} ${wordFor(n, word)}`
 /** A role's word for its listings, from its market's file: `offers` or `requests`; none for a role the market does not name. */
 export const wordOf = (site: Site, market: string | null, role: string | null) => (market ? site.markets.market(market)?.roles.find((r) => r.role === role)?.listings : undefined)
 
-/** Whether a role's listings are requests, whose prices are the most they would pay: "Up to €60". */
+/** Whether a role's listings are requests, whose prices are the most they would pay, each under its label: "Budget €60". */
 export const isRequest = (site: Site, market: string | null, role: string | null) => wordOf(site, market, role) === 'requests'
 
 /** What beta means, as a market's page says it under its summary. */
@@ -258,30 +265,56 @@ export const isPlace = (v: unknown): v is Place => {
 /** Where a place's point is on openstreetmap.org, marked. */
 export const mapUrl = (p: Place) => `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=15/${p.lat}/${p.lon}`
 
-/** A price, as the markets write one. */
-type Price = { amount: string; currency: string; per?: string; count?: string; note?: string }
+/**
+ * A price, read by its shape, as the markets write one: an amount and a currency as text, per hour
+ * or for the whole deal, and nothing else, so the markets read it; a listing that does not fit its
+ * market may hold anything.
+ */
+const isPrice = (v: unknown): v is PriceValue => {
+  const o = v as { [key: string]: unknown } | null
+  return (
+    !!o &&
+    typeof o === 'object' &&
+    !Array.isArray(o) &&
+    Object.keys(o).every((k) => k === 'amount' || k === 'currency' || k === 'per') &&
+    typeof o.amount === 'string' &&
+    typeof o.currency === 'string' &&
+    (o.per === undefined || o.per === 'hour')
+  )
+}
+
+/** A listing's price: the answer of one of its market's price fields, with that field as `ask` gives it for the role. */
+export type Priced = { field: Asked; price: PriceValue }
 
 /**
- * Each price a listing gives, in its writer's order: its price is always a list of them in the
- * markets' format; one held alone, as before it, is a list of one. Only those that are prices.
+ * Each price a listing gives: the answer of each field its market asks the role whose piece is a
+ * price, in the order `ask` gives them, found by the market's file, never by a field's name. Only
+ * those that are prices by their shape.
  */
-export function pricesOf(body: { [key: string]: unknown }): Price[] {
-  const held = body.price === undefined ? [] : Array.isArray(body.price) ? body.price : [body.price]
-  return held.filter((m): m is Price => priceParts(m) !== null && typeof m.amount === 'string' && typeof m.currency === 'string')
+export function pricesOf(markets: Markets, market: string | null, role: string | null, body: { [key: string]: unknown }): Priced[] {
+  return askedOf(markets, market, role).flatMap((field) => (field.piece === 'price' && isPrice(body[field.name]) ? [{ field, price: body[field.name] as PriceValue }] : []))
+}
+
+/**
+ * A price in words, as the markets' `read` says it: "$40", "€18 an hour", and "€25 each" where the
+ * price is for one spot; a request's under its market's label for its role first, "Budget €60".
+ * Empty for no price.
+ */
+export function priceText(markets: Markets, p: Priced | undefined, request: boolean): string {
+  if (!p) return ''
+  const said = markets.read(p.field, p.price)
+  return request ? `${p.field.label} ${said}` : said
 }
 
 /**
  * An answer as words on a page, as the markets' `read` says it in English: a choice by how its
- * value reads (es as Spanish), a number in its unit, a date's days and hours. `read` leaves a date's
- * zone out, so each answer with hours says its zone beside them, by its name. A photo is no words:
- * it is drawn as a photo; a place is drawn in the app's words (words.ts). Only for an answer that
- * fits its field (fits).
+ * value reads (es as Spanish), a number in its unit, a date's days and hours, `full` as a listing's
+ * page shows it and else as a line. No zone beside the hours: they are the hours where the
+ * listing's place is. A photo is no words: it is drawn as a photo; a place is drawn in the app's
+ * words (words.ts). Only for an answer that fits its field (fits).
  */
-export function answerText(markets: Markets, field: Field, value: unknown): string {
-  if (field.piece === 'photo') return ''
-  if (field.piece !== 'date') return markets.read(field, value)
-  const answers = (field.several ? value : [value]) as DateValue[]
-  return answers.map((v) => `${markets.read({ piece: 'date' }, v)}${v.zone === undefined ? '' : ` (${v.zone})`}`).join('; ')
+export function answerText(markets: Markets, field: Field, value: unknown, full = false): string {
+  return field.piece === 'photo' ? '' : markets.read(field, value, { full })
 }
 
 /** An answer as words, read by its shape alone: for a listing that does not fit its market, whose answers the markets do not read. */
@@ -314,8 +347,9 @@ export const titleIn = (body: { [key: string]: unknown }): string => (typeof bod
 
 /**
  * A listing's title, as the app writes it: its own title; else its description's first line; else,
- * for one with no description, the first of its market's preview fields it holds, but its price and
- * its photos, as the markets read it when it fits its market, else by its shape; else "A listing".
+ * for one with no description, the first of its market's preview fields it holds, but its prices and
+ * its photos, as the markets read it, as a line, when it fits its market, else by its shape; else
+ * "A listing".
  */
 export function titleOf(site: Site, market: string | null, role: string | null, body: { [key: string]: unknown }): string {
   const own = titleIn(body)
@@ -323,7 +357,7 @@ export function titleOf(site: Site, market: string | null, role: string | null, 
   if (typeof body.description === 'string' && body.description.trim()) return firstLine(body.description, 140)
   const m = market === null ? undefined : site.markets.market(market)
   const read = fits(site.markets, market, role, body)
-  const name = (m ? previewOf(m) : []).find((n) => n !== 'price' && n !== 'description' && m!.listing[n] && m!.listing[n]!.piece !== 'photo' && body[n] !== undefined)
+  const name = (m ? previewOf(m) : []).find((n) => n !== 'description' && m!.listing[n] && m!.listing[n]!.piece !== 'photo' && m!.listing[n]!.piece !== 'price' && body[n] !== undefined)
   return (name && (read ? answerText(site.markets, m!.listing[name]!, body[name]) : valueText(body[name]))) || 'A listing'
 }
 
@@ -356,13 +390,13 @@ function line2Html(r: Shows): Raw {
  * Results in their one look, as a grid of pictures or a list (layoutOf), each a link to the
  * listing's page. In a grid: its picture (its first photo, square; with none, its market's icon on
  * a tint of its color), with its market's mark on the photo when `mark`, as search shows results of
- * many markets; its title on a line of its own, never squeezed; its first price, in the app's words,
- * bold, under it; then the quiet line. In a list: its title with its first price at the right, then
- * the quiet line.
+ * many markets; its title on a line of its own, never squeezed; its first price, as the markets read
+ * it, bold, under it; then the quiet line. In a list: its title with its first price at the right,
+ * then the quiet line.
  */
 export function resultsHtml(site: Site, items: Shows[], o: { layout: 'grid' | 'list'; mark?: boolean }): Raw {
   const one = (r: Shows) => {
-    const price = priceText(pricesOf(r.listing.body)[0], isRequest(site, r.market, r.role))
+    const price = priceText(site.markets, pricesOf(site.markets, r.market, r.role, r.listing.body)[0], isRequest(site, r.market, r.role))
     const title = html`<span class="t">${titleOf(site, r.market, r.role, r.listing.body)}</span>`
     const cost = price ? html`<span class="p">${price}</span>` : ''
     const quiet = html`<span class="l2">${line2Html(r)}</span>`
@@ -424,17 +458,17 @@ export function aggregateOf(s: Shown): { [key: string]: unknown } | null {
 
 /**
  * A listing as a schema.org Offer, at its page, with its photos, its own title as its name when it
- * has one, its description, each of its prices, and its seller's rating. A price with a per is a
- * price for its count of it, as its reference quantity.
+ * has one, its description, each of its prices, and its seller's rating. A price per hour is a price
+ * for one hour, as its reference quantity.
  */
-export function offerOf(r: Result, base: string): { [key: string]: unknown } {
+export function offerOf(markets: Markets, r: Result, base: string): { [key: string]: unknown } {
   const body = r.listing.body
   const title = titleIn(body)
-  const prices = pricesOf(body).map((p) => ({
+  const prices = pricesOf(markets, r.market, r.role, body).map(({ price: p }) => ({
     '@type': 'UnitPriceSpecification',
     price: p.amount,
     priceCurrency: p.currency,
-    ...(typeof p.per === 'string' && { referenceQuantity: { '@type': 'QuantitativeValue', value: Number(p.count ?? 1), unitText: p.per } }),
+    ...(p.per === 'hour' && { referenceQuantity: { '@type': 'QuantitativeValue', value: 1, unitText: p.per } }),
   }))
   const rating = aggregateOf(r)
   return {

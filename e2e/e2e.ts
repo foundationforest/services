@@ -419,10 +419,10 @@ async function main() {
   type Words = Array<{ name: string; question: string }>
   const asks = (kind: 'listing' | 'review') => (read.roles[sellerRole] as { [kind: string]: Words })[kind]!.map((f) => f.name)
   assert.ok(asks('listing').includes('description') && asks('review').includes('listing') && read.fields.listing.description.takes, 'the seller’s AI reads what its listing and a review about it ask, and how each answer is written')
-  // A description, and a price where the market has one: a list of one, with no per, which a price may always leave out.
+  // A description, and a price where the market has one: one answer, for the whole deal, which every price may be.
   const offer = {
     description: 'A test listing, written by an AI through the MCP server by the end-to-end test.',
-    ...(read.fields.listing.price?.piece === 'price' && { price: [{ amount: '2', currency: 'USD' }] }),
+    ...(read.fields.listing.price?.piece === 'price' && { price: { amount: '2', currency: 'USD' } }),
   }
   const beforeListing = await held(seller.address)
   const posted = await seller.ai!.call('post_listing', { label: seller.label, id: 'offer', fields: offer })
