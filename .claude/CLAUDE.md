@@ -6,20 +6,30 @@ task.
 
 ## Words
 
-Use these words: seed (the secret on your device), the seed's number, derive, main key, signing
-key, encryption key, public encryption key, access key, note, profile, profile entry, entry,
-listing, review, vouch, report, feedback, address, label, scope, verifier, verified, stamp, stamp
-number, facts, verification, reputation proof, check, folder, file, host, host API, service key, MCP
-server, end-to-end test, connection, private, envelope, encrypted (an envelope), locked, message,
-inbox, pay address, pay key, escrow, schedule, window, stop, payer, recipient, sponsor, receipt,
-deal, credit, credits, wallet, ticket, evidence, index, app, market, role, ramp. Plain words, no
-em-dashes.
+Use these words: seed (the secret on your device), the seed's number, derive, main key, signing key,
+encryption key, public encryption key, access key, note, profile, profile entry, entry, listing,
+review, vouch, report, feedback, address, label, scope, verifier, verified, stamp, stamp number,
+facts, verification, personal profile, market profile, badge, trust, Judgment, voice, New, Outdated,
+reports list, trust list, signing, reports proof, trust proof, check, folder, file, host, host API,
+service key, MCP server, end-to-end test, connection, private, envelope, encrypted (an envelope),
+locked, message, inbox, pay address, pay key, escrow, schedule, window, stop, payer, recipient,
+sponsor, receipt, deal, credit, credits, wallet, ticket, evidence, index, app, market, role, ramp.
+Plain words, no em-dashes.
 
 - entry: anything in a folder, the standard's word.
 - listing, review, vouch, report: the markets' kinds. A listing is an offer or a request, at
   `listing/<id>`; the profile's role says which, by its `listings` value. "listing" means only that:
   a host's list of entries is a list.
 - feedback: what people say about a profile, its reviews, vouches and reports. A word, never a kind.
+- A person has one personal profile, label `personal`, in no market, where they vouch for and report
+  people, and a market profile for each market and role they deal in. A vouch comes only from a
+  personal profile; a review only from a market profile; a report from either.
+- Four numbers about a person: badge (the value of a profile's badges; the icons stay badges),
+  trust, Judgment (always so written) and voice. A person is New while their vouches are few, and a
+  profile is Outdated with no proof the index counts. Never uniqueness, pickiness or reputation.
+- An index publishes two lists, the reports list and the trust list; a signing is one root it signed
+  with a time. A person's device proves its reports proof and its trust proof from them. Never the
+  tree, a leaf's score, or a reputation proof.
 - post: only the everyday verb, to post a listing, a review, a vouch or a report.
 - A verifier is anyone who signs stamps; a person it signed a stamp to is verified, never "verified
   once". A stamp is what

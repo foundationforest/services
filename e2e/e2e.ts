@@ -4,7 +4,8 @@
 // the seed and the stamp, keeps the Profiles folder, makes each profile with its verification, and
 // at the connect page makes the AI's connection folder, with an access key for the profile ticked,
 // and hands the MCP server the pointer to it. What it has no method for, the device does here with
-// the standard's pieces: the stamp and its gift asked for, the credits, the reputation proof. Each
+// the standard's pieces: the stamp and its gift asked for, the credits, the reports proofs and the
+// trust proofs. Each
 // person's AI is the MCP SDK's own client (mcp/test/setup.ts), logging in through the end-to-end
 // test's connect page and calling the MCP server's tools, which read the connection and act in the
 // person's folder with that access key. Against the end-to-end test's own verifier, host, index and
@@ -15,41 +16,46 @@
 //   npm ci && npm run e2e                      # the end-to-end test
 //   npm run e2e -- <deployed.json>             # the deployed check: each service it names answers
 //
-//    1. keys: a seed each, and from it the profile's address and pay { solana, evm }, and the stamp
-//       number at the end-to-end test's verifier (keys/'s stampNumberOf); the seller's second
-//       profile, in another market;
+//    1. keys: a seed each, and from it each person's market profile's address and pay { solana, evm },
+//       their personal profile's, and the stamp number at the end-to-end test's verifier
+//       (keys/'s stampNumberOf);
 //    2. stamps: the end-to-end test's verifier's face check (its stand-in Didit passes it), asked
 //       with the face stamp's gift, one buy at the host; a stamp for each, kept on the person's
 //       device, then asked back from the verifier by its stamp number;
 //    3. credits: each buy collected at the host with the gift's ticket, finished, and spent into the
 //       wallet, the Profiles folder's balance;
-//    4. profiles: the stamp kept in the Profiles folder, the profile's folder funded from the wallet
-//       (a buy paid from its balance, its credits spent into the folder), and the profile, its
-//       profile entry with a verification made on the device, listed there too;
-//    5. logins: each AI logs in through the connect page, where the person ticks their profile and
-//       their app makes the connection folder, funded from the wallet with one credit, lists an
-//       access key in the profile entry with every switch, writes its note and its access entry, and
-//       hands the MCP server the pointer;
+//    4. profiles: the stamp kept in the Profiles folder, each profile's folder funded from the wallet
+//       (a buy paid from its balance, its credits spent into the folder), and each profile, its
+//       profile entry with a verification made on the device, listed there too: the market profile,
+//       and the personal profile, label personal, in no market;
+//    5. logins: each AI logs in through the connect page, where the person ticks their market
+//       profile and their app makes the connection folder, funded from the wallet with one credit,
+//       lists an access key in the profile entry with every switch, writes its note and its access
+//       entry, and hands the MCP server the pointer;
 //    6. MCP server: the seller's AI writes a listing, paid from the profile's balance; the buyer's
 //       finds it through the index's search and messages the seller, paid from the buyer's balance
 //       by its bytes, the seller's balance as it was; the seller's reads its conversations, the
 //       buyer's market, role and checks as the index shows them, and replies the same way; the
 //       buyer's reads the reply;
 //    7. the review: the buyer's AI reviews the seller, naming the listing;
-//    8. the end-to-end test's index counts it all: both profiles, the listing, the review, and what
-//       each profile shows (ratings, trust, uniqueness) as its own ranking makes them, signed; no
-//       message anywhere;
-//    9. the trust carried: the seller's device finds its leaf by its profile, proves its trust onto
-//       its second profile, and the index shows the proof;
-//   10. added: the seller's app, from the seed alone, adds the second profile to its AI's connection;
-//       with no new login, the AI acts as both, and messages as the second profile;
-//   11. ended: the seller's app ends the connection, its entry gone and both keys ended; the MCP
-//       server refuses the AI's next call, 401; what the keys wrote still counts on the host and
-//       the index, and a new write by either is refused;
-//   12. a new device: from the seller's seed alone, the Profiles folder gives its two profiles and its
+//    8. the end-to-end test's index counts it all: both market profiles, the listing, its two lists
+//       signed with no leaf; and each market profile Outdated, with no trust proof, so the review
+//       does not count yet;
+//    9. trust: each device proves its reports from the reports list onto its personal profile, then,
+//       once the trust list holds it, copies its numbers onto its market profile with a trust proof:
+//       each market profile shows trust 50 and New, and the review counts;
+//   10. a vouch: the seller's app adds its personal profile to its AI's connection, and with no new
+//       login, the AI vouches for the buyer's personal profile: the buyer's trust moves;
+//   11. a report: the seller's AI reports the buyer's market profile; the reports list holds it at
+//       once, and the buyer's trust moves only once the buyer's device shows a new reports proof,
+//       and then the seller's Judgment falls with it;
+//   12. ended: the seller's app ends the connection; the MCP server refuses the AI's next call, 401;
+//       what the keys wrote still counts on the host and the index, and a new write by either is
+//       refused;
+//   13. a new device: from the seller's seed alone, the Profiles folder gives its two profiles and its
 //       stamp;
-//   13. addresses: no answer either AI received holds one of its own person's addresses;
-//   14. balances: what each folder's credits came to.
+//   14. addresses: no answer either AI received holds one of its own person's addresses;
+//   15. balances: what each folder's credits came to.
 // Then, passed or failed, what the end-to-end test started stops, and the run exits 0 or 1. What it
 // did is in what it prints.
 
@@ -62,16 +68,20 @@ import { readFileSync } from 'node:fs'
 
 import { type Body, b64u, encodeEntry, encodeInbox, entry, hex, proofsOf, readFolder, readInbox, verificationCheck, write } from '@foundationforest/folders'
 import { lockCount, openLocked } from '@foundationforest/folders/locked'
-import { loadMarkets } from '@foundationforest/markets'
+import { PERSONAL, loadMarkets } from '@foundationforest/markets'
 import { type PayAddresses, accessKey, checkBytes, mainKey, newSeed, openingHalf, payAddresses, pointOf, seedNumber, stampNumberOf, unpackSignature } from '@foundationforest/keys'
 import {
+  REPORTS_WIDTH,
   type SignedStamp,
-  buildTree,
-  checkReputation,
+  TRUST_WIDTH,
+  buildList,
+  checkReports,
+  checkTrust,
   checkVerification,
   factListOf,
-  proofBytes as reputationBytes,
-  proveReputation,
+  proofBytes,
+  proveReports,
+  proveTrust,
   signedBytes,
   stampFromJson,
   stampSigned,
@@ -79,8 +89,7 @@ import {
 } from '@foundationforest/proofs'
 
 import { BUY_TYPE, DIRECTORY_PATH, PAYMENT_HEADER, type Pending, buy, finish, serviceOf, spendInto } from '../host/client/client.ts'
-import { hundredth, tenth } from '../index/src/pass.ts'
-import { type Numbers, rank, uniqueness } from '../index/src/rank.ts'
+import { type Numbers, badgeOf, settle, shown as rounded } from '../index/src/rank.ts'
 import { App } from '../mcp/test/app.ts'
 import { aiApp, logIn } from '../mcp/test/setup.ts'
 import { FACE_CONFIDENCE, type Running, VERIFIER_NAME, checkDeployed, named, readServices, startServices } from './services.ts'
@@ -89,7 +98,9 @@ const here = dirname(fileURLToPath(import.meta.url))
 const repo = join(here, '..')
 const servicesFile = process.argv[2] ? resolve(process.argv[2]) : join(here, 'services.json')
 const cfg = readServices(servicesFile)
-const REPUTATION_FILES = { wasm: join(repo, 'standard/proofs/reputation/setup/reputation.wasm'), zkey: join(repo, 'standard/proofs/reputation/setup/reputation.zkey') }
+const filesOf = (circuit: string) => ({ wasm: join(repo, `standard/proofs/${circuit}/setup/${circuit}.wasm`), zkey: join(repo, `standard/proofs/${circuit}/setup/${circuit}.zkey`) })
+const REPORTS_FILES = filesOf('reports')
+const TRUST_FILES = filesOf('trust')
 /** The markets at MARKETS, through the markets package, from the checkout standard.sh made: the directory, and each market's file. */
 const MARKETS = loadMarkets(join(repo, 'markets'))
 const DIRECTORY = MARKETS.directory
@@ -105,23 +116,20 @@ const SIDES = { seller: MARKET.roles.find((r) => r.listings === 'offers')!.role,
 function none(why: string): never {
   throw new Error(why)
 }
-/** The seller's second profile, where it carries its trust: the first other market in the directory, in its first role, from the same seed. */
-const OTHER = DIRECTORY.markets.find((m) => m.name !== MARKET.name) ?? none('the directory holds one market: the second profile needs another')
-const SECOND = `${OTHER.name}/${OTHER.roles[0]!.role}`
 /** How many of the host's credits the end-to-end test's verifier's face stamp gives each person: its own default. */
 const CREDITS = 10
 /** And its ID stamp, which no one in the end-to-end test takes: its own default. */
 const ID_CREDITS = 100
-/** What each person's app funds each profile with from the wallet, and the second profile. */
+/** What each person's app funds each profile with from the wallet: the market profile, and the personal profile. */
 const PROFILE_CREDITS = 3
-const SECOND_CREDITS = 2
+const PERSONAL_CREDITS = 2
 /** A credit, in millionths: the unit a balance is kept in. */
 const CREDIT = 1_000_000
 /** What the person's app lets each AI do in the profile ticked, unless the person chooses fewer: every switch. */
 const SWITCHES = ['read-inbox', 'read', 'write', 'message']
 /** How long to wait for the index to show what was done: it reads every 5 seconds. */
 const INDEX_WAIT = 2 * 60_000
-/** The numbers the end-to-end test's index ranks by: its own, from index/config. */
+/** The numbers the end-to-end test's index works by: its own, from index/config. */
 const SCORING = JSON.parse(readFileSync(join(repo, 'index/config/scoring.json'), 'utf8')) as Numbers
 
 const started = Date.now()
@@ -204,9 +212,11 @@ type Person = {
   label: string
   /** The seed, which the device keeps behind its unlock; here, in memory for the run. */
   seed: Uint8Array
-  /** The profile's address, and its pay addresses. */
+  /** The market profile's address, and its pay addresses. */
   address: string
   pay: PayAddresses
+  /** The personal profile's address. */
+  personal: string
   stampNumber: bigint
   stamp?: SignedStamp
   /** The buy the face stamp's gift pays for, its bytes and what finishes it, and the gift's ticket. */
@@ -228,6 +238,7 @@ async function person(role: Person['role']): Promise<Person> {
     seed,
     address: (await mainKey(seed, label)).address,
     pay: await payAddresses(seed, label),
+    personal: (await mainKey(seed, PERSONAL)).address,
     stampNumber: stampNumberOf(seedNumber(seed), VERIFIER_NAME),
   }
 }
@@ -326,6 +337,7 @@ async function profile(p: Person, label: string, more: Body[] = []) {
   const shown = await profileEntry(address)
   assert.ok(shown, `the host took ${label}'s profile entry`)
   assert.deepEqual(shown.pay, { ...(await payAddresses(p.seed, label)) }, 'its pay addresses, solana and evm')
+  assert.deepEqual([shown.market, shown.role, shown.label], label === PERSONAL ? [undefined, undefined, PERSONAL] : [...label.split('/'), undefined], 'its market and role, or its label')
   assert.ok(typeof shown.openKey === 'string', 'its open key, so it takes messages')
   const verification = proofsOf(shown).find((x) => x.circuit === 'verification')
   const check = verificationCheck(verification, address)
@@ -387,8 +399,7 @@ async function main() {
   const seller = await person('seller')
   const buyer = await person('buyer')
   people.push(seller, buyer)
-  const second = { address: (await mainKey(seller.seed, SECOND)).address, pay: await payAddresses(seller.seed, SECOND) }
-  say(`two people, each from a seed: seller ${seller.address}, buyer ${buyer.address}, and the seller's second profile ${second.address}`)
+  say(`two people, each from a seed: seller ${seller.address}, buyer ${buyer.address}, and their personal profiles ${seller.personal} and ${buyer.personal}`)
 
   // 2. Stamps, each asked with its gift.
   for (const p of [seller, buyer]) await faceStamp(p)
@@ -407,7 +418,9 @@ async function main() {
     await p.app.fund(p.address, PROFILE_CREDITS)
     assert.deepEqual([await held(wallet), await held(p.address)], [before - PROFILE_CREDITS * CREDIT, PROFILE_CREDITS * CREDIT], 'funded from the wallet: a buy paid from its balance, its credits spent into the profile’s folder')
     const made = await profile(p, p.label)
-    say(`${p.role}: its profile on the host, ${made}, with a verification and pay { solana, evm }, listed in its Profiles folder ${wallet}, and funded from its wallet with ${PROFILE_CREDITS} credits, a buy paid from its balance`)
+    await p.app.fund(p.personal, PERSONAL_CREDITS)
+    await profile(p, PERSONAL)
+    say(`${p.role}: its profile on the host, ${made}, with a verification and pay { solana, evm }, and its personal profile, ${p.personal}, listed in its Profiles folder ${wallet}, funded from its wallet with ${PROFILE_CREDITS} and ${PERSONAL_CREDITS} credits, each a buy paid from its balance`)
   }
 
   // 5. Logins: each AI acts in its person's profile, with every switch.
@@ -492,97 +505,140 @@ async function main() {
   assert.deepEqual([reviewed?.body?.listing, reviewed?.key], [listingAddress, buyer.key], 'on the host, naming the listing, signed by the buyer’s access key')
   say('the review: the buyer’s AI scored the seller 10, naming the listing')
 
-  // 8. The end-to-end test's index counts it all. What each profile shows is what the index's own
-  // ranking makes of this one review, with its own numbers: each profile's face check counted, the
-  // review a rating and its writer's word about the seller, a vouch; the buyer, whom no one rated,
-  // a newcomer.
+  // 8. The end-to-end test's index counts it all: both market profiles under the face key, the
+  // listing listed, and its two lists signed at its first pass with no leaf. Neither market profile
+  // shows a trust proof yet, so each is Outdated, and the review, whose writer's voice is 0, does not
+  // count yet.
   const index = s.index
   const profilePage = (address: string) => json(`${index.url}/profiles/${address}.json`)
-  const face = uniqueness([FACE_CONFIDENCE])
-  const ranked = rank(
-    [{ address: seller.address, uniqueness: face }, { address: buyer.address, uniqueness: face }],
-    [{ writer: buyer.address, subject: seller.address, score: 10 }],
-    [{ writer: buyer.address, subject: seller.address, kind: 'rating', time: 0, address: `${buyer.address}/${written.path}` }],
-    SCORING,
-  )
-  const want = (address: string) => ({
-    ratings: { value: tenth(ranked.ratings.get(address)!.value), count: ranked.ratings.get(address)!.count },
-    trust: hundredth(ranked.trust.get(address)!),
-    uniqueness: hundredth(face),
-  })
-  type Shown = { ratings: { value: number | null; count: number }; trust: number; uniqueness: number; statement: string; signature: string }
-  const shownOf = (v: Shown) => ({ ratings: v.ratings, trust: v.trust, uniqueness: v.uniqueness })
-  const describe = (w: ReturnType<typeof shownOf>) => `rated ${w.ratings.value} by ${w.ratings.count}, trust ${w.trust}, uniqueness ${w.uniqueness}`
-  say(`the index: waiting for both profiles, the listing, the review, the seller ${describe(want(seller.address))}, the buyer ${describe(want(buyer.address))}`)
-  const shown = await waitFor('the index to show it all', INDEX_WAIT, async () => {
-    const [t, st] = await Promise.all([profilePage(seller.address), profilePage(buyer.address)])
-    if (t.status !== 200 || st.status !== 200) return null
-    for (const [v, w] of [[t.body, want(seller.address)], [st.body, want(buyer.address)]] as const) {
-      if (!v.checks.some((c: { key: string }) => c.key === s.verifier.keys.face)) return null
-      if (JSON.stringify(shownOf(v)) !== JSON.stringify(w)) return null
-    }
-    const got = t.body.reviews.received.find((r: { address: string }) => r.address === `${buyer.address}/${written.path}`)
-    if (!got?.counted) return null
+  type Shown = { kind: string; badge: number; ratings: { value: number | null; count: number }; trust: number | null; new: boolean; voice: number; statement: string; signature: string; personal?: { judgment: number | null; vouches: number; reports: number | null } }
+  const shownOf = (v: Shown) => ({ trust: v.trust, new: v.new, voice: v.voice, ratings: v.ratings })
+  const reviewAt = `${buyer.address}/${written.path}`
+  const outdated = await waitFor('the index to count both market profiles, the listing, and the review as not counting yet', INDEX_WAIT, async () => {
+    const [t, b] = await Promise.all([profilePage(seller.address), profilePage(buyer.address)])
+    if (t.status !== 200 || b.status !== 200) return null
+    for (const v of [t.body, b.body]) if (!v.checks.some((c: { key: string }) => c.key === s.verifier.keys.face)) return null
     if (!t.body.listings.some((l: { address: string; listed: boolean }) => l.address === listingAddress && l.listed)) return null
-    return { seller: t.body as Shown, buyer: st.body as Shown }
+    const got = t.body.reviews.received.find((r: { address: string }) => r.address === reviewAt)
+    return got ? { seller: t.body as Shown, buyer: b.body as Shown, review: got as { counted: boolean; why?: string } } : null
   })
-  for (const v of [shown.seller, shown.buyer]) {
+  const face = Math.round(badgeOf([FACE_CONFIDENCE]) * 100)
+  for (const v of [outdated.seller, outdated.buyer]) {
+    assert.deepEqual([v.kind, v.badge, v.trust, v.voice], ['market', face, null, 0], 'a market profile with no trust proof: Outdated, its voice 0')
     const signature = unpackSignature(b64u.decode(v.signature))
     assert.ok(signature && checkBytes(index.address, new TextEncoder().encode(v.statement), signature), 'what each profile shows, signed by the index')
   }
-  assert.equal(JSON.stringify(shown).includes(text) || JSON.stringify(shown).includes(replyText), false, 'no message is anywhere in the index')
-  say(`the index counts it all: the seller ${describe(shownOf(shown.seller))}, the buyer ${describe(shownOf(shown.buyer))}, each statement signed; the review counted`)
+  assert.deepEqual([outdated.review.counted, outdated.review.why], [false, 'its writer shows no trust proof this index counts, so its voice is 0'], 'the review does not count yet')
+  assert.equal(JSON.stringify(outdated).includes(text) || JSON.stringify(outdated).includes(replyText), false, 'no message is anywhere in the index')
+  say(`the index counts both market profiles under the face key, badge ${face}, and the listing; each Outdated, with no trust proof, so the buyer's review does not count yet: ${outdated.review.why}`)
 
-  // 9. The trust carried to the second profile, proven on the device. The seller's leaf holds its
-  // trust, by its profile: the index's tree, as its README says.
-  const tree = await waitFor('the seller’s leaf in the index’s tree', INDEX_WAIT, async () => {
-    const [t, l] = await Promise.all([json(`${index.url}/v1/reputation`), json(`${index.url}/v1/reputation/leaves`)])
-    if (t.status !== 200 || l.status !== 200 || t.body.root !== l.body.root) return null
-    const mine = l.body.leaves.find((x: { profile: string }) => x.profile === seller.address)
-    return mine?.score === shown.seller.trust ? { served: t.body as { index: string; root: string; time: number; signature: string }, leaves: l.body.leaves as { profile: string; score: number }[] } : null
+  // 9. Trust. Each device proves its reports from the reports list onto its personal profile,
+  // walking every label the list stands for, then copies its personal profile's numbers from the
+  // trust list onto its market profile. Each list is built again on the device from what the index
+  // serves, and its root and signature checked.
+  type ReportsList = { index: string; root: string; time: number; signature: string; labels: string[]; leaves: Array<{ profile: string; reports: number }> }
+  type TrustList = { index: string; root: string; time: number; signature: string; leaves: Array<{ profile: string; trust: number; voice: number; new: number }> }
+  const listOf = async <T extends { root: string; time: number; signature: string; leaves: Array<{ profile: string }> }>(path: string, numbers: (l: never) => number[], width: number) => {
+    const served = (await json(`${index.url}${path}`)).body as T
+    const list = buildList(served.leaves.map((l) => ({ profile: pointOf(l.profile), numbers: numbers(l as never).map(BigInt) })), width)
+    assert.equal(hex.encode(toBytes32(list.root)), served.root, `${path}: the leaves served make the root served`)
+    assert.ok(checkBytes(index.address, signedBytes(list.root, served.time), unpackSignature(b64u.decode(served.signature))!), `${path}: signed by the index`)
+    return { served, list }
+  }
+  const showReports = async (p: Person) => {
+    const { served, list } = await listOf<ReportsList>('/v1/lists/reports', (l: { reports: number }) => [l.reports], REPORTS_WIDTH)
+    assert.ok(!served.labels.includes(PERSONAL) && served.labels.includes(p.label), 'every market label, never personal')
+    const r = await proveReports({ seed: p.seed, labels: served.labels, list, profileLabel: PERSONAL, artifacts: REPORTS_FILES })
+    assert.equal(r.address, p.personal, 'proven onto the personal profile')
+    const signature = b64u.decode(served.signature)
+    assert.ok(await checkReports({ slices: r.slices, total: r.total, root: list.root, profile: p.personal, index: index.address, time: served.time, signature, labels: served.labels }), 'it checks')
+    const item = { circuit: 'reports', index: served.index, root: served.root, time: served.time, signature: served.signature, total: Number(r.total), slices: r.slices.map((x) => ({ labels: x.labels, total: Number(x.total), proof: b64u.encode(proofBytes(x.proof)) })) }
+    await p.app!.showProofs(PERSONAL, [item])
+    return { total: Number(r.total), slices: r.slices.length, time: served.time }
+  }
+  const showTrust = async (p: Person) => {
+    const { served, list } = await listOf<TrustList>('/v1/lists/trust', (l: { trust: number; voice: number; new: number }) => [l.trust, l.voice, l.new], TRUST_WIDTH)
+    const t = await proveTrust({ seed: p.seed, label: PERSONAL, list, profileLabel: p.label, artifacts: TRUST_FILES })
+    assert.equal(t.address, p.address, 'proven onto the market profile')
+    assert.ok(await checkTrust({ proof: t.proof, label: PERSONAL, numbers: t.numbers, root: list.root, profile: p.address, index: index.address, time: served.time, signature: b64u.decode(served.signature) }), 'it checks')
+    await p.app!.showProofs(p.label, [{ circuit: 'trust', index: served.index, root: served.root, time: served.time, signature: served.signature, label: PERSONAL, numbers: t.numbers.map(Number), proof: b64u.encode(proofBytes(t.proof)) }])
+    return t.numbers.map(Number)
+  }
+  for (const p of [seller, buyer]) {
+    const r = await showReports(p)
+    assert.equal(r.total, 0, 'no reports yet')
+    say(`${p.role}: a reports proof on its personal profile, ${r.slices} slices walking every market label, total ${r.total}, against the reports list signed at ${r.time}`)
+  }
+  // A newcomer, by the index's own numbers: trust 50, voice badge times a half, New.
+  const newcomer = settle([{ address: 'a', badge: badgeOf([FACE_CONFIDENCE]), reports: 0, vouchedBy: [], vouchedFor: [] }], SCORING).settled.get('a')!
+  const leaf = [rounded(newcomer.trust, SCORING), rounded(newcomer.voice, SCORING), 1]
+  await waitFor('both personal profiles in the trust list', INDEX_WAIT, async () => {
+    const t = (await json(`${index.url}/v1/lists/trust`)).body as TrustList
+    return [seller, buyer].every((p) => t.leaves.some((l) => l.profile === p.personal && [l.trust, l.voice, l.new].join() === leaf.join()))
   })
-  const leaves = tree.leaves.map((l) => ({ profile: pointOf(l.profile), score: BigInt(l.score) }))
-  const root = buildTree(leaves).root
-  const rootSignature = b64u.decode(tree.served.signature)
-  assert.equal(hex.encode(toBytes32(root)), tree.served.root, 'the leaves served make the root served')
-  assert.ok(checkBytes(index.address, signedBytes(root, tree.served.time), unpackSignature(rootSignature)!), 'signed by the index')
-  const carried = await proveReputation({ seed: seller.seed, labels: [seller.label], leaves, profileLabel: SECOND, artifacts: REPUTATION_FILES })
-  assert.equal(carried.address, second.address, 'proven onto the second profile')
-  assert.equal(Number(carried.score), shown.seller.trust, 'carrying the seller’s trust')
-  assert.ok(await checkReputation({ proof: carried.proof, root, score: carried.score, profile: second.address, index: index.address, time: tree.served.time, signature: rootSignature }), 'it checks')
-  const reputation = { circuit: 'reputation', index: tree.served.index, root: tree.served.root, time: tree.served.time, signature: tree.served.signature, score: Number(carried.score), proof: b64u.encode(reputationBytes(carried.proof)) }
-  await seller.app!.fund(second.address, SECOND_CREDITS)
-  await profile(seller, SECOND, [reputation])
-  say(`seller: its leaf found among ${leaves.length}, its trust, ${carried.score}, proven onto ${second.address}, funded from its wallet with ${SECOND_CREDITS} credits`)
-  await waitFor('the index to show the proof on the second profile', INDEX_WAIT, async () => {
-    const v = await profilePage(second.address)
-    const x = v.status === 200 ? v.body.proofs?.find((p: { circuit: string }) => p.circuit === 'reputation') : null
-    return x?.result === 'shown' && x.trust === shown.seller.trust ? x : null
+  for (const p of [seller, buyer]) {
+    const numbers = await showTrust(p)
+    assert.deepEqual(numbers, leaf, 'copying trust, voice and New')
+    say(`${p.role}: a trust proof on its market profile, copying ${numbers.join(', ')} from its personal profile, which it names nowhere`)
+  }
+  const voice = leaf[1]!
+  const trusted = await waitFor('each market profile to show 50 and New, and the review to count', INDEX_WAIT, async () => {
+    const [t, b] = await Promise.all([profilePage(seller.address), profilePage(buyer.address)])
+    const counted = t.body?.reviews?.received.find((r: { address: string }) => r.address === reviewAt)?.counted
+    return t.body?.trust === leaf[0] && b.body?.trust === leaf[0] && counted ? { seller: t.body as Shown, buyer: b.body as Shown } : null
   })
-  say('the index shows the carried trust on the second profile')
+  assert.deepEqual(shownOf(trusted.seller), { trust: 50, new: true, voice, ratings: { value: 10, count: 1 } }, 'the seller: 50 and New, rated 10 by one')
+  assert.deepEqual(shownOf(trusted.buyer), { trust: 50, new: true, voice, ratings: { value: null, count: 0 } }, 'the buyer: 50 and New')
+  say(`the index shows each market profile at trust 50, New, voice ${voice}, and the review counts: the seller rated 10 by one, at the buyer's voice`)
 
-  // 10. Added: the seller's app, finding the connection from the seed alone, adds the second profile
-  // to it, with every switch: one access key more, its note, its access entry. With no new login,
-  // the seller's AI acts as both, and messages as the second profile.
-  await new App({ seed: seller.seed, hosts: [s.host] }).addToConnection(seller.connection!, SECOND)
-  assert.deepEqual((await seller.ai!.call('list_my_profiles')).profiles.map((x: { label: string; can: string[] }) => ({ label: x.label, can: x.can })), [SECOND, seller.label].sort().map((label) => ({ label, can: SWITCHES })), 'with no new login, both, by their labels')
-  const secondKey = (await seller.app!.keys(SECOND))[0]!.key
-  const note = 'Football on Saturdays? A test message as the second profile, sent through mcp by e2e.'
-  assert.equal((await seller.ai!.call('send_message', { label: SECOND, to: buyer.address, text: note })).from, SECOND)
-  const [secondCopy] = await sentPaths(second.address)
-  assert.equal((await readFolder([s.host], second.address, Date.now())).current.get(secondCopy!)?.entry.key, secondKey, 'on the host, its copy signed by the second profile’s access key')
-  say(`added: the seller's app added ${SECOND} to its AI's connection, from the seed alone; with no new login, the AI messaged as the second profile, signed by its access key ${secondKey}`)
+  // 10. A vouch: the seller's app, finding the connection from the seed alone, adds its personal
+  // profile to it, with every switch: one access key more, its note, its access entry. With no new
+  // login, the seller's AI acts as both, and vouches for the buyer's personal profile as personal.
+  await new App({ seed: seller.seed, hosts: [s.host] }).addToConnection(seller.connection!, PERSONAL)
+  assert.deepEqual((await seller.ai!.call('list_my_profiles')).profiles.map((x: { label: string; can: string[] }) => ({ label: x.label, can: x.can })), [PERSONAL, seller.label].sort().map((label) => ({ label, can: SWITCHES })), 'with no new login, both, by their labels')
+  const personalKey = (await seller.app!.keys(PERSONAL)).at(-1)!.key
+  const vouch = await seller.ai!.call('write_review', { label: PERSONAL, kind: 'vouch', subject: buyer.personal, fields: { text: 'I know them: real and honest. A test vouch.' } })
+  assert.equal((await readFolder([s.host], seller.personal, Date.now())).current.get(vouch.path)?.entry.key, personalKey, 'on the host, signed by the personal profile’s access key')
+  const personOf = (address: string, badge: number, reports: number, vouchedBy: string[], vouchedFor: string[]) => ({ address, badge, reports, vouchedBy, vouchedFor })
+  const vouched = settle([personOf('seller', badgeOf([FACE_CONFIDENCE]), 0, [], ['buyer']), personOf('buyer', badgeOf([FACE_CONFIDENCE]), 0, ['seller'], [])], SCORING).settled
+  const movedTo = rounded(vouched.get('buyer')!.trust, SCORING)
+  const moved = await waitFor('the vouch to move the buyer’s trust', INDEX_WAIT, async () => {
+    const b = await profilePage(buyer.personal)
+    return b.body?.trust === movedTo ? (b.body as Shown) : null
+  })
+  assert.ok(Math.abs(moved.personal!.vouches - vouched.get('buyer')!.vouches) < 1e-9, "its vouches, the seller's voice")
+  say(`a vouch: the seller's app added its personal profile to its AI's connection, from the seed alone; with no new login, the AI vouched for the buyer as personal, signed by its access key ${personalKey}; the buyer's trust ${leaf[0]} to ${movedTo}`)
 
-  // 11. Ended: the seller's app ends the connection: its connection entry deleted, then each key it
+  // 11. A report in the market: the seller's AI reports the buyer's market profile. The reports list
+  // holds it at once, at the seller's market profile's copied voice; the buyer's numbers move only
+  // once the buyer's device shows a new reports proof, and then the seller's Judgment falls, since
+  // the seller vouched for them.
+  await seller.ai!.call('write_review', { label: seller.label, kind: 'report', subject: buyer.address, fields: { text: 'Never paid. A test report.' } })
+  await waitFor('the report in the reports list', INDEX_WAIT, async () => {
+    const r = (await json(`${index.url}/v1/lists/reports`)).body as ReportsList
+    return r.leaves.some((l) => l.profile === buyer.address && l.reports === voice)
+  })
+  assert.equal((await profilePage(buyer.personal)).body.trust, movedTo, 'not yet in the buyer’s numbers')
+  const proved = await showReports(buyer)
+  assert.equal(proved.total, voice, 'the buyer’s reports proof: the seller’s report, at its voice')
+  const reported = settle([personOf('seller', badgeOf([FACE_CONFIDENCE]), 0, [], ['buyer']), personOf('buyer', badgeOf([FACE_CONFIDENCE]), voice / SCORING.reportUnit, ['seller'], [])], SCORING).settled
+  const [fellTo, judgment] = [rounded(reported.get('buyer')!.trust, SCORING), rounded(reported.get('seller')!.judgment, SCORING)]
+  await waitFor('the buyer’s trust to fall, and the seller’s Judgment with it', INDEX_WAIT, async () => {
+    const [b, t] = await Promise.all([profilePage(buyer.personal), profilePage(seller.personal)])
+    return b.body?.trust === fellTo && t.body?.personal?.judgment === judgment ? true : null
+  })
+  say(`a report: the seller's AI reported the buyer's market profile; the reports list held it at once, ${voice} hundredths, and once the buyer's device showed a new reports proof, total ${proved.total}, the buyer's trust fell ${movedTo} to ${fellTo}, and the seller's Judgment 100 to ${judgment}`)
+
+  // 12. Ended: the seller's app ends the connection: its connection entry deleted, then each key it
   // holds ended, listed in its profile entry with until, with its note and its access entry deleted.
   // The MCP server answers the AI's next call 401, so it must log in again. What the keys wrote
   // still counts, on the host and at the index; a new entry either signs is refused. The device
   // holds the keys for that, opened from the connection's access entries before it ends, as it can.
   const access = (await seller.app!.connections()).find((c) => c.address === seller.connection)!.access
   const keys = await Promise.all(access.map(async (a) => ({ label: a.body.label as string, address: a.body.address as string, key: await accessKey(b64u.decode(a.body.key as string)) })))
-  assert.deepEqual(keys.map((k) => k.label).sort(), [SECOND, seller.label].sort(), 'the connection holds both keys')
+  assert.deepEqual(keys.map((k) => k.label).sort(), [PERSONAL, seller.label].sort(), 'the connection holds both keys')
   await seller.app!.endConnection(seller.connection!)
-  for (const label of [seller.label, SECOND]) {
+  for (const label of [seller.label, PERSONAL]) {
     const listed = await seller.app!.keys(label)
     assert.ok(listed.length === 1 && listed[0]!.until !== undefined && listed[0]!.open === undefined, `${label}'s key, ended, with no open key`)
   }
@@ -602,7 +658,7 @@ async function main() {
   )
   assert.ok(!(next instanceof Refused), `the AI's next call is refused before any tool, so it must log in again: ${next.message}`)
   assert.equal((await readFolder([s.host], seller.address, Date.now())).current.get('listing/offer')?.entry.key, seller.key, 'the listing its key wrote still counts')
-  assert.equal((await readFolder([s.host], second.address, Date.now())).current.get(secondCopy!)?.entry.key, secondKey, 'and so does the second profile’s copy')
+  assert.equal((await readFolder([s.host], seller.personal, Date.now())).current.get(vouch.path)?.entry.key, personalKey, 'and so does the vouch')
   for (const k of keys) {
     const [o] = await write([s.host], [entry({ profile: k.address, key: k.key }, 'notes/after', { text: 'After the key ended. A test entry.' }, Date.now())])
     assert.equal(o!.results[0]?.error, 'unlisted', `the host refuses a new entry by ${k.label}'s ended key`)
@@ -612,20 +668,21 @@ async function main() {
     const listed = (t.body?.profile?.keys as Body[] | undefined)?.find((k) => k.key === seller.key)
     return listed?.until !== undefined && t.body.listings.some((l: { address: string; listed: boolean }) => l.address === listingAddress && l.listed) ? true : null
   })
-  say(`ended: the seller's app ended its AI's connection; the MCP server answered its next call 401 (${why.split('error_description=')[1]}); the listing and the message copy its keys wrote still count, on the host and at the index, and the host refused a new entry by either key`)
+  say(`ended: the seller's app ended its AI's connection; the MCP server answered its next call 401 (${why.split('error_description=')[1]}); the listing and the vouch its keys wrote still count, on the host and at the index, and the host refused a new entry by either key`)
 
-  // 12. A new device: the seller's seed alone gives its Profiles folder, its two profiles and its stamp.
+  // 13. A new device: the seller's seed alone gives its Profiles folder, its two profiles and its stamp.
   const device = await App.find(seller.seed, [s.host])
-  assert.deepEqual(device.labels, [SECOND, seller.label].sort(), 'both its profiles')
+  assert.deepEqual(device.labels, [PERSONAL, seller.label].sort(), 'both its profiles')
   for (const label of device.labels) assert.ok(await profileEntry((await mainKey(seller.seed, label)).address), `${label}'s folder, on the host`)
   assert.equal(device.stamps.length, 1)
   assert.equal(stampFromJson(JSON.parse(device.stamps[0]!)).signature.S, seller.stamp!.signature.S, 'its stamp, the one signed')
   say(`a new device found ${device.labels.join(' and ')}, and the stamp, from the seller's seed alone`)
 
-  // 13. No answer either AI received holds one of its own person's addresses: each profile's, the
-  // the second profile's included, each pay address, the Profiles folder's, and their connection folder's. An AI acting for one person reads
-  // the other's addresses, as it must to message and review them.
-  for (const [p, labels] of [[seller, [seller.label, SECOND]], [buyer, [buyer.label]]] as const) {
+  // 14. No answer either AI received holds one of its own person's addresses: each profile's, the
+  // personal profile's included, each pay address, the Profiles folder's, and their connection
+  // folder's. An AI acting for one person reads the other's addresses, as it must to message, review,
+  // vouch for and report them.
+  for (const [p, labels] of [[seller, [seller.label, PERSONAL]], [buyer, [buyer.label, PERSONAL]]] as const) {
     const own = (await addressesOf(p, [...labels])).map((a) => a.toLowerCase())
     const answers = p.ai!.answers.map((a) => a.toLowerCase())
     const held = own.filter((a) => answers.some((answer) => answer.includes(a)))
@@ -633,10 +690,10 @@ async function main() {
   }
   say(`no answer holds the person's own addresses: ${seller.ai!.answers.length} answers to the seller's AI, ${buyer.ai!.answers.length} to the buyer's`)
 
-  // 14. Balances.
+  // 15. Balances.
   const left = async (folder: string) => (await json(`${s.host}/credits/balance/${folder}`)).body.credits as number
   say(
-    `balances: the seller's folder ${await left(seller.address)} credits, the buyer's ${await left(buyer.address)}, the second profile's ${await left(second.address)}; ` +
+    `balances: the seller's folder ${await left(seller.address)} credits, the buyer's ${await left(buyer.address)}, their personal profiles' ${await left(seller.personal)} and ${await left(buyer.personal)}; ` +
       `the Profiles folders ${await left((await mainKey(seller.seed, '')).address)} and ${await left((await mainKey(buyer.seed, '')).address)}; ` +
       `the connection folders ${await left(seller.connection!)} and ${await left(buyer.connection!)}`,
   )

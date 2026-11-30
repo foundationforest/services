@@ -6,10 +6,10 @@
 import assert from 'node:assert/strict'
 import { connect } from 'node:net'
 import { describe, test } from 'node:test'
-import { serviceKey } from '@foundationforest/keys'
+import { mainKey, serviceKey } from '@foundationforest/keys'
 import { type SignedEntry, canonical, encodeEntry, entry, nextTime, readAll, readFolder, readPage, signAs, signingInput, write } from '@foundationforest/folders'
 import { DAY, DEFAULT_MAX_ENTRY_BYTES, DEFAULT_MAX_INBOX_BYTES, DEFAULT_MAX_PAGE_BYTES, type EntryChoice, type Host } from '../src/plug.ts'
-import { MINUTE, T0, alice, aliceWith, bob, helper, offerBody, profileBody, sizedEntry, stranger } from './fixtures.ts'
+import { HOSTS, MINUTE, SEED, T0, alice, aliceOpening, aliceWith, bob, helper, offerBody, profileBody, sizedEntry, stranger } from './fixtures.ts'
 import { Clock, startPlug } from './helpers.ts'
 
 const errors = async (host: Host, entries: SignedEntry[]) => (await write([host.url], entries))[0]!.results.map((r) => r.error ?? 'ok')
@@ -148,6 +148,18 @@ describe('the socket', () => {
     const h = await startPlug({ now: () => T0 })
     try {
       assert.deepEqual(await errors(h, [entry(alice, 'profile', { ...profileBody('maths'), hosts: ['https://elsewhere.example'] }, T0), entry(bob, 'listing/a', offerBody('1'), T0)]), ['ok', 'ok'])
+    } finally {
+      await h.close()
+    }
+  })
+
+  test('a host takes a profile entry with a label instead of a market and role, the personal profile’s, and serves it as written', async () => {
+    const h = await startPlug({ now: () => T0 })
+    try {
+      const personal = await mainKey(SEED, 'personal')
+      const body = { label: 'personal', hosts: HOSTS, openKey: aliceOpening.openKey }
+      assert.deepEqual(await errors(h, [entry(personal, 'profile', body, T0), entry(personal, 'vouch/a', { subject: bob.address, text: 'Real.' }, T0)]), ['ok', 'ok'])
+      assert.deepEqual((await readFolder([h.url], personal.address, T0)).current.get('profile')!.entry.body, body)
     } finally {
       await h.close()
     }

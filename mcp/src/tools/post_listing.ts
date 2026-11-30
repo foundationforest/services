@@ -44,8 +44,7 @@ export async function run(args: Args, ctx: Ctx) {
   const me = await ownProfile(ctx, args.label as string)
   const fields = args.fields as Body
   const { view, profile } = await ownFolder(ctx, me)
-  const market = marketOf(ctx, me, profile)
-  const role = typeof profile.role === 'string' ? profile.role : ''
+  const { market, role } = marketOf(ctx, me, profile)
   const links = appLinks(ctx.app)
   const id = (args.id as string | undefined) ?? newId()
   const path = pathOf(`listing/${id}`)
@@ -62,7 +61,7 @@ export async function run(args: Args, ctx: Ctx) {
     else delete body[name]
   }
   if (!isObject(body)) refuse('fields is an object')
-  await checkPublic(ctx, market, role, 'listing', body)
+  await checkPublic(ctx, { market, role }, 'listing', body)
   await publish(ctx, me, view, path, body)
   const index = await indexOf(ctx, me.address)
   const link = links.listing(me.label, id)

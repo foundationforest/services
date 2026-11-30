@@ -11,8 +11,9 @@ main way is `npm run e2e`, with no chain and no secret.
   the seed and the stamp, keeps the Profiles folder (the empty label's folder, locked to a key only
   the seed gives, which lists the person's profiles and stamps), makes each profile with a verification,
   signs with its main key, writes straight to the host, funds each folder from its wallet, and makes
-  the AI's connection. What it has no method for, `e2e.ts` does with the standard's pieces: asking
-  the stamp with its gift, collecting the gift's credits, and making the reputation proof.
+  the AI's connection, and shows a proof made later on a profile. What it has no method for,
+  `e2e.ts` does with the standard's pieces: asking the stamp with its gift, collecting the gift's
+  credits, and making the reports proofs and the trust proofs.
 - **Each AI** is the MCP SDK's own client, through the MCP server's test helpers (`aiApp`, `logIn`,
   in [`mcp/test/setup.ts`](../mcp/test/setup.ts)). It logs in as an AI app does and calls the tools
   as a chat does. It holds no key and is told no address of its own person's.
@@ -27,19 +28,20 @@ in the directory with a role whose listings are offers, one whose listings are r
 description, so a market changing, or a new one, never stops it. Every step checks what it did,
 and the run passes only if every step does.
 
-1. **Keys:** each seed's profile, in the role that offers or the one that requests, with its address
-   and pay addresses `{ solana, evm }`, and its stamp number at the end-to-end test's verifier's
-   name; the seller's seed also gives a second profile, in the directory's first other market.
+1. **Keys:** each seed's market profile, in the role that offers or the one that requests, with its
+   address and pay addresses `{ solana, evm }`, its personal profile, label `personal`, in no
+   market, and its stamp number at the end-to-end test's verifier's name.
 2. **Stamps:** each takes the face check, asking with the gift: one buy of the verifier's 10 credits
    with the host's credits client (`host/client/`). Each stamp is checked (signature, face key, stamp
    number, verifier name), the gift's ticket too, then asked back by its stamp number (`POST /stamp`)
    and found the same.
 3. **Credits:** each app collects its buy at the host with the ticket, finishes its 10 credits, and
    spends them into its wallet, the Profiles folder's balance.
-4. **Profiles:** each funds the profile's folder from the wallet with 3 credits, a buy paid from its
-   balance, and adds the profile. Read back, the profile entry holds the market, role, public
-   encryption key and pay addresses, and a verification that checks.
-5. **Logins:** each AI's first act gets the challenge; the person ticks their profile, and
+4. **Profiles:** each funds the market profile's folder from the wallet with 3 credits and the
+   personal profile's with 2, each a buy paid from its balance, and adds both. Read back, each
+   profile entry holds the market and role, or the label, a public encryption key, pay addresses
+   and a verification that checks.
+5. **Logins:** each AI's first act gets the challenge; the person ticks their market profile, and
    the app makes the connection folder (funded from the wallet with one credit), an access key with
    all four switches, its note and its access entry, and hands over the pointer. Read back: one
    access key listed; its note at `key/<id>`, locked to the main key alone, naming the key and this
@@ -56,26 +58,34 @@ and the run passes only if every step does.
    the buyer's AI reads the reply.
 7. **The review:** the buyer's AI writes a review with `write_review`, scoring the seller 10 and
    naming the listing.
-8. **The index** shows both profiles counted under the face key, the listing listed, the review
-   counted, and what its own ranking, with `index/config/scoring.json`, makes of it: today the seller
-   rated 10.0 by one, trust 61; the buyer no rating, trust 50; each uniqueness 75. Each statement is
-   signed and checked. No message appears in its JSON.
-9. **The trust, carried:** the seller's device finds its leaf, checks the signed root, and proves
-   its trust onto the second profile (the standard's reputation circuit), naming none of its
-   profiles; the app funds the second profile from the wallet with 2 credits and adds it, and the
-   index shows the proof on its page.
-10. **Added:** from the seed alone, the seller's app adds the second profile to the connection; with
-    no new login, `list_my_profiles` shows both, and the AI sends a message as it, whose copy in the
-    second profile's folder its access key signed.
-11. **Ended:** the app deletes the connection entry and ends each key, which its profile entry lists
+8. **The index** counts both market profiles under the face key, badge 75, and the listing listed,
+   and signs its reports list and trust list with no leaf. Neither market profile shows a trust
+   proof yet, so each is Outdated, and the review, its writer's voice 0, does not count, saying
+   why. Each statement is signed and checked. No message appears in its JSON.
+9. **Trust:** each device builds the reports list from what the index serves, checks its root and
+   signature, and proves, from the seed, the reports on its profiles under every market label onto
+   its personal profile (the standard's reports proof, six slices of four labels): total 0. Once the
+   trust list holds both personal profiles, each device copies its trust, voice and New onto its
+   market profile with a trust proof, naming neither profile. Each market profile then shows trust
+   50 and New, voice 40, and the review counts: the seller rated 10 by one.
+10. **A vouch:** from the seed alone, the seller's app adds its personal profile to the connection;
+    with no new login, `list_my_profiles` shows both, and the AI vouches for the buyer's personal
+    profile with `write_review` as `personal`, signed by its access key. The buyer's trust goes from
+    50 to 60, the index's own numbers worked out again here.
+11. **A report:** the seller's AI reports the buyer's market profile. The reports list holds it at
+    once, at the seller's market profile's voice, 40 hundredths, and the buyer's trust stays at 60
+    until the buyer's device shows a new reports proof, total 40; then it falls to 35, and the
+    seller's Judgment, since the seller vouched for the buyer, from 100 to 60.
+12. **Ended:** the app deletes the connection entry and ends each key, which its profile entry lists
     with `until`, with its note and its access entry deleted; the MCP server answers the AI 401;
     what the keys wrote still counts on the host and the index, and a new write by them is refused
     (`unlisted`).
-12. **A new device:** from the seller's seed alone, the Profiles folder gives both profiles, each with
+13. **A new device:** from the seller's seed alone, the Profiles folder gives both profiles, each with
     its folder, and its stamp.
-13. **Addresses:** no answer either AI got holds one of its own person's addresses (profiles, pay
-    addresses, Profiles folder, connection folder); each reads the other's, as it must.
-14. **Balances:** what each folder's credits came to, the wallets' included.
+14. **Addresses:** no answer either AI got holds one of its own person's addresses (profiles, the
+    personal profile's among them, pay addresses, Profiles folder, connection folder); each reads
+    the other's, as it must.
+15. **Balances:** what each folder's credits came to, the wallets' and personal profiles' included.
 
 Then, passed or failed, the services stop, and the run exits 0 or 1.
 
@@ -89,7 +99,7 @@ and code, unchanged, with only the settings it needs:
 |---|---|
 | verifier | `verifier/`'s code, with the stand-in Didit its tests run and the stand-in face model; its own name, `verifier.e2e-loop.invalid`, and secret; its gifts, 10 credits with a face stamp, at the end-to-end test's host |
 | host | `host/`'s code as `npm start` runs it, its `SPONSORS` the end-to-end test's verifier's sponsor key; its port is picked first, so the gift can name it |
-| index | `index/`'s code with lists of its own: the host, the end-to-end test's verifier's keys at 0.75 and 0.95, its own proofs against a root up to 30 days old; its numbers from `index/config/` |
+| index | `index/`'s code with lists of its own: the host and the end-to-end test's verifier's keys at 0.75 and 0.95; its numbers from `index/config/` |
 | MCP server | `mcp/`'s code, reading the end-to-end test's index and the markets, the end-to-end test's connect page as `APP_URL`, and a plain fetch for hosts, since `publicFetch` refuses loopback |
 
 The index takes its lists only from its start function, and the MCP server reaches a loopback host

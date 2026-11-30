@@ -6,8 +6,8 @@
 // the current profile entry lists with write), so this index sees what any other reader of the same
 // entries sees:
 //
-//   profile      the current profile entry, if it has one: its market, role, hosts, public
-//                encryption key, pay addresses, access keys and proofs
+//   profile      the current profile entry, if it has one: its market and role or its label, hosts,
+//                public encryption key, pay addresses, access keys and proofs
 //   listing/<id> a listing, and its words for search: its text and choice answers (textOf); a
 //                delete keeps its last body here for good, marked deleted, so a review that names
 //                it still finds it
@@ -109,8 +109,8 @@ const live = (c: Checked | undefined) => (c && c.entry.body !== null && !isLocke
 export function viewAgain(store: Store, markets: Markets, profiles: Iterable<string>, now: number): void {
   const { db } = store
   const entriesOf = db.prepare('select id, text from entries where profile = ?')
-  const upsertProfile = db.prepare(`insert into profiles (address, body, market, role, time) values (?, ?, ?, ?, ?)
-    on conflict (address) do update set body = excluded.body, market = excluded.market, role = excluded.role, time = excluded.time`)
+  const upsertProfile = db.prepare(`insert into profiles (address, body, market, role, label, time) values (?, ?, ?, ?, ?, ?)
+    on conflict (address) do update set body = excluded.body, market = excluded.market, role = excluded.role, label = excluded.label, time = excluded.time`)
   const dropProfile = db.prepare('delete from profiles where address = ?')
   const listingsOf = db.prepare('select address from listings where profile = ? and deleted = 0')
   const upsertListing = db.prepare(`insert into listings (address, profile, body, time, deleted) values (?, ?, ?, ?, 0)
@@ -141,7 +141,7 @@ export function viewAgain(store: Store, markets: Markets, profiles: Iterable<str
       const body = top?.entry.body as { [key: string]: unknown } | undefined
       if (top && body) {
         const text = (v: unknown) => (typeof v === 'string' ? v : null)
-        upsertProfile.run(profile, JSON.stringify(body), text(body.market), text(body.role), top.entry.time)
+        upsertProfile.run(profile, JSON.stringify(body), text(body.market), text(body.role), text(body.label), top.entry.time)
       } else {
         dropProfile.run(profile)
       }

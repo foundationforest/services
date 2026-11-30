@@ -1,7 +1,7 @@
 // The person's profiles this login acts in, from its connection, by label, never an address.
 //
-// With no label: each profile whose market the directory still lists (a profile whose market has
-// left it is left out, as the Forest app forgets it), with its link in the app, what its access key
+// With no label: the personal profile, and each profile whose market the directory still lists (a
+// profile whose market has left it is left out, as the Forest app forgets it), with its link in the app, what its access key
 // can do there as its profile entry, read from its hosts, lists it now (nothing once the key has
 // ended), its listings as its folder holds them (id, title, and the app's link to it), and its
 // rating, trust and review count as the index shows them, with whether the index counts it, which is
@@ -13,6 +13,7 @@
 
 import { type Body, isLocked } from '@foundationforest/folders'
 import { folderOf, leavePayOut, ownProfile, profileEntryOf } from '../act.ts'
+import { isPersonal } from '../entries.ts'
 import { type Context, type Said, indexSays, isObject, refuse } from '../forest.ts'
 import { appLinks } from '../links.ts'
 import type { Args, Ctx, Param } from '../params.ts'
@@ -88,7 +89,7 @@ export async function run(args: Args, ctx: Ctx) {
       const me = await ownProfile(ctx, label)
       const view = await folderOf(ctx, me.address, me.hosts)
       const profile = profileEntryOf(view)
-      if (!profile || typeof profile.market !== 'string' || !listed.includes(profile.market)) return null
+      if (!profile || !(isPersonal(profile) || (typeof profile.market === 'string' && listed.includes(profile.market)))) return null
       leavePayOut(ctx, me, profile)
       const index = await indexOf(ctx, me.address)
       return {

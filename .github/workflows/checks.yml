@@ -9,9 +9,9 @@
 #                SHA-256, and its gifts' tickets taken by the host's own seller, bought with
 #                the host's credits client
 #   index        its type-check and its tests, on loopback: this repo's host (its host API), its place
-#                file built from its tests' small world in GeoNames' formats, real verifications and a
-#                real reputation proof from the circuits' committed proving files, and the index end
-#                to end; it downloads no place data: the image's build does, and checks it
+#                file built from its tests' small world in GeoNames' formats, real verifications,
+#                reports proofs and trust proofs from the circuits' committed proving files, and the
+#                index end to end; it downloads no place data: the image's build does, and checks it
 #   host         its type-check and its tests: the standard's host check against the host API and
 #                against the whole host, the host API's own tests and its storage's, its credits',
 #                its credits client's alone against Cloudflare's own Privacy Pass issuer, and its

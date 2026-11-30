@@ -1,9 +1,9 @@
 // The index, from its settings (README.md, Settings):
 //
 //   node src/main.ts            reads every READ_SECONDS and serves the pages
-//   node src/main.ts rebuild    drops everything but when each proof was first seen and the signed
-//                               roots (store.ts), reads the hosts again, ranks, and exits; the next
-//                               start serves what it read
+//   node src/main.ts rebuild    drops everything but when each proof was first seen and the
+//                               signings of its lists (store.ts), reads the hosts again, works
+//                               everything out, and exits; the next start serves what it read
 
 import { join } from 'node:path'
 
@@ -34,7 +34,7 @@ if (process.argv[2] === 'rebuild') {
   // rebuild of the foundation's copy printed this and its deploy went no further, though none
   // checked a proof, so the curve's threads that index.ts stops never started; what held it is not
   // known.
-  process.stdout.write('rebuilt: read the hosts again, and ranked\n', () => process.exit(0))
+  process.stdout.write('rebuilt: read the hosts again, and worked everything out\n', () => process.exit(0))
 } else {
   const port = Number(setting('PORT', '8080'))
   if (!Number.isSafeInteger(port) || port < 0 || port > 65535) throw new Error('PORT is a port number')

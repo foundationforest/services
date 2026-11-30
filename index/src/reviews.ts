@@ -1,25 +1,32 @@
 // Which reviews, vouches and reports count. Each is an entry in its writer's folder, at
 // review/<id>, vouch/<id> or report/<id>, with the fields the markets manual names: a review's
 // subject, score ("1" to "10"), text, listing (the listing's full address) and its market's own; a
-// vouch's and a report's subject and text. One counts when, in this order:
+// vouch's and a report's subject and text. The markets say where each fits: a review only in a
+// market profile, a vouch only in a personal profile, a report in either. One counts when, in this
+// order:
 //
 //   1. its writer counts here (filter.ts);
-//   2. it fits its writer's market for its kind (the markets package's `checkEntry`), and its
-//      subject, and the profile its listing names, are addresses (the standard's check);
+//   2. it fits its writer's profile for its kind (the markets package's `checkEntry`, for a market
+//      profile's market and role or for the personal profile), and its subject, and the profile
+//      its listing names, are addresses (the standard's check);
 //   3. a review gives a score;
 //   4. it is about another profile, not its writer;
-//   5. its writer and the profile it is about have the same market in their profile entries, so
-//      each market is ranked on its own (rank.ts);
+//   5. it is about a profile of the same kind: a review or a report by a market profile about a
+//      profile of its own market, so each market is rated on its own; a vouch or a report by a
+//      personal profile about a personal profile;
 //   6. the profile it is about counts here;
 //   7. it is the latest of its kind by its writer about that profile, by its entry's time: for a
 //      review, the latest of that profile and that listing (or of no listing), one per writer,
-//      subject and listing; for a vouch or a report, one per writer and subject.
+//      subject and listing; for a vouch or a report, one per writer and subject;
+//   8. of a writer's vouch and report about one profile, it is the later (`laterOf`): a person
+//      either vouches for someone or reports them.
 //
-// One that does not count says why. A listing a review names may be deleted; it is kept here with
-// its last body (read.ts), so the review's listing still finds it.
+// A review then counts only when its writer's shown voice is above 0 (pass.ts). One that does not
+// count says why. A listing a review names may be deleted; it is kept here with its last body
+// (read.ts), so the review's listing still finds it.
 
 import { publicKeyFromAddress } from '@foundationforest/folders'
-import type { Kind, Markets } from '@foundationforest/markets'
+import { type Kind, type Markets, PERSONAL } from '@foundationforest/markets'
 
 /** The kinds of entry about a profile, each naming it as its subject: review/<id>, vouch/<id>, report/<id>. */
 export type About = Exclude<Kind, 'listing'>
@@ -27,7 +34,8 @@ export type About = Exclude<Kind, 'listing'>
 export const MANY: { [kind in About]: string } = { review: 'reviews', vouch: 'vouches', report: 'reports' }
 
 export type Written = { address: string; writer: string; body: { [key: string]: unknown }; time: number }
-export type Author = { counted: boolean; market: string | null; role: string | null }
+/** A profile as a writer or a subject: whether it counts, its market and role, and whether its label is the personal profile's. */
+export type Author = { counted: boolean; market: string | null; role: string | null; personal: boolean }
 export type Judged = { counted: boolean; why?: string }
 
 /** Why an entry of `kind` does not count, in words. */
@@ -35,27 +43,40 @@ export const whyOf = (kind: About) => ({
   writer: 'its writer does not count here',
   score: 'it gives no score',
   itself: `it is a ${kind} of its own writer`,
-  market: 'the profile it is about is in another market',
+  market: 'the profile it is about is not in the same market',
+  personal: 'the profile it is about is not a personal profile',
   subject: 'the profile it is about does not count here',
   later: kind === 'review' ? 'a later review by the same writer, of the same profile and listing, counts instead' : `a later ${kind} by the same writer, of the same profile, counts instead`,
+  other: `a later ${kind === 'vouch' ? 'report' : 'vouch'} by the same writer, of the same profile, counts instead`,
+  outdated: 'its writer shows no trust proof this index counts, so its voice is 0',
+  silent: "its writer's voice is 0",
 })
 export const WHY = whyOf('review')
 
 /**
  * Why a review, vouch or report by `writer` does not fit, or null: its market's check, with the
- * role of the profile it is about when that profile is in the same market; then the standard's, that
- * its subject is an address, and so is the profile its listing names.
+ * role of the profile it is about when that profile is in the same market, or the personal
+ * profile's; then the standard's, that its subject is an address, and so is the profile its listing
+ * names.
  */
 function misfit(kind: About, body: { [key: string]: unknown }, writer: Author, subject: Author | undefined, markets: Markets): string | null {
-  const market = writer.market!
-  const about = subject?.market === market && markets.market(market)?.roles.some((r) => r.role === subject.role) ? subject.role! : undefined
   const listing = typeof body.listing === 'string' ? body.listing.split('/')[0] : undefined
+  let fits: string | null
+  if (writer.personal) fits = markets.checkEntry(PERSONAL, kind, body)
+  else {
+    const market = writer.market!
+    const about = subject?.market === market && markets.market(market)?.roles.some((r) => r.role === subject.role) ? subject.role! : undefined
+    fits = markets.checkEntry(market, writer.role!, kind, body, about)
+  }
   return (
-    markets.checkEntry(market, writer.role!, kind, body, about) ??
+    fits ??
     (publicKeyFromAddress(body.subject) ? null : 'subject is not an address') ??
     (listing === undefined || publicKeyFromAddress(listing) ? null : "listing is not a listing's address: its profile is no address")
   )
 }
+
+/** Whichever of two entries is later: by time, then by address. */
+const isLater = (a: Written, b: Written) => a.time > b.time || (a.time === b.time && a.address > b.address)
 
 export function judge(kind: About, written: Written[], profiles: Map<string, Author>, markets: Markets): Map<string, Judged> {
   const why = whyOf(kind)
@@ -69,8 +90,9 @@ export function judge(kind: About, written: Written[], profiles: Map<string, Aut
     else not = misfit(kind, r.body, writer, subject, markets)
     if (!not && kind === 'review' && r.body.score === undefined) not = why.score
     if (!not && r.body.subject === r.writer) not = why.itself
-    // Only a subject with a profile entry here has a market to compare; one without does not count here.
-    if (!not && subject && subject.market !== writer!.market) not = why.market
+    // Only a subject with a profile entry here has a kind to compare; one without does not count here.
+    if (!not && subject && writer!.personal && !subject.personal) not = why.personal
+    if (!not && subject && !writer!.personal && subject.market !== writer!.market) not = why.market
     if (!not && !subject?.counted) not = why.subject
     if (not) {
       out.set(r.address, { counted: false, why: not })
@@ -78,9 +100,24 @@ export function judge(kind: About, written: Written[], profiles: Map<string, Aut
     }
     const pair = JSON.stringify([r.writer, r.body.subject, kind === 'review' ? (r.body.listing ?? null) : null])
     const held = latest.get(pair)
-    if (!held || r.time > held.time || (r.time === held.time && r.address > held.address)) latest.set(pair, r)
+    if (!held || isLater(r, held)) latest.set(pair, r)
   }
   const winners = new Set(latest.values())
   for (const r of written) if (!out.has(r.address)) out.set(r.address, winners.has(r) ? { counted: true } : { counted: false, why: why.later })
   return out
+}
+
+/**
+ * Of a writer's counted vouch and counted report about one profile, the earlier stops counting,
+ * saying why: a person either vouches for someone or reports them. Changes the two judgments in place.
+ */
+export function laterOf(vouches: Written[], reports: Written[], judgedVouches: Map<string, Judged>, judgedReports: Map<string, Judged>): void {
+  const counted = (list: Written[], judged: Map<string, Judged>) => new Map(list.filter((r) => judged.get(r.address)?.counted).map((r) => [JSON.stringify([r.writer, r.body.subject]), r]))
+  const reported = counted(reports, judgedReports)
+  for (const [pair, vouch] of counted(vouches, judgedVouches)) {
+    const report = reported.get(pair)
+    if (!report) continue
+    if (isLater(report, vouch)) judgedVouches.set(vouch.address, { counted: false, why: whyOf('vouch').other })
+    else judgedReports.set(report.address, { counted: false, why: whyOf('report').other })
+  }
 }
