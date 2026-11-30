@@ -46,9 +46,8 @@ and the run passes only if every step does.
    MCP server and holding the connection folder's key; and the connection found from the seed, its
    entry locked to its own key and the MCP server's.
 6. **The MCP server:** the seller's AI reads `list_markets` and posts a listing, `listing/offer`
-   with `post_listing`, a description, and a price of 2 USD, a list of one, when the market has a
-   price, signed by its access key and paid at its price, and answered with the link to it in the
-   app; the buyer's AI finds it with `search` and messages the seller with `send_message`,
+   with `post_listing`, a description, and a price of 2 USD when the market has one, signed by its
+   access key and paid at its price, and answered with the link to it in the app; the buyer's AI finds it with `search` and messages the seller with `send_message`,
    the buyer's balance down by the message's price and its copy's, at `sent/<id>` in the buyer's
    folder, each by its bytes, and the seller's as it was; the seller's AI reads its conversations
    with `read_messages` (the buyer's message once the index shows its face check, its market, role
