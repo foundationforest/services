@@ -110,14 +110,14 @@ profiles".
   does not is dropped, as the Forest app drops it. Among them, the newest 100 of the profile's sent
   copies (below), so a conversation reads whole. A message shows `time`, `from` (`you`, `them`, or
   `your other profile`) and its `text` and `listing`, the other side's under `strangersWrote`.
-  Whatever else its body holds, a photo or anything the standard adds that this copy does not know,
-  is named in `unreadable`, and the conversation's link in the app is given, where the person sees
-  it and sends a photo, a proof or their location. `unopened`, when more than none, is
-  `{ count, why }`: `count`, the entries the key does not open (inbox entries left before it was
-  listed with `read-inbox`, copies locked before it was listed with `read`), whoever wrote them,
-  since the writer is locked too; `why`, in plain words, that these are messages locked before this
-  connection could read them, which the person opens in the Forest app, with its link, so the AI
-  never guesses what they are. With no label, the profiles are read at the same time.
+  Whatever else it holds, in its body or as files beside it, a photo or anything the standard adds
+  that this copy does not know, is named in `unreadable`, and the conversation's link in the app is
+  given, where the person sees it and sends a photo, a proof or their location. `unopened`, when
+  more than none, is `{ count, why }`: `count`, the entries the key does not open (inbox entries
+  left before it was listed with `read-inbox`, copies locked before it was listed with `read`),
+  whoever wrote them, since the writer is locked too; `why`, in plain words, that these are messages
+  locked before this connection could read them, which the person opens in the Forest app, with its
+  link, so the AI never guesses what they are. With no label, the profiles are read at the same time.
 - **`read_messages`, only senders with a check,** as the Forest app shows them: a message whose
   sender has no check in the index's word for it, its page's `checks` (none when the index has no
   page for it), is left out and not counted. The person's own words, and their other profiles',

@@ -2,13 +2,13 @@
 // an entry, a file and a delete cost, each counted as at least a kilobyte, at the rate of where it
 // is kept; an entry larger than any inbox entry, paid by the byte, as entries up to a file's size
 // are; a write refused with no balance, joining too, and leaving and taking down never; a file paid
-// by a folder that names it, once when two uploads of it come at once, and not at all when the
-// bucket does not take it; an inbox entry paid by its sender's folder, by its bytes, signed over
-// its id by the folder's main key or an access key listed with message, and paid once; a buy paid
-// by a ticket, or from a folder's balance by its main key or an access key listed with message, and
-// paid once; the credit key made at the first start; and one end to end, a folder, an
-// entry and a file, read back. The host API's own tests are plug.test.ts and its neighbours, and
-// the standard's host check is check.test.ts.
+// by a folder that names it, a locked entry's locked file as any, once when two uploads of it come
+// at once, and not at all when the bucket does not take it; an inbox entry paid by its sender's
+// folder, by its bytes, signed over its id by the folder's main key or an access key listed with
+// message, and paid once; a buy paid by a ticket, or from a folder's balance by its main key or an
+// access key listed with message, and paid once; the credit key made at the first start; and one
+// end to end, a folder, an entry and a file, read back. The host API's own tests are plug.test.ts
+// and its neighbours, and the standard's host check is check.test.ts.
 
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, statSync } from 'node:fs'
@@ -17,8 +17,8 @@ import { join } from 'node:path'
 import { after, mock, test } from 'node:test'
 
 import { mainKey, newAccessKey, newSeed, openingHalf } from '@foundationforest/keys'
-import { type Body, type Payment, type SignedEntry, base58, encodeEntry, encodeInbox, entry, fetchFile, fileOf, leave, readFolder, upload, write } from '@foundationforest/folders'
-import { inboxEntry } from '@foundationforest/folders/locked'
+import { type Body, LOCKED_FILE_TYPE, type Payment, type SignedEntry, base58, encodeEntry, encodeInbox, entry, fetchFile, fileOf, leave, readFolder, upload, write } from '@foundationforest/folders'
+import { inboxEntry, lock, lockFile } from '@foundationforest/folders/locked'
 
 import { balancePayment, inboxPayment } from '../client/client.ts'
 import { DIRECTORY_PATH, MILLIONTHS } from '../src/credits.ts'
@@ -190,6 +190,25 @@ test('a file is paid by a folder whose current entry names it: the newest naming
     const short = await put(running, clip, 'video/mp4')
     assert.deepEqual([short.ok, short.error], [false, 'refused'], 'none of the folders naming it can pay')
     assert.match(short.message!, /costs 1 credit, and the folder holds 0 here/)
+  } finally {
+    await running.close()
+  }
+})
+
+test('a locked file is paid as any file, by the folder whose locked entry names it, once', async () => {
+  const running = await start()
+  try {
+    const me = await folder()
+    await fund(running, me.address, 1)
+    const now = Date.now()
+    const locked = await lockFile(new Uint8Array(3000).fill(4), 'image/jpeg')
+    const body = await lock({ text: 'mine', files: [locked.file] }, [(await openingHalf(me.secret)).openKey])
+    assert.ok((await results(running, [entry(me, 'profile', profileOf(running), now), entry(me, 'private/1', body, now)])).every((r) => r.ok))
+    const spent = spending(running, me.address)
+    assert.ok((await put(running, locked.bytes, LOCKED_FILE_TYPE)).ok)
+    assert.equal(spent(), running.credits.filePrice(locked.bytes.length))
+    assert.equal((await put(running, locked.bytes, LOCKED_FILE_TYPE)).message, 'already here')
+    assert.equal(spent(), 0, 'stored bytes cost nothing again')
   } finally {
     await running.close()
   }

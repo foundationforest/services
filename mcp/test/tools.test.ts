@@ -23,8 +23,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { type Body, entry, leave, nextTime, readFolder, readInbox, senderCounts, write } from '@foundationforest/folders'
-import { inboxEntry, lockCount, openInbox, openLocked } from '@foundationforest/folders/locked'
+import { type Body, type LockedFile, entry, leave, nextTime, readFolder, readInbox, senderCounts, signMessage, write } from '@foundationforest/folders'
+import { inboxEntryOf, lockCount, lockFile, openInbox, openLocked } from '@foundationforest/folders/locked'
 import { mainKey, newAccessKey, newSeed, openingHalf, payAddresses } from '@foundationforest/keys'
 import { type Asked, loadMarkets } from '@foundationforest/markets'
 import { why } from '../src/act.ts'
@@ -57,12 +57,12 @@ const TOOL_NAMES = ['delete_entry', 'list_markets', 'list_my_profiles', 'post_li
 const ENTRIES = 'https://github.com/foundationforest/standard/blob/main/folders/README.md#entries'
 const PHOTO = { sha256: '04ea806c667cd600b86061122fb9a7192c76405d58e14d63d29c51825dc7ec86', type: 'image/jpeg', size: 48213 }
 
-/** A message from the stranger to the person's tutor, signed by `key` when given, else its main key; its body as given. */
-async function strangerWrites(text: string, key?: Awaited<ReturnType<typeof newAccessKey>>, more: Body = {}) {
+/** A message from the stranger to the person's tutor, signed by `key` when given, else its main key; its body as given, and the locked files it carries beside it. */
+async function strangerWrites(text: string, key?: Awaited<ReturnType<typeof newAccessKey>>, more: Body = {}, files?: LockedFile[]) {
   const to = w.own[TUTOR]!
   const theirs = (await readFolder([w.host], to, Date.now())).current.get('profile')!.entry.body
   const writer = key ? { profile: w.stranger.address, key } : w.stranger.tutor
-  const [o] = await leave([w.host], [await inboxEntry(writer, to, { text, ...more }, Date.now(), theirs, w.host)])
+  const [o] = await leave([w.host], [await inboxEntryOf(signMessage(writer, to, { text, ...more }, Date.now(), w.host, files), theirs)])
   assert.ok(o!.results[0]?.ok, JSON.stringify(o))
 }
 
@@ -540,13 +540,15 @@ describe('acting for the person', () => {
   })
 
   test('read_messages of one conversation: what an AI cannot read is named, with the conversation’s link', async () => {
-    await strangerWrites('Here is a photo of the board.', undefined, { files: [PHOTO], location: { lat: '40.4', lon: '-3.7' } })
+    // The photo beside the body, locked, as the standard sends one; the location in the body.
+    const photo = await lockFile(new Uint8Array(64).fill(1), 'image/jpeg')
+    await strangerWrites('Here is a photo of the board.', undefined, { location: { lat: '40.4', lon: '-3.7' } }, [photo.file])
     const talk = await call('read_messages', { label: TUTOR, with: w.stranger.address })
     assert.equal(talk.conversation, `${APP}/#/lessons/tutor/messages/${w.stranger.address}`)
     assert.deepEqual(talk.messages.map((m: { strangersWrote: { text: string } }) => m.strangersWrote.text), ['Here is a photo of the board.', 'Hello from a stranger: do you teach physics too?'])
     assert.deepEqual(talk.messages[0].unreadable, ['a photo or file', 'its location'])
     assert.equal(talk.messages[1].unreadable, undefined)
-    assert.equal(JSON.stringify(talk).includes(PHOTO.sha256), false, 'a file’s hash is no help to the AI')
+    for (const hidden of [photo.file.sha256, photo.file.key]) assert.equal(JSON.stringify(talk).includes(hidden), false, 'a file’s hash and key are no help to the AI')
   })
 
   test('read_messages shows only what a sender with a check wrote, as the Forest app shows it, and counts nothing else; with the index out of reach, everything, its checks unknown', async () => {

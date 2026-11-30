@@ -1,13 +1,15 @@
 // Files on the host API: bytes are taken only while a current entry here names them, with their
 // type and size; bytes several folders name are stored once and kept while any names them, then for
-// keep days; and the sizes and types it takes, and its own choice by folder, are the host's.
+// keep days; a locked entry's locked files the same way, and one naming another type is refused;
+// and the sizes and types it takes, and its own choice by folder, are the host's.
 
 import assert from 'node:assert/strict'
 import { connect } from 'node:net'
 import { describe, test } from 'node:test'
-import { type Body, type Writer, entry, fileOf, upload, write } from '@foundationforest/folders'
+import { type Body, LOCKED_FILE_TYPE, type UnsignedEntry, type Writer, canonical, entry, fileOf, signAs, signingInput, upload, write } from '@foundationforest/folders'
+import { lock, lockFile } from '@foundationforest/folders/locked'
 import { DAY, type Host } from '../src/plug.ts'
-import { T0, alice, aliceWith, bob, helper, offerBody, profileBody } from './fixtures.ts'
+import { T0, alice, aliceOpening, aliceWith, bob, helper, offerBody, profileBody } from './fixtures.ts'
 import { Clock, startPlug } from './helpers.ts'
 
 const bytesOf = (seed: number, length = 2000) => Uint8Array.from({ length }, (_, i) => (i * 7 + seed * 13) & 255)
@@ -101,7 +103,35 @@ describe('files', () => {
     }
   })
 
-  test('size and type are the host’s: this one takes png, jpeg and mp4 up to 50,000,000 bytes unless told otherwise; an operator chooses its own', async () => {
+  test('a locked entry names locked files only: their bytes are taken, kept and served as any file’s, as application/octet-stream, and one naming another type is refused', async () => {
+    const clock = new Clock(T0)
+    const h = await startPlug({ now: clock.now })
+    try {
+      const locked = await lockFile(photo, 'image/jpeg')
+      const body = await lock({ about: 'mine', files: [locked.file] }, [aliceOpening.openKey])
+      assert.deepEqual(body.files, [{ sha256: locked.file.sha256, type: LOCKED_FILE_TYPE, size: locked.bytes.length }])
+      // Signed by hand: the client's entry() refuses it before it leaves.
+      const unlocked: UnsignedEntry = { v: 1, profile: alice.address, path: 'private/1', time: T0, body: { private: body.private, files: [fileOf(photo, 'image/jpeg')] } }
+      const [refused] = await h.accept([canonical({ ...unlocked, sig: signAs(alice, alice.address, signingInput(unlocked)) })])
+      assert.equal(refused!.error, 'files', 'a locked entry naming a file that is not locked')
+      assert.equal(await put(h, locked.bytes, LOCKED_FILE_TYPE), 'unnamed')
+      assert.equal(await writes(h, alice, 'private/1', body, T0), 'ok')
+      assert.equal(await put(h, locked.bytes, 'image/jpeg'), 'shape', 'its real type, which only the inside gives')
+      assert.equal(await put(h, locked.bytes, LOCKED_FILE_TYPE), 'ok')
+      assert.equal(await put(h, locked.bytes, LOCKED_FILE_TYPE), 'already here')
+      const res = await fetch(`${h.url}/v1/files/${locked.file.sha256}`)
+      assert.deepEqual([res.status, res.headers.get('content-type'), Buffer.from(await res.arrayBuffer()).equals(locked.bytes)], [200, LOCKED_FILE_TYPE, true])
+      // A new version naming no file: the bytes go keep days later, as any file's.
+      assert.equal(await writes(h, alice, 'private/1', await lock({ about: 'mine' }, [aliceOpening.openKey]), T0 + 1), 'ok')
+      assert.equal(await h.prune(clock.t + 29 * DAY), 0)
+      assert.equal(await h.prune(clock.t + 31 * DAY), 2, 'the replaced locked entry, and the bytes no entry names')
+      assert.equal((await fetch(`${h.url}/v1/files/${locked.file.sha256}`)).status, 404)
+    } finally {
+      await h.close()
+    }
+  })
+
+  test('size and type are the host’s: this one takes png, jpeg, mp4 and locked files up to 50,000,000 bytes unless told otherwise; an operator chooses its own', async () => {
     const gif = bytesOf(3)
     const plain = await startPlug({ now: () => T0 })
     const small = await startPlug({ now: () => T0, maxFileBytes: 1000, fileChoice: (file) => (file.type === 'video/mp4' ? 'no video here' : null) })
