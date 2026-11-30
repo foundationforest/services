@@ -19,12 +19,11 @@
 //   minReviews   a profile scored by at least this many raters
 //   price.currency, price.per, price.min, price.max
 //                with an amount, price.min or price.max, or sort=price: a listing with a price in that
-//                currency, for that per, or for the whole deal when price.per is left out, whose
-//                amount divided by its count, what one of its per costs, is at least, at most this;
-//                per hour the count is a length, so 25 for 0.75 hours, 33.33 an hour, costs more than
-//                30 an hour. Prices compare only within one per and currency, as the markets' prices
-//                do, since any rate between currencies is a guess. A currency and a per with no
-//                amount filter nothing: a page's form sends both each time (README.md, FAQ)
+//                currency, per hour with price.per=hour or for the whole deal when price.per is left
+//                out, whose amount is at least, at most this. Prices compare only within one per and
+//                currency, as the markets' prices do, since any rate between currencies is a guess. A
+//                currency and a per with no amount filter nothing: a page's form sends both each time
+//                (README.md, FAQ)
 //   sort         rating (the default), near with a place: nearest first; price with a price
 //                filter: cheapest first, by the least of those prices; ties in the order Top rated
 //                gives. A place alone never reorders
@@ -35,9 +34,9 @@
 // listing whose field holds that value, among its answers for one with several; a number by
 // `<field>.min` and `<field>.max`, in its unit, a listing whose number or range overlaps that range,
 // a missing end limiting nothing; spots by `spots=<n>`, a whole number from 1, room for that many
-// (roomFor). The markets match a listing that leaves the field out; here a listing without the field
-// is left out once it is filtered on (README.md, FAQ). How the filters combine is this index's: a
-// listing must match each.
+// by the listing's own spots (roomFor). The markets match a listing that leaves the field out; here
+// a listing without the field is left out once it is filtered on (README.md, FAQ). How the filters
+// combine is this index's: a listing must match each.
 //
 // Its JSON gives, beside the results, `query`, each of these filters as it was given, `markets`,
 // every market's name, `place`, the place the results are near, and `found`, how many results each
@@ -76,8 +75,9 @@ export const PRICE = ['price.currency', 'price.per', 'price.min', 'price.max']
 export const filterable = (m: Market): Array<[string, Field]> => Object.entries(m.listing).filter(([name, f]) => (f.piece === 'choice' || f.piece === 'number') && !FILTERS.includes(name))
 
 /**
- * The listing field the markets know by its name: how many places an offer has, or how many people
- * a request is for, one whole number, "0" when full; a date answer may hold its own, for that time.
+ * The listing field the markets' format knows by its name, as the markets' `match` does: how many
+ * places an offer has, or how many people a request is for, one whole number, "0" when full. The only
+ * field name search holds, since its filter is one number, not a range.
  */
 export const SPOTS = 'spots'
 
@@ -106,23 +106,17 @@ export function wantedOf(get: (name: string) => string | undefined, [name, f]: [
 }
 
 /**
- * Whether a listing has room for `n`, the searcher's own spots, by the markets' match on spots, the
- * listing on its side: an offer's at least `n`, a request's at most. Its times are every answer of
- * its market's date fields; each counts with its own spots when it holds some, else the listing's;
- * with no time, the listing's count. A full time, "0", is skipped, and one with no spots counts for
- * nothing, so a listing that says none is left out, as every filter here counts only what a listing
- * says (README.md, FAQ). Search asks no time, so any of its times will do.
+ * Whether a listing has room for `n`, the searcher's own spots, by the markets' match on the
+ * listing's own spots, the listing on its side: an offer's at least `n`, a request's at most. A full
+ * one, "0", is left out, and so is one that says none, as every filter here counts only what a
+ * listing says (README.md, FAQ).
  */
 export function roomFor(markets: Markets, m: Market, offers: boolean, body: { [key: string]: unknown }, n: string): boolean {
   const field = m.listing[SPOTS]
-  if (!field) return false
+  const s = body[SPOTS]
+  if (!field || typeof s !== 'string' || s === '0') return false
   const spots = { ...field, name: SPOTS }
-  const said = (v: unknown) => (typeof v === 'string' ? v : undefined)
-  const times = Object.keys(m.listing)
-    .filter((name) => m.listing[name]!.piece === 'date' && body[name] !== undefined)
-    .flatMap((name) => (Array.isArray(body[name]) ? (body[name] as unknown[]) : [body[name]]))
-  const counts = times.length ? times.map((t) => said((t as { spots?: unknown } | null)?.spots) ?? said(body[SPOTS])) : [said(body[SPOTS])]
-  return counts.some((s) => s !== undefined && s !== '0' && (offers ? markets.match(spots, s, n) : markets.match(spots, n, s)))
+  return offers ? markets.match(spots, s, n) : markets.match(spots, n, s)
 }
 
 /**
@@ -137,12 +131,6 @@ export function askedBy(markets: Markets, m: Market, role: string | undefined): 
 
 /** Whether a query's price filter is on: a currency, with an amount or sort=price. */
 export const pricedIn = (q: { [filter: string]: string | undefined }) => !!q['price.currency'] && (!!q['price.min'] || !!q['price.max'] || q.sort === 'price')
-
-/**
- * What one of a price's per costs: its amount divided by its count, decimal text, 1 when left out, as
- * the markets' match divides it. Per hour the count is a length: 25 for 0.75 hours is 33.33 an hour.
- */
-const eachOf = (p: { amount: string; count?: string }) => Number(p.amount) / Number(p.count ?? '1')
 
 /** The place results are near: its point, as near writes one, the name to show for it, null when places named none, and how far, in km. */
 export type Near = { near: string; name: string | null; km: number }
@@ -240,8 +228,8 @@ export async function find(ctx: Context, q: URLSearchParams): Promise<Found> {
       name === SPOTS ? roomFor(markets, m!, offers.has(r.role), r.listing.body, wanted as string) : r.listing.body[name] !== undefined && markets.match({ ...f, name }, r.listing.body[name], wanted),
     )
   }
-  // Prices compare only within one currency and one per, the whole deal's when per is left out;
-  // each listing keeps the least that is in bounds, its cost, for sort=price.
+  // Prices compare only within one currency and one per, per hour or the whole deal's when per is
+  // left out; each listing keeps the least amount that is in bounds, its cost, for sort=price.
   const given = Object.fromEntries([...q.entries()])
   const priced = pricedIn(given)
   if (priced) {
@@ -250,9 +238,9 @@ export async function find(ctx: Context, q: URLSearchParams): Promise<Found> {
     const min = number(q, 'price.min') ?? -Infinity
     const max = number(q, 'price.max') ?? Infinity
     found = found.flatMap((r) => {
-      const costs = pricesOf(r.listing.body)
-        .filter((p) => p.currency === currency && (typeof p.per === 'string' ? p.per : undefined) === per)
-        .map(eachOf)
+      const costs = pricesOf(markets, r.market, r.role, r.listing.body)
+        .filter(({ price: p }) => p.currency === currency && p.per === per)
+        .map(({ price: p }) => Number(p.amount))
         .filter((n) => Number.isFinite(n) && n >= min && n <= max)
       return costs.length ? [{ ...r, cost: Math.min(...costs) }] : []
     })
@@ -374,7 +362,7 @@ export const search: Page<SearchPage> = {
 ${noPlaceHtml(o.query, o.place)}<div class="count"><p><b>${o.total}</b> ${wordFor(o.total, 'results')}</p>${orderHtml(link, o.query, o.place)}</div>
 ${o.results.length ? resultsHtml(site, o.results, { layout: 'grid', mark: true }) : ''}${moreHtml(link, o)}`
   },
-  ld(o, base, url) {
+  ld(o, base, url, site) {
     return {
       '@context': 'https://schema.org',
       '@graph': [
@@ -382,7 +370,7 @@ ${o.results.length ? resultsHtml(site, o.results, { layout: 'grid', mark: true }
           '@type': 'SearchResultsPage',
           '@id': url,
           url,
-          mainEntity: { '@type': 'ItemList', numberOfItems: o.total, itemListElement: o.results.map((r, i) => ({ '@type': 'ListItem', position: i + 1, item: offerOf(r, base) })) },
+          mainEntity: { '@type': 'ItemList', numberOfItems: o.total, itemListElement: o.results.map((r, i) => ({ '@type': 'ListItem', position: i + 1, item: offerOf(site.markets, r, base) })) },
         },
       ],
     }

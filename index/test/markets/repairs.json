@@ -11,7 +11,7 @@
   ],
   "listing": {
     "description": { "piece": "text" },
-    "price": { "piece": "price", "per": ["hour"] },
+    "price": { "piece": "price", "hourly": true },
     "repairs": { "piece": "choice", "values": ["plumbing", "electrical", "carpentry"], "several": true },
     "base": { "piece": "place", "roles": ["repairer"] },
     "home": { "piece": "place", "roles": ["client"] },

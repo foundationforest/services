@@ -19,17 +19,17 @@ a page, with what this index made of each of its proofs.
   new one. The index reads its hosts again 30 seconds after each pass ends.
 - A listing's fields are as its market writes them
   ([the markets manual](https://github.com/foundationforest/markets/blob/main/build/README.md)): a
-  field takes one answer, or a list of several, which mean any of them. Numbers, amounts and degrees
-  are decimal text: a score `"8.5"`, a number `"45"`, or a range `{ "from": "9", "to": "11" }`, an end
-  left out for no limit, `{ "from": "18" }` for 18 and over. A `price` is always a list of prices,
-  such as
-  `[{ "amount": "30", "currency": "USD", "per": "hour" }, { "amount": "25", "currency": "USD", "per": "hour", "count": "0.75", "note": "The first lesson is free" }]`,
-  where `count` is how many of its `per` the amount buys, as decimal text, 1 when left out, and per
-  `hour` a length, `"0.75"` for 45 minutes; and `note` the writer's few words on it. A place is a
-  circle, `{ "lat": "40.42", "lon": "-3.70", "radiusKm": 5 }`, with no name; radius 0 is an exact
-  spot. These pages name it by the places service, which this index asks for the name nearest its
-  centre. A date is days, `{ "on" }`, `{ "from", "to" }` or `{ "every": ["monday"] }`, and hours if
-  wanted, `start` and `end` as clock times, with their `zone`, a time zone by name. A choice is one
+  field takes one answer, or a list of several, which mean any of them; a field may take several
+  only from the roles it names. Numbers, amounts and degrees are decimal text: a score `"8.5"`, a
+  number `"45"`, or a range `{ "from": "9", "to": "11" }`, an end left out for no limit,
+  `{ "from": "18" }` for 18 and over. A price is one answer, `{ "amount": "40", "currency": "USD" }`
+  for the whole deal, or `{ "amount": "30", "currency": "USD", "per": "hour" }` per hour where its
+  field may be; in a listing by a role that spots is for, it is for one spot. A place is a circle,
+  `{ "lat": "40.42", "lon": "-3.70", "radiusKm": 5 }`, with no name; radius 0 is an exact spot. These
+  pages name it by the places service, which this index asks for the name nearest its centre. A date
+  is one day, `{ "on" }`, a weekly repeat, `{ "every": ["monday"] }` with a `from` and a `to` if
+  wanted, or a span, `{ "from", "to" }`, and each may hold hours, `start` and an `end` if wanted, as
+  clock times, with their `zone`, a time zone by name. A choice is one
   of its field's values, such as a language by its code, `es`. In this index's JSON, a rating, a
   trust and a uniqueness are plain numbers; in its signed `statement`, a rating is text.
 
@@ -60,15 +60,14 @@ uniqueness are in a fold on its profile's page, What these mean, with what each 
 date there is its entry's `time`, in UTC. Each field is under its market's label for it, and each
 answer reads as the markets read it in English: a choice in words, `like-new` as "Like new", or by
 its label, `xl` as "XL" or a language's code `es` as "Spanish"; a number in its field's unit, `"45"`
-as "45 minutes", and a range so, "9 to 11 years", "18 years or more"; a date's days and hours, with
-its zone beside them, "Tuesdays and Thursdays, 18:00 to 20:00 (Europe/Madrid)", and a time's own
-spots after its hours, "3 spots" or "full". A place reads by its size and the name the places
-service gives its centre, "Within 5 km of Chamberí, Madrid", "Exact spot near Sol, Madrid", or by
-its size alone with none, "Within 5 km", linked to its point on a map. A price reads as the Forest
-app says it: "$25 an hour" for one of its `per`, "$25 for 45 minutes" or "$60 for 3 hours" per hour
-for another count, "€100 for 5 lessons" for any other `per`, "€40" for the whole deal, a request's
-with "Up to" first, "Up to €60 for 3 hours", its note under it. A listing's page shows every price,
-and a result its first. The JSON keeps each as written.
+as "45 minutes", and a range so, "9 to 11 years", "18 years or more"; a date's days and hours, in
+full on a listing's page, "Saturday, December 5 · 10:00 to 13:00", and as a line elsewhere, "Sat,
+Dec 5 at 10:00", with no zone beside them: they are the hours where the listing's place is. A place
+reads by its size and the name the places service gives its centre, "Within 5 km of Chamberí,
+Madrid", "Exact spot near Sol, Madrid", or by its size alone with none, "Within 5 km", linked to its
+point on a map. A price reads as the markets read it: "€40" for the whole deal, "$25 an hour", and
+"€25 each" where it is for one spot; a request's under its market's label for that role, "Budget
+€60". A listing's page shows each price, and a result its first. The JSON keeps each as written.
 
 ## The markets
 
@@ -131,19 +130,20 @@ none, and `found` how many results each market holds, every page of them, such a
   it: a `choice` field as `<field>=<value>`, a listing whose field holds that value (for a field
   with several answers, one of them), such as `learns=es&languages=en`; a `number` field as
   `<field>.min` and `<field>.max`, in the field's `unit`, either one alone for an open end, such as
-  `ages.max=12`: a listing whose number, or range, overlaps them, a range's missing end limiting
-  nothing, so `ages.min=30` finds 18 and over; and `spots`, in a market whose listings hold it, as
-  `spots=<n>`, a whole number from 1, room for that many: an offer whose spots, a time's own where
-  it holds some, else the listing's, are at least `n` at any of its times but a full one, a request
-  whose spots are at most `n`, such as `spots=2`. A listing that leaves the field out is left out
-  once it is filtered on. Without `market`, a field is no filter;
+  `weeklyHours.max=20`: a listing whose number, or range, overlaps them, a range's missing end
+  limiting nothing, so `weeklyHours.min=30` finds `{ "from": "20" }`; and `spots`, in a market whose
+  listings hold it, as `spots=<n>`, a whole number from 1, room for that many by the listing's own
+  spots: an offer whose spots are at least `n`, a request whose spots are at most `n`, a full one,
+  `"0"`, left out, such as `spots=2`. A listing that leaves the field out is left out once it is
+  filtered on. Without `market`, a field is no filter;
 - `price.currency`, with `price.per`, `price.min` and `price.max`, in any market, once it gives an
-  amount, `price.min` or `price.max`, or with `sort=price`: a listing with a price in that currency
-  for that `per`, or for the whole deal when `price.per` is left out, whose amount divided by its
-  `count`, what one of its `per` costs, is at least `price.min` and at most `price.max`, such as
-  `price.currency=USD&price.per=hour&price.max=30`, which finds 20 USD an hour and leaves out 25 USD
-  for 0.75 hours, 33.33 an hour. Prices compare only within one currency and one `per`, so without
-  `price.currency` neither bound is a filter; a currency and a `per` with no amount filter nothing;
+  amount, `price.min` or `price.max`, or with `sort=price`: a listing with a price in that currency,
+  per hour with `price.per=hour`, or for the whole deal when `price.per` is left out, whose amount is
+  at least `price.min` and at most `price.max`, such as
+  `price.currency=USD&price.per=hour&price.max=30`, which finds 20 USD an hour and leaves out 35 USD
+  an hour and 30 USD for the whole deal. Prices compare only within one currency and one `per`, so
+  without `price.currency` neither bound is a filter; a currency and a `per` with no amount filter
+  nothing;
 - `sort`: `rating`, Top rated, the default; `near`, with a place, nearest first; `price`, with
   `price.currency`, the cheapest first, by the least of those prices; ties in Top rated's order;
 - `limit` (20 unless given, at most 100) and `offset`, for the next page.

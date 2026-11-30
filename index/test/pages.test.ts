@@ -4,7 +4,7 @@
 // asked of another site, the forms with no script, the one rule for the greens; the results in their
 // one look, a grid or a list by their market's preview; search's filters and its three orders; Where,
 // against this repo's places on its own small world; a market's page, its sides and its one filters
-// form; a listing's page and its twin, its photos, its prices and places in the app's words, who
+// form; a listing's page and its twin, its photos, its prices as the markets read them and its places in the app's words, who
 // posted it and the reviews they received, and the app's link about it; the profile page; the front
 // page's tiles; the About page and places' credit; and every URL the files for AI agents name.
 
@@ -22,7 +22,7 @@ import { animalOf } from '../src/animals.ts'
 import { colorFor } from '../src/avatar.ts'
 import { ROOT } from '../src/index.ts'
 import { loadLists } from '../src/lists.ts'
-import { answerText, BETA, inWords, layoutOf, photosOf, titleOf, valueText } from '../src/pages/common.ts'
+import { answerText, BETA, inWords, layoutOf, offerOf, photosOf, type Result, titleOf, valueText } from '../src/pages/common.ts'
 import { home } from '../src/pages/home.ts'
 import { market, type MarketPage } from '../src/pages/market.ts'
 import { listing as listingPage, type ListingPage } from '../src/pages/listing.ts'
@@ -65,8 +65,8 @@ before(async () => {
   const { a, b, c, s1, s2, seller, repairer, uncounted } = people as { [k: string]: (typeof people)[string] }
   const written = [
     // Its languages by ISO code, from the markets' shared list; its minutes in the market's unit; its
-    // ages a range; a count with no unit; two prices, one for 2 months, 650 MXN a month, with a note;
-    // its hours weekly, in its zone; its place in Madrid.
+    // ages a range; a count with no unit; its price per hour, for one spot, since a tutor's listing
+    // holds spots; its hours weekly, in its zone; its place in Madrid.
     at(a!, 'listing/a', {
       description: 'Maths and physics, in Madrid.',
       subjects: ['maths', 'physics'],
@@ -74,22 +74,19 @@ before(async () => {
       minutes: '60',
       ages: { from: '9', to: '11' },
       spots: '4',
-      price: [
-        { amount: '30', currency: 'USD', per: 'hour' },
-        { amount: '1300', currency: 'MXN', per: 'month', count: '2', note: 'The first lesson is free' },
-      ],
+      price: { amount: '30', currency: 'USD', per: 'hour' },
       mode: ['in-person'],
       place: { lat: '40.42', lon: '-3.70', radiusKm: 5 },
       hours: [{ every: ['tuesday', 'thursday'], start: '18:00', end: '20:00', zone: 'Europe/Madrid' }],
       contact: 'https://wa.me/34600000000',
     }),
-    // Online only: no place, as lessons asks for one only in person. Its ages with no top. 25 USD for
-    // 0.75 hours, its 45 minutes: 33.33 an hour, the dearest per hour.
-    at(b!, 'listing/b', { description: 'Maths, online.', subjects: ['maths'], languages: ['es'], minutes: '45', ages: { from: '18' }, price: [{ amount: '25', currency: 'USD', per: 'hour', count: '0.75' }], mode: ['online'], contact: 'http://example.com/maths/' }),
-    // 100 USD for 5 hours: 20 an hour, the cheapest per hour.
-    at(c!, 'listing/c', { description: 'Chemistry, in Lisbon.', subjects: ['chemistry'], price: [{ amount: '100', currency: 'USD', per: 'hour', count: '5' }], mode: ['in-person'], place: { lat: '38.72', lon: '-9.14', radiusKm: 5 } }),
+    // Online only: no place, as lessons asks for one only in person. Its ages with no top. 650 MXN for
+    // the whole course, in another currency and for no hour.
+    at(b!, 'listing/b', { description: 'Maths, online.', subjects: ['maths'], languages: ['es'], minutes: '45', ages: { from: '18' }, price: { amount: '650', currency: 'MXN' }, mode: ['online'], contact: 'http://example.com/maths/' }),
+    // 20 USD an hour, the cheapest per hour.
+    at(c!, 'listing/c', { description: 'Chemistry, in Lisbon.', subjects: ['chemistry'], price: { amount: '20', currency: 'USD', per: 'hour' }, mode: ['in-person'], place: { lat: '38.72', lon: '-9.14', radiusKm: 5 } }),
     // A request: one age, a number in a field that takes a range; its budget the most it would pay.
-    at(s1!, 'listing/need', { description: 'Help with maths homework.', subjects: ['maths'], ages: '10', price: [{ amount: '15', currency: 'GBP', per: 'hour', count: '2' }], contact: 'mailto:s1@example.com' }),
+    at(s1!, 'listing/need', { description: 'Help with maths homework.', subjects: ['maths'], ages: '10', price: { amount: '15', currency: 'GBP', per: 'hour' }, contact: 'mailto:s1@example.com' }),
     // Its size a value its market labels, xl as XL; its place 8.9 km north of a's.
     at(seller!, 'listing/coat', {
       description: 'A wool coat, worn twice.\nCamel, long and warm.',
@@ -97,7 +94,7 @@ before(async () => {
       kind: 'coat',
       size: 'xl',
       condition: 'like-new',
-      price: [{ amount: '40', currency: 'EUR' }],
+      price: { amount: '40', currency: 'EUR' },
       location: { lat: '40.50', lon: '-3.70', radiusKm: 2 },
       photos: COAT,
       files: COAT.map((sha256, n) => ({ sha256, type: 'image/jpeg', size: 1000 + n })),
@@ -187,7 +184,7 @@ test('the JSON answers, in their shapes: every field they gave, and those added 
   // With no query: the first side, all of it, in the order its listings give, and no place.
   assert.deepEqual([m.role, m.query, m.place, m.total], ['tutor', {}, null, 3])
   assert.deepEqual(m.results, m.listings.tutor)
-  // Each listing counts once per currency: USD for a, b and c, MXN for a.
+  // Each listing counts once per currency: USD for a and c, MXN for b.
   assert.deepEqual(m.currencies, ['USD', 'MXN'])
   const students = (await twin<MarketPage>(i, '/markets/lessons.json?role=student')).body
   assert.deepEqual([students.role, students.query, students.total, students.currencies], ['student', { role: 'student' }, 1, ['GBP']])
@@ -350,18 +347,18 @@ test('results, one look: a picture and three lines in a grid, or two lines in a 
   // of its own; its price under it; no rating, so no quiet line's words.
   const wardrobe = mainOf((await page(i, '/markets/wardrobe')).text)
   assert.ok(wardrobe.includes(`<div class="grid"><a class="result" href="${coat}"><span class="pic" style="--h:${colorOf('wardrobe')}"><img src="${PHOTOS}/v1/files/${COAT[0]}" alt="" loading="lazy"></span><span class="t">A wool coat, worn twice.</span><span class="p">€40</span><span class="l2"></span></a></div>`))
-  // A request's long price on its own line too, the title left whole.
-  assert.ok(mainOf((await page(i, '/search?q=homework')).text).includes('<span class="t">Help with maths homework.</span><span class="p">Up to £15 for 2 hours</span><span class="l2"></span></a>'))
+  // A request's price under its market's label for the role, on its own line too, the title left whole.
+  assert.ok(mainOf((await page(i, '/search?q=homework')).text).includes('<span class="t">Help with maths homework.</span><span class="p">Budget £15 an hour</span><span class="l2"></span></a>'))
   // In search, the market's mark on the photo; with no photo, the market's icon on its tint.
   const found = mainOf((await page(i, '/search')).text)
   assert.ok(found.includes(`<img src="${PHOTOS}/v1/files/${COAT[0]}" alt="" loading="lazy"><span class="av mk" style="--h:${colorOf('wardrobe')}" aria-hidden="true"><svg class="i" data-icon="coat-hanger"`))
   assert.match(found, new RegExp(`<a class="result" href="${BASE}/profiles/${addressOf('a')}/listing/a"><span class="pic" style="--h:${colorOf('lessons')}"><span class="none" aria-hidden="true">${ICON('graduation-cap').source}</span></span>`))
   // A list: two lines, no picture: its title and price, then its rating with how many raters.
   const lessons = mainOf((await page(i, '/markets/lessons')).text)
-  assert.match(lessons, new RegExp(`<div class="list box"><a class="result" href="${BASE}/profiles/${addressOf('a')}/listing/a"><span class="l1"><span class="t">Maths and physics, in Madrid\\.</span><span class="p">\\$30 an hour</span></span><span class="l2"><span class="rate">${ICON('star').source}9\\.0</span><span>\\(2\\)</span></span></a>`))
+  assert.match(lessons, new RegExp(`<div class="list box"><a class="result" href="${BASE}/profiles/${addressOf('a')}/listing/a"><span class="l1"><span class="t">Maths and physics, in Madrid\\.</span><span class="p">\\$30 an hour each</span></span><span class="l2"><span class="rate">${ICON('star').source}9\\.0</span><span>\\(2\\)</span></span></a>`))
   assert.ok(!lessons.includes('class="pic"'))
-  // A request's price is the most it would pay.
-  assert.ok(mainOf((await page(i, '/markets/lessons?role=student')).text).includes('<span class="t">Help with maths homework.</span><span class="p">Up to £15 for 2 hours</span>'))
+  // A request's price is the most it would pay, under its market's label for the role.
+  assert.ok(mainOf((await page(i, '/markets/lessons?role=student')).text).includes('<span class="t">Help with maths homework.</span><span class="p">Budget £15 an hour</span>'))
   // With a place, the distance after the rating; no rating, the distance alone.
   const north = mainOf((await page(i, '/search?near=40.53,-3.70&km=10')).text)
   assert.match(north, new RegExp(`\\/listing\\/a"[\\s\\S]*?<span class="l2"><span class="rate">${ICON('star').source}9\\.0</span><span>\\(2\\)</span><span>·</span><span>12\\.2 km</span></span>`))
@@ -440,21 +437,21 @@ test("search: words, market, role, a place, a rating, raters, pages; Top rated b
 })
 
 test('search: a price filter, on once it gives an amount or sort=price, compares within one currency and one per', async () => {
-  // By what one of its per costs, its amount divided by its count: a's 30 an hour, b's 25 for 0.75
-  // hours, 33.33, c's 100 for 5 hours, 20.
+  // By its amount, per hour or for the whole deal, nothing divided: a's 30 USD an hour, c's 20;
+  // b's 650 MXN and the coat's 40 EUR for the whole deal.
   const hourly = 'price.currency=USD&price.per=hour'
   assert.deepEqual(who(await s(`${hourly}&price.max=25`)), ['c'])
-  assert.deepEqual(who(await s(`${hourly}&price.min=26`)), ['a', 'b'])
+  assert.deepEqual(who(await s(`${hourly}&price.min=26`)), ['a'])
   assert.deepEqual(who(await s(`${hourly}&price.min=20&price.max=20`)), ['c'])
-  assert.deepEqual(who(await s(`${hourly}&sort=price`)), ['c', 'a', 'b'])
-  assert.deepEqual(who(await s(`${hourly}&sort=price&price.max=30`)), ['c', 'a'])
-  assert.deepEqual(who(await s(`${hourly}&sort=price&price.max=34`)), ['c', 'a', 'b'])
-  // a's 1,300 MXN for 2 months is 650 a month; the coat's 40 EUR is for the whole deal.
-  assert.deepEqual(who(await s('price.currency=MXN&price.per=month&price.max=650')), ['a'])
-  assert.deepEqual(who(await s('price.currency=MXN&price.per=month&price.max=649')), [])
+  assert.deepEqual(who(await s(`${hourly}&sort=price`)), ['c', 'a'])
+  assert.deepEqual(who(await s(`${hourly}&sort=price&price.max=29`)), ['c'])
+  assert.deepEqual(who(await s('price.currency=MXN&price.max=650')), ['b'])
+  assert.deepEqual(who(await s('price.currency=MXN&price.max=649')), [])
   assert.deepEqual(who(await s('price.currency=MXN&price.per=hour&price.max=1000')), [])
   assert.deepEqual(who(await s('price.currency=EUR&price.max=1000')), ['seller'])
   assert.deepEqual(who(await s('price.currency=USD&price.max=1000')), [])
+  // A per that is no hour finds none: nothing else is per.
+  assert.deepEqual(who(await s('price.currency=MXN&price.per=month&price.max=1000')), [])
   // A currency and a per with no amount filter nothing: a page's form sends both every time.
   for (const q of [hourly, 'price.currency=EUR', 'price.currency=MXN&price.per=hour']) assert.deepEqual(who(await s(q)), who(await s('')), q)
   // Without a currency, neither bounds nor sort=price do anything: no rate between currencies holds.
@@ -463,11 +460,13 @@ test('search: a price filter, on once it gives an amount or sort=price, compares
   // Cheapest first, ties in Top rated's order; with a place, those within reach.
   assert.deepEqual(who(await s(`${hourly}&sort=price&near=40.4,-3.7&km=20000`)), ['c', 'a'])
   assert.deepEqual((await s(`${hourly}&price.max=25&sort=price&price.min=`)).query, { 'price.currency': 'USD', 'price.per': 'hour', 'price.max': '25', sort: 'price' })
-  // As the markets' own match: b's price meets a request whose budget is 34 an hour, not one of 30.
+  // As the markets' own match: a's price meets a request whose budget is 30 an hour, not one of 29,
+  // and one for the whole deal never blocks it.
   const price = { ...SITE.markets.market('lessons')!.listing.price!, name: 'price' }
-  const b = [{ amount: '25', currency: 'USD', per: 'hour', count: '0.75' }]
-  assert.equal(SITE.markets.match(price, b, [{ amount: '30', currency: 'USD', per: 'hour' }]), false)
-  assert.equal(SITE.markets.match(price, b, [{ amount: '34', currency: 'USD', per: 'hour' }]), true)
+  const a = { amount: '30', currency: 'USD', per: 'hour' }
+  assert.equal(SITE.markets.match(price, a, { amount: '29', currency: 'USD', per: 'hour' }), false)
+  assert.equal(SITE.markets.match(price, a, { amount: '30', currency: 'USD', per: 'hour' }), true)
+  assert.equal(SITE.markets.match(price, a, { amount: '1', currency: 'USD' }), true)
 })
 
 test("search's orders: Top rated by default, a place reordering nothing; Nearest with sort=near; each result its distance", async () => {
@@ -636,17 +635,18 @@ test("a listing's page and its twin: its fields in its market's order, its place
   assert.equal((await twin<ListingPage>(i, `/profiles/${addressOf('s1')}/listing/need.json`)).body.fields.includes('spots'), false)
 
   const html = (await page(i, `/profiles/${a}/listing/a`)).text
-  assert.match(html, /<title>\$30 an hour · Maths and physics, in Madrid\.<\/title>/)
+  assert.match(html, /<title>\$30 an hour each · Maths and physics, in Madrid\.<\/title>/)
   assert.match(html, /<meta name="description" content="Maths and physics, in Madrid\.">/)
   const about = `https://app.test.example/message?to=${a}&amp;listing=${encodeURIComponent(`${a}/listing/a`)}`
-  // No photos: the same page, with no top. Its market and role; its title; each price in words, a
-  // note under its price; Message, with its price, opening the app; who posted it; its details, each
-  // label above its value, its place in words with a map, the contact last; its reviews; the foot.
+  // No photos: the same page, with no top. Its market and role; its title; its price as the markets
+  // read it, for one spot; Message, with its price, opening the app; who posted it; its details, each
+  // label above its value, read in full, its place in words with a map, the contact last; its
+  // reviews; the foot.
   inOrder(mainOf(html), [
     `<main>\n<div class="lpage"><div class="side"><div class="sum"><div class="from"><span class="mk"><span class="av xs" style="--h:${colorOf('lessons')}" aria-hidden="true">`,
     'Lessons</span><span class="flag">Tutor</span></div>',
-    '<h1>Maths and physics, in Madrid.</h1><div class="prices"><p><span class="d">$30 an hour</span></p><p><span class="d">MX$1,300 for 2 months</span><br><span class="note">The first lesson is free</span></p></div>',
-    `<div class="dock"><span class="dp"><b class="d">$30 an hour</b><span class="xs">Opens the Forest app</span></span><a class="btn go" href="${about}"><svg class="i" data-icon="paper-plane-tilt"`,
+    '<h1>Maths and physics, in Madrid.</h1><div class="prices"><p><span class="d">$30 an hour each</span></p></div>',
+    `<div class="dock"><span class="dp"><b class="d">$30 an hour each</b><span class="xs">Opens the Forest app</span></span><a class="btn go" href="${about}"><svg class="i" data-icon="paper-plane-tilt"`,
     'Message</a></div>',
     `<a class="poster" href="${BASE}/profiles/${a}"><span class="av animal md" style="--h:${colorOf('lessons')}" aria-hidden="true"><svg class="i" data-animal="${animalOf(a)[0]}"`,
     `<b>${short(a)}<span class="badges"><span class="vb" role="img" aria-label="Verified with a selfie" title="Verified with a selfie">`,
@@ -659,7 +659,7 @@ test("a listing's page and its twin: its fields in its market's order, its place
     '<div class="kv"><dt>Lesson length</dt><dd>60 minutes</dd></div>',
     '<div class="kv"><dt>Ages</dt><dd>9 to 11 years</dd></div>',
     '<div class="kv"><dt>Group size</dt><dd>4</dd></div>',
-    '<div class="kv"><dt>Days and times</dt><dd>Tuesdays and Thursdays, 18:00 to 20:00 (Europe/Madrid)</dd></div>',
+    '<div class="kv"><dt>Days and times</dt><dd>Tuesdays and Thursdays · 18:00 to 20:00</dd></div>',
     '<div class="kv"><dt>Contact</dt><dd><a href="https://wa.me/34600000000" rel="nofollow ugc">wa.me/34600000000<svg',
     `<p class="listed">Listed by this index. For AI agents: <a href="${BASE}/profiles/${a}/listing/a.json">this page as JSON</a></p></div>\n</main>`,
   ])
@@ -671,10 +671,11 @@ test("a listing's page and its twin: its fields in its market's order, its place
   // it, its words the address alone, with or without its mailto:.
   assert.ok((await page(i, `/profiles/${addressOf('b')}/listing/b`)).text.includes('<dt>Contact</dt><dd><a href="http://example.com/maths/" rel="nofollow ugc">example.com/maths<svg'))
   assert.ok((await page(i, `/profiles/${addressOf('seller')}/listing/coat`)).text.includes('<dt>Contact</dt><dd><a href="mailto:seller@example.com" rel="nofollow ugc">seller@example.com</a></dd>'))
-  // A request: its price the most it would pay, its animal light, its profile no reviews yet.
+  // A request: its price the most it would pay, under its market's label for the role, its animal
+  // light, its profile no reviews yet.
   const need = (await page(i, `/profiles/${addressOf('s1')}/listing/need`)).text
   assert.ok(need.includes('<dt>Contact</dt><dd><a href="mailto:s1@example.com" rel="nofollow ugc">s1@example.com</a></dd>'))
-  assert.ok(need.includes('<title>Up to £15 for 2 hours · Help with maths homework.</title>') && need.includes('<b class="d">Up to £15 for 2 hours</b>'))
+  assert.ok(need.includes('<title>Budget £15 an hour · Help with maths homework.</title>') && need.includes('<b class="d">Budget £15 an hour</b>'))
   assert.ok(need.includes(`<span class="av animal md look" style="--h:${colorOf('lessons')}" aria-hidden="true"><svg class="i" data-animal="${animalOf(addressOf('s1'))[0]}"`))
   assert.ok(need.includes('<span class="rated"><span class="s">No reviews yet</span></span>') && !need.includes('class="reviews'))
   assert.ok(need.includes('<div class="kv"><dt>Ages</dt><dd>10 years</dd></div>'))
@@ -692,25 +693,26 @@ test("a listing's page and its twin: its fields in its market's order, its place
   const tapsHtml = (await page(i, `/profiles/${addressOf('repairer')}/listing/taps`)).text
   assert.ok(!tapsHtml.includes('<dt>Past work</dt>') && !tapsHtml.includes('<dt>Files</dt>'))
   assert.ok(tapsHtml.includes('<div class="kv"><dt>Licences</dt><dd>Gas</dd></div>'))
-  // Each date answer with hours says its zone beside them; one with none, none.
+  // Each date answer as the markets read it, in full on a listing's page and as a line elsewhere,
+  // with no zone beside its hours.
   const days = { piece: 'date', several: true } as const
-  assert.equal(
-    answerText(SITE.markets, days, [{ every: ['saturday'], start: '09:00', end: '12:00', zone: 'Europe/London' }, { on: '2031-06-02' }]),
-    'Saturdays, 9:00 to 12:00 (Europe/London); Monday 2 June 2031',
-  )
+  const dates = [{ every: ['saturday'], start: '09:00', end: '12:00', zone: 'Europe/London' }, { on: '2031-06-02' }]
+  assert.equal(answerText(SITE.markets, days, dates, true), 'Saturdays · 9:00 to 12:00; Monday, June 2, 2031')
+  assert.equal(answerText(SITE.markets, days, dates), 'Saturdays at 9:00; Mon, Jun 2, 2031')
   assert.equal(valueText({ from: '9', to: '11' }), 'from: 9, to: 11')
 
   // Every place that shows the listing links to its page.
   for (const where of ['/markets/lessons', '/search?q=maths', `/profiles/${a}`]) assert.ok((await page(i, where)).text.includes(`<a class="result" href="${BASE}/profiles/${a}/listing/a">`), where)
-  // Its JSON-LD: the Offer at the listing's own page, each price a unit price for its count of its per.
+  // Its JSON-LD: the Offer at the listing's own page, its price a unit price, per hour for one hour.
   const ld = JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(html)![1]!)
   assert.deepEqual([ld['@graph'][0]['@type'], ld['@graph'][0].mainEntity['@type'], ld['@graph'][0].mainEntity.url], ['ItemPage', 'Offer', `${BASE}/profiles/${a}/listing/a`])
   // With no title, no name: its description says what it is.
   assert.deepEqual([ld['@graph'][0].mainEntity.name, ld['@graph'][0].mainEntity.description], [undefined, 'Maths and physics, in Madrid.'])
   assert.deepEqual(ld['@graph'][0].mainEntity.priceSpecification, [
     { '@type': 'UnitPriceSpecification', price: '30', priceCurrency: 'USD', referenceQuantity: { '@type': 'QuantitativeValue', value: 1, unitText: 'hour' } },
-    { '@type': 'UnitPriceSpecification', price: '1300', priceCurrency: 'MXN', referenceQuantity: { '@type': 'QuantitativeValue', value: 2, unitText: 'month' } },
   ])
+  // A price for the whole deal has no reference quantity.
+  assert.deepEqual(offerOf(SITE.markets, { ...o, market: 'lessons', role: 'tutor', listing: { ...o.listing, body: { price: { amount: '650', currency: 'MXN' } } } } as unknown as Result, BASE).priceSpecification, [{ '@type': 'UnitPriceSpecification', price: '650', priceCurrency: 'MXN' }])
 })
 
 test("photos: each file a listing's fields name, linked at its profile entry's first host, never kept here; on its page one at a time, numbered", async () => {
@@ -772,7 +774,7 @@ test("a listing's own title: its results', its page's heading, title and photos'
   // With no price, its page's title is the title alone; with one, the price first, as without a title.
   assert.ok(html.includes('<title>Plumber in Seville</title>'))
   const o = (await twin<ListingPage>(i, `/profiles/${repairer}/listing/taps.json`)).body
-  const priced = { ...o, listing: { ...o.listing, body: { ...o.listing.body, price: [{ amount: '40', currency: 'EUR', per: 'hour' }] } } }
+  const priced = { ...o, listing: { ...o.listing, body: { ...o.listing.body, price: { amount: '40', currency: 'EUR', per: 'hour' } } } }
   assert.equal(listingPage.title(priced, SITE), '€40 an hour · Plumber in Seville')
   // The heading, the photo's words, and the whole description under About; the title in no detail.
   assert.ok(html.includes('<h1>Plumber in Seville</h1>'))
@@ -850,7 +852,7 @@ test('the profile page: its animal, name, badges and rating, Message; the number
     'Message</a></div>',
     '<h2>Offers</h2>',
     // As lessons shows its listings: a list, each its title and its first price.
-    `<div class="list box"><a class="result" href="${BASE}/profiles/${a}/listing/a"><span class="l1"><span class="t">Maths and physics, in Madrid.</span><span class="p">$30 an hour</span></span><span class="l2"></span></a></div>`,
+    `<div class="list box"><a class="result" href="${BASE}/profiles/${a}/listing/a"><span class="l1"><span class="t">Maths and physics, in Madrid.</span><span class="p">$30 an hour each</span></span><span class="l2"></span></a></div>`,
     '<h2 id="reviews">Reviews</h2>',
   ])
   assert.ok(at('Message</a></div>') < meaning)
@@ -930,7 +932,7 @@ test("a market's page: its head, the description folded, its sides as tabs, Wher
   // The head: its icon on its color, its name with Beta beside it, its summary, and what beta means.
   assert.ok(lessons.startsWith(`<main>\n<div class="mhead"><span class="av md" style="--h:${colorOf('lessons')}" aria-hidden="true"><svg class="i" data-icon="graduation-cap"`))
   // Its description behind a quiet link with its caret, no box, under the rest of its head.
-  assert.match(lessons, new RegExp(`<h1>Lessons<span class="flag" title="${BETA}">Beta</span></h1><p class="s">Tutors teach school subjects one on one\\.</p><p class="xs">${BETA}</p><details class="more"><summary>More about this market${ICON('caret-down').source}</summary><p class="s">Lessons are paid by the hour or by the month, in person or online\\.</p></details></div></div>`))
+  assert.match(lessons, new RegExp(`<h1>Lessons<span class="flag" title="${BETA}">Beta</span></h1><p class="s">Tutors teach school subjects one on one\\.</p><p class="xs">${BETA}</p><details class="more"><summary>More about this market${ICON('caret-down').source}</summary><p class="s">Lessons are paid by the hour or for the whole course, in person or online\\.</p></details></div></div>`))
   assert.ok(!lessons.includes('<details class="fold">'))
   // Its sides: each a link that keeps the words and the place, with how many it lists; the one shown soft green.
   assert.ok(lessons.includes(`<nav class="sides" aria-label="Sides"><a href="${BASE}/markets/lessons?role=tutor" aria-current="page">Offers <span class="n">3</span></a><a href="${BASE}/markets/lessons?role=student">Requests <span class="n">1</span></a></nav>`))
@@ -974,9 +976,9 @@ test("a market's filters: one GET form, Where, each field the side is asked, the
   assert.ok(form.includes('<div class="range"><label class="inp"><input type="number" name="ages.min" step="any" placeholder="From" aria-label="Ages, from"></label><label class="inp"><input type="number" name="ages.max" step="any" placeholder="To" aria-label="Ages, to"></label><span class="s">years</span></div>'))
   // Spots as one whole number, room for that many.
   assert.ok(form.includes('<summary class="chip"><span>Group size</span>') && form.includes('<label class="inp"><input type="number" name="spots" min="1" step="1" placeholder="How many" aria-label="Group size"></label>'))
-  // The price: up to an amount, per the market's own pers, the first picked, or in all; in the
-  // currency the side's listings use most, USD here.
-  assert.ok(form.includes('<div class="price"><span class="s">Up to</span><label class="inp"><input type="number" name="price.max" step="any" min="0" placeholder="Amount" aria-label="Up to"></label><label class="inp unit"><select name="price.per" aria-label="Per"><option value="hour" selected>an hour</option><option value="month">a month</option><option value="">in all</option></select></label><label class="inp unit"><select name="price.currency" aria-label="Currency"><option value="USD" selected>USD</option><option value="MXN">MXN</option></select></label></div>'))
+  // The price: up to an amount, per hour or total, as the market's price opens, per hour here; in
+  // the currency the side's listings use most, USD here.
+  assert.ok(form.includes('<div class="price"><span class="s">Up to</span><label class="inp"><input type="number" name="price.max" step="any" min="0" placeholder="Amount" aria-label="Up to"></label><label class="inp unit"><select name="price.per" aria-label="Per"><option value="hour" selected>per hour</option><option value="">total</option></select></label><label class="inp unit"><select name="price.currency" aria-label="Currency"><option value="USD" selected>USD</option><option value="MXN">MXN</option></select></label></div>'))
   assert.deepEqual([...form.matchAll(/<input type="radio" name="minRating" value="([^"]*)"( checked)?>([^<]+)</g)].map((m) => `${m[3]}${m[2] ? '*' : ''}`), ['Any*', '8 or more', '9 or more'])
   // A student is asked no group size, and its button says requests; its price in GBP.
   const students = /<form class="filters"[\s\S]*?<\/form>/.exec(mainOf((await page(i, '/markets/lessons?role=student')).text))![0]
@@ -990,7 +992,7 @@ test("a market's filters: one GET form, Where, each field the side is asked, the
   // the results are those that match all; Cheapest is offered once the price is on.
   const on = '/markets/lessons?languages=es&minutes.min=50&price.max=40&price.currency=USD&price.per=hour&minRating=8'
   const onHtml = mainOf((await page(i, on)).text)
-  assert.deepEqual([...onHtml.matchAll(/<summary class="chip on"><span>([^<]+)<span class="on">: ([^<]+)<\/span><\/span>/g)].map((m) => `${m[1]}: ${m[2]}`), ['Languages: Spanish', 'Lesson length: 50 minutes or more', 'Price: Up to $40 an hour', 'Rating: 8 or more'])
+  assert.deepEqual([...onHtml.matchAll(/<summary class="chip on"><span>([^<]+)<span class="on">: ([^<]+)<\/span><\/span>/g)].map((m) => `${m[1]}: ${m[2]}`), ['Languages: Spanish', 'Lesson length: 50 minutes or more', 'Price: Up to $40 per hour', 'Rating: 8 or more'])
   assert.match(onHtml, new RegExp(`<a class="chip on" href="#filters">${ICON('sliders-horizontal').source}Filters <span class="n">4</span></a>`))
   assert.ok(onHtml.includes('<option value="es" selected>Spanish</option>') && onHtml.includes('<input type="number" name="minutes.min" value="50"') && onHtml.includes('<input type="number" name="price.max" value="40"') && onHtml.includes('<input type="radio" name="minRating" value="8" checked>'))
   assert.ok(onHtml.includes('<p><b>1</b> offer</p>'))
