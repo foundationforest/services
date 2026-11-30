@@ -206,7 +206,7 @@ one real person, comes here from verifications.
 
 - **a vouch:** "I know this person is real and honest";
 - **a report:** "this person is fake or a scam". A market profile can report another profile of its
-  own market too, after a deal.
+  own market too.
 
 Reviews are apart: a review rates a deal between two profiles of one market, and never touches
 trust (Ratings, below).
