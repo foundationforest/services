@@ -9,10 +9,10 @@
 // Drawn the same with photos or without, the photos only adding the top: on a phone, full width and
 // swiped sideways (CSS scroll snapping), each with "1 / 3"; on a laptop, one at a time with round
 // arrows linking to each photo's anchor. Then its market and its role; its title, else the
-// description's first line; its prices in the app's words (words.ts), each with its note under it;
-// who posted it, their animal, short name, rating and badges, linking to their page; its details,
-// each field's label small above its value as the markets read it, each place in words with a link
-// to its point on a map, the contact last; the rest of its description, all of it under a title; the
+// description's first line; its prices as the markets read them; who posted it, their animal,
+// short name, rating and badges, linking to their page; its details, each field's label small above
+// its value as the markets read it in full, each place in words with a link to its point on a map,
+// the contact last; the rest of its description, all of it under a title; the
 // reviews; and the line saying this index lists it, linking its JSON. On a phone, a bar fixed at the
 // foot with its price and Message; on a laptop, two columns, the right one staying in view, with its
 // market, title, price, Message and who posted it, and the reviews under. A listing whose market has
@@ -20,11 +20,11 @@
 
 import type { Check } from '../filter.ts'
 import { parse } from '../store.ts'
-import { aboutOf, animalHtml, answerText, askedOf, colorOf, fieldLabel, firstHost, firstLine, fits, goneHtml, inWords, isGone, isPlace, isRequest, type Listing, listingOf, mapUrl, marketHtml, offerOf, piecesOf, pricesOf, ratedHtml, type Result, reviewHtml, type Shown, shownFor, unitsOf, valueText, labelsOf, badgeHtml, titleIn } from './common.ts'
+import { aboutOf, animalHtml, answerText, askedOf, colorOf, fieldLabel, firstHost, firstLine, fits, goneHtml, inWords, isGone, isPlace, isRequest, type Listing, listingOf, mapUrl, marketHtml, offerOf, piecesOf, pricesOf, priceText, ratedHtml, type Result, reviewHtml, type Shown, shownFor, unitsOf, valueText, labelsOf, badgeHtml, titleIn } from './common.ts'
 import { icon } from './icons.ts'
 import { type ReviewColumns, type ReviewEntry, reviewEntry } from './profile.ts'
 import { html, type Page, type Raw, short, urls } from './template.ts'
-import { placeText, priceParts, priceText } from './words.ts'
+import { placeText } from './words.ts'
 
 /** How many of the reviews its profile received a listing's page gives: the newest. */
 export const LATEST = 2
@@ -136,17 +136,20 @@ export const listing: Page<ListingPage> = {
       message: aboutOf(lists.apps, found.profile, found.address),
     }
   },
-  // Its title is its first price, in the app's words, and its own title, else its description's
+  // Its title is its first price, as the markets read it, and its own title, else its description's
   // first line.
-  title: (o, site) => [priceText(pricesOf(o.listing.body)[0], isRequest(site, o.market, o.role)), titleIn(o.listing.body) || firstLine(descriptionOf(o), 60)].filter(Boolean).join(' · ') || 'A listing',
+  title: (o, site) =>
+    [priceText(site.markets, pricesOf(site.markets, o.market, o.role, o.listing.body)[0], isRequest(site, o.market, o.role)), titleIn(o.listing.body) || firstLine(descriptionOf(o), 60)].filter(Boolean).join(' · ') ||
+    'A listing',
   description: (o) => descriptionOf(o) || null,
   body(o, base, site) {
     const body = o.listing.body
     const request = isRequest(site, o.market, o.role)
     // The fields: as its market orders them, then any the market does not name; never one drawn
-    // above or below them (the title, the description, the price), a photo field (drawn as photos),
+    // above or below them (the title, the description, its prices), a photo field (drawn as photos),
     // or the standard's `files`, the list of what the files are. The contact comes last.
-    const drawn = ['title', 'description', 'price', 'contact', 'files']
+    const prices = pricesOf(site.markets, o.market, o.role, body)
+    const drawn = ['title', 'description', 'contact', 'files', ...prices.map((p) => p.field.name)]
     const names = [...o.fields.filter((n) => n in body), ...Object.keys(body).filter((n) => !o.fields.includes(n))].filter((n) => !drawn.includes(n) && o.pieces[n] !== 'photo' && valueText(body[n]))
     // Each field's label and value as its market says them, for a listing that fits; one that does
     // not reads by its shape, under its name in words, but its places, in words wherever they are.
@@ -154,7 +157,6 @@ export const listing: Page<ListingPage> = {
     const read = fits(site.markets, o.market, o.role, body)
     const fieldOf = (n: string) => asked.find((a) => a.name === n)
     const { head, rest } = headOf(o)
-    const prices = pricesOf(body)
     const contact = typeof body.contact === 'string' && body.contact ? body.contact : ''
     const value = (n: string): Raw | string => {
       if (o.captions[n]) {
@@ -162,7 +164,7 @@ export const listing: Page<ListingPage> = {
         return html`${answers.map((p, i) => html`${i ? html`<br>` : ''}${placeText(p, o.captions[n]![i])}<br><a href="${mapUrl(p)}">See on a map${icon('arrow-up-right', 'bold', 'xs')}</a>`)}`
       }
       const field = fieldOf(n)
-      return !read || !field ? valueText(body[n]) : answerText(site.markets, field, body[n])
+      return !read || !field ? valueText(body[n]) : answerText(site.markets, field, body[n], true)
     }
     const facts = [...names.map((n) => html`<div class="kv"><dt>${fieldOf(n)?.label ?? fieldLabel(n)}</dt><dd>${value(n)}</dd></div>`), ...(contact ? [html`<div class="kv"><dt>${fieldOf('contact')?.label ?? 'Contact'}</dt><dd>${contactHtml(contact)}</dd></div>`] : [])]
     const n = o.listing.photos.length
@@ -176,7 +178,7 @@ export const listing: Page<ListingPage> = {
         )}</div>`
       : ''
     const [first, ...others] = o.message
-    const firstPrice = priceText(prices[0], request)
+    const firstPrice = priceText(site.markets, prices[0], request)
     const dock = first
       ? html`<div class="dock"><span class="dp">${firstPrice ? html`<b class="d">${firstPrice}</b>` : ''}<span class="xs">Opens the ${first.name}</span></span><a class="btn go" href="${first.url}">${icon('paper-plane-tilt', 'bold')}Message</a></div>${
           others.length ? html`<div class="s">${others.map((m, i) => html`${i ? ' · ' : ''}<a class="link" href="${m.url}">Message in the ${m.name}</a>`)}</div>` : ''
@@ -187,15 +189,15 @@ export const listing: Page<ListingPage> = {
       ? html`<section class="reviews box" aria-label="Reviews"><h2>Reviews</h2>${o.reviews.latest.map((r) => reviewHtml(site, r))}<a class="link" href="${urls(base).profile(o.profile)}#reviews">All ${o.reviews.count} ${o.reviews.count === 1 ? 'review' : 'reviews'}</a></section>`
       : ''
     return html`<div class="lpage">${photos}<div class="side"><div class="sum"><div class="from">${o.market ? html`<span class="mk">${isGone(site, o.market) ? '' : marketHtml(site, o.market, 'xs')}${inWords(o.market)}</span>` : ''}${o.role ? html`<span class="flag">${inWords(o.role)}</span>` : ''}</div>
-<h1>${head || firstPrice || 'A listing'}</h1>${prices.length ? html`<div class="prices">${prices.map((p) => html`<p><span class="d">${priceText(p, request)}</span>${priceParts(p)!.note ? html`<br><span class="note">${priceParts(p)!.note}</span>` : ''}</p>`)}</div>` : ''}
+<h1>${head || firstPrice || 'A listing'}</h1>${prices.length ? html`<div class="prices">${prices.map((p) => html`<p><span class="d">${priceText(site.markets, p, request)}</span></p>`)}</div>` : ''}
 ${o.listing.listed ? '' : html`<p class="red">Not listed: ${o.listing.why}.</p>`}${isGone(site, o.market) ? goneHtml(o.market) : ''}${dock}${who}</div>${reviews}</div>
 ${facts.length ? html`<dl class="details box">${facts}</dl>` : ''}${rest ? html`<section class="about"><h2>About</h2><p class="text">${rest}</p></section>` : ''}
 <p class="listed">Listed by this index. For AI agents: <a href="${o.listing.url}.json">this page as JSON</a></p></div>`
   },
-  ld(o, base, url) {
+  ld(o, base, url, site) {
     return {
       '@context': 'https://schema.org',
-      '@graph': [{ '@type': 'ItemPage', '@id': url, url, mainEntity: offerOf(o as unknown as Result, base) }],
+      '@graph': [{ '@type': 'ItemPage', '@id': url, url, mainEntity: offerOf(site.markets, o as unknown as Result, base) }],
     }
   },
 }

@@ -53,8 +53,8 @@ export type Page<T> = {
   description?(o: T): string | null
   /** What the top bar's search pill holds and carries along: the words, and the place. */
   searched?(o: T): { [filter: string]: string }
-  /** schema.org JSON-LD. */
-  ld(o: T, base: string, url: string): unknown
+  /** schema.org JSON-LD, drawn, as its body is, from its object and the site's fixed parts. */
+  ld(o: T, base: string, url: string, site: Site): unknown
   /** Left out of search engines and the sitemap. */
   noindex?: boolean
 }
@@ -220,7 +220,7 @@ details.fold>summary{display:flex;align-items:center;gap:10px;min-height:52px;pa
 .ph{position:relative;flex:none;width:100%;scroll-snap-align:start;scroll-margin-top:80px}.ph img{width:100%;aspect-ratio:1;object-fit:cover;background:color-mix(in srgb,var(--h) 22%,var(--surface))}
 .ph .at{position:absolute;right:12px;bottom:12px;padding:5px 10px;border-radius:999px;background:rgb(0 0 0/.6);color:#fff;font-size:13px;font-weight:700;line-height:1}.ph .round{display:none}
 .sum{display:flex;flex-direction:column;gap:12px}.from{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.mk{display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:700}
-.prices{display:flex;flex-direction:column;gap:8px}.prices .d{font-size:24px;line-height:1.15;color:var(--ink)}.prices .note{font-size:14px;color:var(--ink3);white-space:pre-line}
+.prices{display:flex;flex-direction:column;gap:8px}.prices .d{font-size:24px;line-height:1.15;color:var(--ink)}
 .poster{display:flex;align-items:center;gap:12px;padding-top:14px;border-top:1px solid var(--line)}.poster .who{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}.poster .who b{display:inline-flex;align-items:center;gap:6px}.poster>.i{color:var(--ink3)}
 .details{padding:4px 0}.kv{display:flex;flex-direction:column;gap:2px;padding:10px 16px}.kv+.kv{border-top:1px solid var(--line)}
 .kv dt{font-size:12.5px;font-weight:600;color:var(--ink3)}.kv dd{font-size:15.5px;font-weight:600;white-space:pre-line;overflow-wrap:anywhere}.kv a{text-decoration:underline;text-underline-offset:3px}
@@ -261,7 +261,7 @@ details.wide::details-content{content-visibility:visible}details.wide>summary{cu
 
 /** The whole page, drawn from its object and the site's fixed parts. */
 export function draw<T>(page: Page<T>, o: T, base: string, url: string, site: Site): string {
-  const ld = JSON.stringify(page.ld(o, base, url)).replaceAll('<', '\\u003c')
+  const ld = JSON.stringify(page.ld(o, base, url, site)).replaceAll('<', '\\u003c')
   const description = page.description?.(o)
   const u = urls(base)
   const app = appOf(site)

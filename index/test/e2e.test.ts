@@ -40,7 +40,7 @@ test('a review between two checked profiles, read from a host, counted, and serv
   await publishProfile(host.url, tutor)
   await publishProfile(host.url, student)
   const offer = `${tutor.key.address}/listing/maths`
-  await post(host.url, [at(tutor, 'listing/maths', { description: 'Maths for secondary school, online.', subjects: ['maths'], levels: ['secondary'], mode: ['online'], price: [{ amount: '25', currency: 'USD', per: 'hour' }] })])
+  await post(host.url, [at(tutor, 'listing/maths', { description: 'Maths for secondary school, online.', subjects: ['maths'], levels: ['secondary'], mode: ['online'], price: { amount: '25', currency: 'USD', per: 'hour' } })])
   await post(host.url, [at(student, 'review/maths', { subject: tutor.key.address, score: '8.5', text: 'Patient and clear.', listing: offer })])
 
   const keys = [{ key: by.key, verifier: by.name, label: 'face check', confidence: 0.75 }]
@@ -78,7 +78,7 @@ test('a review between two checked profiles, read from a host, counted, and serv
   // The listing's own page, over HTTP, at its address under /profiles.
   const listingPage = await fetch(`${i.url}/profiles/${tutor.key.address}/listing/maths`)
   assert.equal(listingPage.status, 200)
-  assert.ok((await listingPage.text()).includes('<h1>Maths for secondary school, online.</h1><div class="prices"><p><span class="d">$25 an hour</span></p></div>'))
+  assert.ok((await listingPage.text()).includes('<h1>Maths for secondary school, online.</h1><div class="prices"><p><span class="d">$25 an hour each</span></p></div>'))
   // A leaf for each counted profile: the tutor's and the student's.
   const tree = (await get<{ root: string; leaves: number }>('/v1/reputation')).body
   assert.equal(tree.leaves, 2)

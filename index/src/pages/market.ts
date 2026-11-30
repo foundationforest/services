@@ -17,7 +17,7 @@
 // (CSS `:target`), where it covers the page as a page of its own, every fold open, with Clear all
 // and one Show button at its foot: the same form, so neither needs a page or a JSON twin of its own.
 
-import type { Field, Market } from '@foundationforest/markets'
+import type { Field, Market, Markets } from '@foundationforest/markets'
 
 import { BETA, betaFlag, fieldLabel, inWords, layoutOf, marketHtml, offerOf, pricesOf, type Result, resultsHtml, results, wordFor } from './common.ts'
 import { icon } from './icons.ts'
@@ -48,21 +48,22 @@ export type MarketPage = {
 const CHIPS = 12
 
 /** The currencies listings price in, most used first, each listing counting once for each; then by code. */
-function currenciesOf(listings: Result[]): string[] {
+function currenciesOf(markets: Markets, listings: Result[]): string[] {
   const uses = new Map<string, number>()
-  for (const r of listings) for (const c of new Set(pricesOf(r.listing.body).map((p) => p.currency))) uses.set(c, (uses.get(c) ?? 0) + 1)
+  for (const r of listings) for (const c of new Set(pricesOf(markets, r.market, r.role, r.listing.body).map((p) => p.price.currency))) uses.set(c, (uses.get(c) ?? 0) + 1)
   return [...uses].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([c]) => c)
 }
 
-/** A per as a price says it for one: "an hour", "a month". */
-const onePer = (per: string) => `${/^(hour|[aeio])/.test(per) ? 'an' : 'a'} ${per}`
+/** The one per a price may have, in the app's words beside "total", the whole deal's. */
+const HOUR = 'hour'
+const PER_HOUR = 'per hour'
 
-/** The price filter in words, for its chip on a laptop: "Up to €40 an hour", "€10 to €40", "In EUR". */
+/** The price filter in words, for its chip on a laptop: "Up to €40 per hour", "€10 to €40", "In EUR". */
 function priceWords(q: { [filter: string]: string }): string {
   const currency = q['price.currency']!
   const [min, max] = [q['price.min'], q['price.max']].map((n) => (n ? amountText(n, currency) : ''))
   const range = min && max ? `${min} to ${max}` : max ? `Up to ${max}` : min ? `From ${min}` : `In ${currency}`
-  return q['price.per'] ? `${range} ${onePer(q['price.per'])}` : range
+  return q['price.per'] === HOUR ? `${range} ${PER_HOUR}` : range
 }
 
 /** The filters form: one GET form to the market's page, its folds Where, each field the side is asked, the price and the rating. */
@@ -102,16 +103,17 @@ function filtersHtml(site: Site, base: string, o: MarketPage, m: Market, word: s
     return fold(label, now, html`<div class="range">${box('min', 'From')}${box('max', 'To')}${f.unit ? html`<span class="s">${f.unit.replaceAll('-', ' ')}</span>` : ''}</div>`)
   }
 
-  // The price: "Up to [amount] [per]", in a currency, the most used first; the per the market's own,
-  // the first picked, or the whole deal. Only where the side is asked a price and some listing has one.
-  const priceField = said.get('price')
+  // The price: "Up to [amount]", per hour or total where a price the side is asked may be per hour,
+  // picked as the market opens it, in a currency, the most used first. Only where the side is asked a
+  // price, a field whose piece is a price, and some listing has one.
+  const prices = [...said.values()].filter((a) => a.piece === 'price')
   const priceFold = (() => {
-    if (priceField?.piece !== 'price' || !o.currencies.length) return null
-    const pers = m.listing.price?.per ?? []
+    if (!prices.length || !o.currencies.length) return null
+    const hourly = prices.find((a) => a.hourly)
     const currency = q['price.currency'] ?? o.currencies[0]!
-    const per = q['price.currency'] ? (q['price.per'] ?? '') : (pers[0] ?? '')
-    const perPicker = pers.length
-      ? html`<label class="inp unit"><select name="price.per" aria-label="Per">${pers.map((p) => html`<option value="${p}"${p === per ? ' selected' : ''}>${onePer(p)}</option>`)}<option value=""${per === '' ? ' selected' : ''}>in all</option></select></label>`
+    const per = q['price.currency'] ? (q['price.per'] ?? '') : (hourly?.start?.per ?? '')
+    const perPicker = hourly
+      ? html`<label class="inp unit"><select name="price.per" aria-label="Per"><option value="${HOUR}"${per === HOUR ? ' selected' : ''}>${PER_HOUR}</option><option value=""${per === '' ? ' selected' : ''}>total</option></select></label>`
       : ''
     const currencyPicker = html`<label class="inp unit"><select name="price.currency" aria-label="Currency">${[...new Set([currency, ...o.currencies])].map((c) => html`<option value="${c}"${c === currency ? ' selected' : ''}>${c}</option>`)}</select></label>`
     return fold('Price', pricedIn(q) ? priceWords(q) : null, html`<div class="price"><span class="s">Up to</span><label class="inp"><input type="number" name="price.max"${q['price.max'] ? html` value="${q['price.max']}"` : ''} step="any" min="0" placeholder="Amount" aria-label="Up to"></label>${perPicker}${currencyPicker}</div>`)
@@ -144,7 +146,7 @@ export const market: Page<MarketPage> = {
     asked.set('role', role)
     const { query, total, results: found, place } = await find(ctx, asked)
     const { market: _, role: __, ...rest } = query
-    return { index: ctx.self, market: m, listings, role, query: { ...(q.get('role') === role && { role }), ...rest }, total, results: found, place, currencies: currenciesOf(listings[role]!) }
+    return { index: ctx.self, market: m, listings, role, query: { ...(q.get('role') === role && { role }), ...rest }, total, results: found, place, currencies: currenciesOf(ctx.markets, listings[role]!) }
   },
   title: (o) => `Forest index: ${(o.market as Market).name}`,
   searched: (o) => {
@@ -166,7 +168,7 @@ export const market: Page<MarketPage> = {
 <div class="controls"><div class="bar"><a class="${o.place ? 'chip on' : 'chip'}" href="#filters">${icon('map-pin')}${o.place ? placeWords(o.place) : 'Anywhere'}</a><a class="${on ? 'chip on' : 'chip'}" href="#filters">${icon('sliders-horizontal')}Filters${on ? html` <span class="n">${on}</span>` : ''}</a></div>${form}<div class="count"><p><b>${o.total}</b> ${wordFor(o.total, word)}</p></div>${orderHtml(link, o.query, o.place)}</div>
 ${noPlaceHtml(o.query, o.place)}${o.results.length ? resultsHtml(site, o.results, { layout: layoutOf(site, m.name) }) : ''}${moreHtml(link, o)}`
   },
-  ld(o, base, url) {
+  ld(o, base, url, site) {
     const m = o.market as Market
     const all = Object.values(o.listings).flat()
     return {
@@ -178,7 +180,7 @@ ${noPlaceHtml(o.query, o.place)}${o.results.length ? resultsHtml(site, o.results
           url,
           name: m.name,
           description: [m.summary, m.description].filter(Boolean).join(' '),
-          mainEntity: { '@type': 'ItemList', numberOfItems: all.length, itemListElement: all.map((r, i) => ({ '@type': 'ListItem', position: i + 1, item: offerOf(r, base) })) },
+          mainEntity: { '@type': 'ItemList', numberOfItems: all.length, itemListElement: all.map((r, i) => ({ '@type': 'ListItem', position: i + 1, item: offerOf(site.markets, r, base) })) },
         },
       ],
     }

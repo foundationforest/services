@@ -14,7 +14,7 @@
     "photos": { "piece": "photo", "several": true, "roles": ["seller"] },
     "wearer": { "piece": "choice", "values": ["women", "men"], "several": true },
     "kind": { "piece": "choice", "values": ["coat", "jumper", "shoes"] },
-    "size": { "piece": "choice", "values": ["s", "m", "l", "xl"], "when": { "kind": ["coat", "jumper"] }, "ask": { "labels": { "xl": "XL" } } },
+    "size": { "piece": "choice", "values": ["s", "m", "l", "xl"], "several": ["buyer"], "when": { "kind": ["coat", "jumper"] }, "ask": { "labels": { "xl": "XL" } } },
     "footLength": { "piece": "number", "unit": "centimetres", "when": { "kind": ["shoes"] } },
     "condition": { "piece": "choice", "values": ["new-with-tags", "like-new", "good"] },
     "location": { "piece": "place" }
