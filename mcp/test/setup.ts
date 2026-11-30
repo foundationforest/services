@@ -56,16 +56,13 @@ export const MARKETS = (() => {
 
 export const LESSONS = JSON.parse(readFileSync(join(MARKETS, 'markets/lessons.json'), 'utf8'))
 
-/** A listing that fits lessons' listing fields: two prices, one for 0.75 hours, its 45 minutes, its ages a range with no top, and its hours weekly in a zone. */
+/** A listing that fits a tutor's lessons: its price per hour, its ages a range with no top, one level, as a tutor gives it, and its hours weekly in a zone. */
 export const lesson = (description: string): Body => ({
   description,
-  price: [
-    { amount: '30', currency: 'USD', per: 'hour' },
-    { amount: '25', currency: 'USD', per: 'hour', count: '0.75' },
-  ],
+  price: { amount: '30', currency: 'USD', per: 'hour' },
   ages: { from: '12' },
   subjects: ['maths', 'physics'],
-  levels: ['secondary'],
+  levels: 'secondary',
   mode: ['in-person'],
   languages: ['es'],
   place: { lat: '40.42', lon: '-3.70', radiusKm: 5 },
