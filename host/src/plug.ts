@@ -38,6 +38,7 @@ import {
   type CheckedInbox,
   FolderError,
   type InboxEntry,
+  LOCKED_FILE_TYPE,
   MAX_FUTURE_MS,
   PROFILE_PATH,
   READ_TIMEOUT_MS,
@@ -77,8 +78,13 @@ export const DEFAULT_MAX_PAGE_BYTES = 4 * 1024 * 1024
 export const DEFAULT_KEEP_DAYS = 30
 /** The largest file it reads, unless the operator says otherwise: a short video. */
 export const DEFAULT_MAX_FILE_BYTES = 50_000_000
-/** The file types it takes, unless the operator says otherwise: photos and short videos. */
-export const DEFAULT_FILE_TYPES = ['image/png', 'image/jpeg', 'video/mp4']
+/**
+ * The file types it takes, unless the operator says otherwise: photos, short videos, and locked
+ * files, which are always application/octet-stream (the standard's LOCKED_FILE_TYPE). It takes
+ * that type from any entry, not only a locked one: a host checks a file's hash and size, never its
+ * type, so taking it from locked entries alone would stop nothing.
+ */
+export const DEFAULT_FILE_TYPES = ['image/png', 'image/jpeg', 'video/mp4', LOCKED_FILE_TYPE]
 /** A read request is under 100 bytes. */
 const MAX_ASK_BYTES = 1024
 /** A request's headers, at most: room, several times over, for a full batch's payment, about 176 characters a line from a folder's balance. */

@@ -54,7 +54,7 @@ export const choice = {
   maxPageLines: 1000,
   /** Bytes one page holds at most, though always one line. */
   maxPageBytes: 4 * 1024 * 1024,
-  /** The largest file it takes. Its types are the host API's default: png, jpeg and mp4. */
+  /** The largest file it takes. Its types are the host API's default: png, jpeg, mp4 and a locked file's. */
   maxFileBytes: 50_000_000,
   /**
    * The largest entry it takes, as large as a file: each write is paid by the byte, so its size

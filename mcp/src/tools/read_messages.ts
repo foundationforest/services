@@ -55,7 +55,8 @@ function unopenedOf(count: number, app: string | undefined) {
 
 /** One message as the AI is shown it: the person's own words as they are, the other side's under strangersWrote. */
 function shown(m: Message, withOwn: boolean) {
-  const { read, unreadable } = readOf(m.body)
+  // Files beside the body, as the standard sends them, are named as a body's own `files` would be.
+  const { read, unreadable } = readOf(m.files ? { files: true, ...m.body } : m.body)
   return {
     time: m.time,
     from: m.mine ? 'you' : withOwn ? 'your other profile' : 'them',

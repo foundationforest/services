@@ -51,11 +51,14 @@ lists any inbox to anyone, after a cursor: only the envelopes protect it. It che
 signature inside; that is the recipient's app's. Nobody deletes an inbox entry: it goes after the
 keep days.
 
-**Files.** A file is the bytes an entry's body names in `files`, by SHA-256, type and size. The host
-API takes them only while a current entry here names them with that type and size, keeps them while
-one does, and for the keep days after. Bytes several folders name are stored once. The front stores
-one upload of the same bytes at a time, so a second finds them stored and pays nothing. From a
-bucket, a read is a redirect to a short-lived link straight to the bytes there.
+**Files.** A file is the bytes an entry's body names in `files`, by SHA-256, type and size. A locked
+entry may name locked files: each is a file locked to a key made for it alone, named by the locked
+bytes' hash and size and the type `application/octet-stream`, so what it is stays inside the
+envelope; a locked entry naming any other type is refused (`files`). The host API takes them only
+while a current entry here names them with that type and size, keeps them while one does, and for
+the keep days after. Bytes several folders name are stored once. The front stores one upload of the
+same bytes at a time, so a second finds them stored and pays nothing. From a bucket, a read is a
+redirect to a short-lived link straight to the bytes there.
 
 **Where it keeps things,** in the data directory (`DATA_DIR`):
 
@@ -272,9 +275,10 @@ Every number is set in this directory: `src/host.ts` (`choice`), `src/plug.ts` (
   payment, about **18 KB**, under the 32 KB Railway's edge takes. A page holds at most **1,000**
   lines and **4,194,304 bytes**, but always at least one line. A read request is at most 1,024
   bytes. A request has **60 seconds** to arrive in full, or gets 408.
-- **Files:** png, jpeg and mp4, up to 50,000,000 bytes each, read through a link straight from the
-  bucket, good for **5 minutes**, whose egress Railway does not charge. A browser app that fetches
-  one needs the bucket's CORS to let any origin GET: a setting of the bucket's, not of this code.
+- **Files:** png, jpeg, mp4 and `application/octet-stream`, a locked file's, up to 50,000,000 bytes
+  each, read through a link straight from the bucket, good for **5 minutes**, whose egress Railway
+  does not charge. A browser app that fetches one needs the bucket's CORS to let any origin GET: a
+  setting of the bucket's, not of this code.
 - **Keeps** an entry that stopped being current or counting, an inbox entry, and a file no current
   entry names for **30 days**, by its own clock, pruning every hour. A current entry stays.
 - **Its speed,** on one core of the machine this was written on: about **175 entries a second**
@@ -337,7 +341,7 @@ SEED=<64 hex characters> npm run check-email -- https://host.example you@example
 writes from two profiles of one seed, `check/a` and `check/b`, and an access key it makes, pays for
 each inbox entry from `check/b`'s balance, and prints each check ok, unchecked or FAILED, exiting 1
 on a failure. Give it a `SEED` whose two folders hold credits, or the rest is unchecked. Each run
-costs `check/a` about 0.04 credits and `check/b` about 0.06.
+costs `check/a` about 0.05 credits and `check/b` about 0.07.
 
 `check-email`, for developers, turns the morning email on at any host for `check/a` of `SEED`, asks
 for the code it emails, and leaves `check/a` one message from `check/b`, paid from its balance, so

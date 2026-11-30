@@ -16,8 +16,8 @@ import type { Ctx } from './params.ts'
 /** The most inbox entries one read opens, the newest; and the most sent copies, the newest. */
 export const INBOX_MAX = 100
 
-/** One message of a conversation: when, who wrote it, and what its body holds. */
-export type Message = { time: number; mine: boolean; other: string; body: Body }
+/** One message of a conversation: when, who wrote it, what its body holds, and whether it carries files beside it (the standard's Files). */
+export type Message = { time: number; mine: boolean; other: string; body: Body; files: boolean }
 
 /**
  * Every inbox entry for `address` at `hosts`, each once, newest first: an inbox entry carries no time
@@ -75,7 +75,7 @@ export async function messagesOf(ctx: Ctx, me: Own): Promise<{ messages: Message
       continue
     }
     if (!senderCounts(message, await profileOf(message.from, message.host))) continue
-    messages.push({ time: message.time, mine: false, other: message.from, body: message.body })
+    messages.push({ time: message.time, mine: false, other: message.from, body: message.body, files: (message.files?.length ?? 0) > 0 })
   }
   // The copies of what it sent, each locked: one that does not open was locked before this key was
   // listed to read; one that is not { to, time } counts for nothing, as in the app.
@@ -89,7 +89,7 @@ export async function messagesOf(ctx: Ctx, me: Own): Promise<{ messages: Message
       continue
     }
     if (typeof copy.to !== 'string' || typeof copy.time !== 'number' || !isObject(copy.body)) continue
-    messages.push({ time: copy.time, mine: true, other: copy.to, body: copy.body })
+    messages.push({ time: copy.time, mine: true, other: copy.to, body: copy.body, files: Array.isArray(copy.files) && copy.files.length > 0 })
   }
   messages.sort((a, b) => b.time - a.time)
   return { messages, unopened, older: Math.max(0, all.length - INBOX_MAX) + Math.max(0, copies.length - INBOX_MAX) }
