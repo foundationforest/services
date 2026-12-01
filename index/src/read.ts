@@ -6,8 +6,9 @@
 // the current profile entry lists with write), so this index sees what any other reader of the same
 // entries sees:
 //
-//   profile      the current profile entry, if it has one: its market and role or its label, hosts,
-//                public encryption key, pay addresses, access keys and proofs
+//   profile      the current profile entry, if it has one: its label (label.ts), with a market
+//                profile's market and role, the label's halves; its hosts, public encryption key,
+//                access keys and proofs
 //   listing/<id> a listing, and its words for search: its text and choice answers (textOf); a
 //                delete keeps its last body here for good, marked deleted, so a review that names
 //                it still finds it
@@ -22,6 +23,7 @@ import { type Checked, encodeEntry, isLocked, MAX_FUTURE_MS, readPage, type Sign
 
 import { type Markets, SHARED } from '@foundationforest/markets'
 
+import { halvesOf, labelIn } from './label.ts'
 import type { Store } from './store.ts'
 
 const LISTING = /^listing\/[^/]+$/
@@ -139,9 +141,10 @@ export function viewAgain(store: Store, markets: Markets, profiles: Iterable<str
 
       const top = live(view.current.get('profile'))
       const body = top?.entry.body as { [key: string]: unknown } | undefined
+      const label = body ? labelIn(body) : null
+      const halves = halvesOf(label)
       if (top && body) {
-        const text = (v: unknown) => (typeof v === 'string' ? v : null)
-        upsertProfile.run(profile, JSON.stringify(body), text(body.market), text(body.role), text(body.label), top.entry.time)
+        upsertProfile.run(profile, JSON.stringify(body), halves?.market ?? null, halves?.role ?? null, label, top.entry.time)
       } else {
         dropProfile.run(profile)
       }
@@ -157,7 +160,7 @@ export function viewAgain(store: Store, markets: Markets, profiles: Iterable<str
           listings.add(address)
           upsertListing.run(address, profile, JSON.stringify(it.entry.body), it.entry.time)
           dropText.run(address)
-          addText.run(address, textOf(markets, body?.market, it.entry.body as { [key: string]: unknown }))
+          addText.run(address, textOf(markets, halves?.market, it.entry.body as { [key: string]: unknown }))
         } else if (REVIEW.test(path)) {
           reviews.add(address)
           const subject = (it.entry.body as { subject?: unknown }).subject

@@ -70,7 +70,7 @@ function spending(running: RunningHost, folder: string): () => number {
 }
 const results = async (running: RunningHost, entries: SignedEntry[]) => (await write([running.url], entries))[0]!.results
 const put = async (running: RunningHost, bytes: Uint8Array, type: string) => (await upload([running.url], bytes, type))[0]!
-const profileOf = (running: RunningHost, more: Body = {}): Body => ({ market: 'lessons', role: 'seller', hosts: [running.url], ...more })
+const profileOf = (running: RunningHost, more: Body = {}): Body => ({ label: 'lessons/seller', hosts: [running.url], ...more })
 /** An entry naming these bytes. */
 const naming = (me: Folder, path: string, bytes: Uint8Array, type: string, time: number) => entry(me, path, { files: [fileOf(bytes, type)] }, time)
 

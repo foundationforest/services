@@ -4,7 +4,7 @@
 //   - The reports list: one leaf for each counted market profile with counted reports, its one
 //     number what they add up to, in whole numbers of 1/reportUnit of a report. A signing stands for
 //     the labels a reports proof on it must walk: every label the markets have ever had, but
-//     personal, whose reports this index adds itself (pass.ts).
+//     people, whose reports this index adds itself (pass.ts).
 //   - The trust list: one leaf for each person with numbers, their trust, their voice, each 0 to 100
 //     rounded, and New, 1 or 0, in that order.
 //   - Each built with the proofs package's `buildList`, its root signed with the index's key over
@@ -17,12 +17,12 @@
 // A proof counts when it names this index, the signing it names by its root and its time (which
 // the index's signature covers) is that list's newest or one made within the list's window, and it
 // checks; a reports proof walks exactly the labels its signing stood for, and a trust proof copies
-// from the label personal. Each check's answer is kept (filter.ts, checkedOnce). This index knows
+// from the label people. Each check's answer is kept (filter.ts, checkedOnce). This index knows
 // only its own lists.
 
 import { packSignature, pointOf, signBytes } from '@foundationforest/keys'
 import { b64u, hex, type Key, reportsCheck, trustCheck } from '@foundationforest/folders'
-import { PERSONAL } from '@foundationforest/markets'
+import { PEOPLE } from '@foundationforest/markets'
 import { REPORTS_WIDTH, TRUST_WIDTH, buildList, checkReports, checkTrust, signedBytes, toBytes32 } from '@foundationforest/proofs'
 
 import { checkedOnce, COUNTS } from './filter.ts'
@@ -101,7 +101,7 @@ const sameSet = (a: string[], b: string[]) => a.length === b.length && new Set(a
 /** A reports proof on a profile entry, and what this index made of it. */
 export type ReportsResult = { circuit: 'reports'; index: string | null; time: number | null; total: number | null; result: string }
 
-/** What a reports proof on the personal profile `profile` says, against this index's reports list. */
+/** What a reports proof on People `profile` says, against this index's reports list. */
 export async function reportsProof(store: Store, profile: string, proof: { [key: string]: unknown }, self: string, days: number, now: number): Promise<ReportsResult> {
   const r = reportsCheck(proof, profile)
   const said = (result: string): ReportsResult => ({
@@ -116,7 +116,7 @@ export async function reportsProof(store: Store, profile: string, proof: { [key:
   const { signing, why } = countingSigning(store, 'reports', hex.encode(toBytes32(r.root)), r.time as number, days, now)
   if (!signing) return said(why!)
   const walked = r.slices.flatMap((s) => s.labels)
-  if (!sameSet(walked, signing.labels!)) return said('it walks other labels than the ones its root stood for: every label the markets have had, but personal, each once')
+  if (!sameSet(walked, signing.labels!)) return said('it walks other labels than the ones its root stood for: every label the markets have had, but people, each once')
   const what = ['reports', r.index, r.root.toString(), r.time, hex.encode(r.signature), r.total.toString(), r.profile, signing.labels, r.slices.map((s) => [s.labels, s.total.toString(), hex.encode(s.proof)])]
   const ok = await checkedOnce(store, what, () => checkReports({ slices: r.slices, total: r.total, root: r.root, profile: r.profile, index: r.index, time: r.time, signature: r.signature, labels: signing.labels! }))
   return said(ok ? COUNTS : 'it does not check')
@@ -138,7 +138,7 @@ export async function trustProof(store: Store, profile: string, proof: { [key: s
   })
   if (!t) return said("it is not a trust proof's shape")
   if (t.index !== self) return said('it names another index: this index counts only proofs on its own lists')
-  if (t.label !== PERSONAL) return said(`it copies from the label ${t.label}: this index counts only a trust proof copied from personal`)
+  if (t.label !== PEOPLE) return said(`it copies from the label ${t.label}: this index counts only a trust proof copied from people`)
   const { signing, why } = countingSigning(store, 'trust', hex.encode(toBytes32(t.root)), t.time as number, days, now)
   if (!signing) return said(why!)
   const what = ['trust', t.index, t.root.toString(), t.time, hex.encode(t.signature), t.label, t.numbers.map(String), t.profile, hex.encode(t.proof)]

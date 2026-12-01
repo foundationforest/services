@@ -23,6 +23,14 @@ A pin is the one commit of another repo that every service here uses: `STANDARD`
 
 Each service's directory has its own `deploy/Dockerfile`, built from the repo root, and a README that lists its settings. On your own machine, with Node 22.18 or later, `./standard.sh` fetches [the standard](https://github.com/foundationforest/standard) and [the markets](https://github.com/foundationforest/markets) at their pins, then `npm ci && npm start` in any service's directory; the verifier first fetches its face models (`npm run fetch -- models`), and the index builds its place file (`npm run places`).
 
+## At launch
+
+Launch wipes Forest's test data. What reads only that data goes with it:
+
+- `labelBeforeLaunch`, in the index (`index/src/label.ts`) and the MCP server (`mcp/src/label.ts`):
+  it reads a profile entry written before `label` was its one field, with `market` and `role` and no
+  `label`, as `<market>/<role>`. The AI apps' directories' reviewers use test profiles in that shape.
+
 ## Who decides what
 
 - **Each service, as it runs:** its prices and choices, in its README's How we run it.

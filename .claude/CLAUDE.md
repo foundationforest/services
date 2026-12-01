@@ -9,7 +9,7 @@ task.
 Use these words: seed (the secret on your device), the seed's number, derive, main key, signing key,
 encryption key, public encryption key, access key, note, profile, profile entry, entry, listing,
 review, vouch, report, feedback, address, label, scope, verifier, verified, stamp, stamp number,
-facts, verification, personal profile, market profile, badge, trust, Judgment, voice, New, Outdated,
+facts, verification, People, market profile, badge, trust, Judgment, voice, New, Outdated,
 reports list, trust list, signing, reports proof, trust proof, check, folder, file, host, host API,
 service key, MCP server, end-to-end test, connection, private, envelope, encrypted (an envelope),
 locked, message, inbox, pay address, pay key, escrow, schedule, window, stop, payer, recipient,
@@ -21,9 +21,9 @@ Plain words, no em-dashes.
   `listing/<id>`; the profile's role says which, by its `listings` value. "listing" means only that:
   a host's list of entries is a list.
 - feedback: what people say about a profile, its reviews, vouches and reports. A word, never a kind.
-- A person has one personal profile, label `personal`, in no market, where they vouch for and report
-  people, and a market profile for each market and role they deal in. A vouch comes only from a
-  personal profile; a review only from a market profile; a report from either.
+- A person has People, their one profile in no market, label `people`, where they vouch for and
+  report people, and a market profile for each market and role they deal in. A vouch comes only from
+  People; a review only from a market profile; a report from either.
 - Four numbers about a person: badge (the value of a profile's badges; the icons stay badges),
   trust, Judgment (always so written) and voice. A person is New while their vouches are few, and a
   profile is Outdated with no proof the index counts. Never uniqueness, pickiness or reputation.
@@ -44,8 +44,8 @@ Plain words, no em-dashes.
   an access key's private note, as the standard names it: the entry at `key/<id>`, locked to the
   main key alone, saying who holds the key, since when, and whatever the app keeps; never anything
   else.
-- A profile entry is the entry at `profile`, never a card: it holds the folder's hosts, its public
-  encryption key and its access keys. A pay address is one of a profile's `pay` addresses,
+- A profile entry is the entry at `profile`, never a card: it holds its label, the folder's hosts,
+  its public encryption key and its access keys. A pay address is one of a profile's `pay` addresses,
   `{ solana, evm }`, each from its pay key.
 - Check, never verify: a reader checks a proof or a signature. Main key, never profile key;
   address, never wallet, for a key ("a wallet app" is fine). The wallet is an app's Profiles

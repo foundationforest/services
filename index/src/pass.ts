@@ -7,25 +7,25 @@
 //    3. which reviews, vouches and reports count (reviews.ts);
 //    4. the trust proofs on counted market profiles, against the trust list's signings so far:
 //       each market profile's trust, voice and New as its proof copied them, or Outdated;
-//    5. shown voices: a personal profile's, its voice in the newest trust list; a market profile's,
+//    5. shown voices: a People profile's, its voice in the newest trust list; a market profile's,
 //       from 4; 0 for anyone else;
 //    6. each counted report's weight: its writer's shown voice, shared among the reports it wrote;
 //    7. the reports list, from the reports on market profiles, signed when it changed (signed.ts);
-//    8. the reports proofs on counted personal profiles, against the reports list's signings, the
+//    8. the reports proofs on counted People profiles, against the reports list's signings, the
 //       one just signed among them;
-//    9. each person's reports: what the reports on their personal profile weigh, added here at
+//    9. each person's reports: what the reports on their People profile weigh, added here at
 //       once, and their reports proof's total; then everyone's numbers, settled (rank.ts);
 //   10. the trust list, signed when it changed;
 //   11. each market's ratings, each review at its writer's shown voice; a review whose writer's
 //       shown voice is 0 stops counting;
 //   12. what each counted profile shows, its statement signed again only when that moved.
 //
-// So a report reaches a person's numbers at once only on their personal profile; on a market
+// So a report reaches a person's numbers at once only on their People profile; on a market
 // profile, it reaches them once they show a reports proof on a list signed after it.
 
 import { b64u, canonical, type Key, proofsOf } from '@foundationforest/folders'
 import { packSignature, signBytes } from '@foundationforest/keys'
-import { type Markets, PERSONAL } from '@foundationforest/markets'
+import { type Markets, PEOPLE } from '@foundationforest/markets'
 
 import { COUNTS, type Filtered, filter, type Kind } from './filter.ts'
 import type { Lists } from './lists.ts'
@@ -45,9 +45,9 @@ export const hundredth = (v: number) => Math.round(v * 100)
 
 /** What a counted market profile shows: its trust, New and voice as its trust proof copied them, 0 to 100; trust null when it is Outdated, with no trust proof this index counts. */
 export type MarketShown = { badge: number; ratings: { value: number | null; count: number }; trust: number | null; new: boolean; voice: number }
-/** What a counted personal profile shows: its numbers, 0 to 100 as its leaf in the trust list holds them; trust, Judgment and reports null when it is Outdated, with no reports proof this index counts. */
-export type PersonalShown = { badge: number; trust: number | null; new: boolean; voice: number; judgment: number | null; vouches: number; reports: number | null }
-export type Shown = ({ kind: 'market' } & MarketShown) | ({ kind: 'personal' } & PersonalShown)
+/** What a counted People profile shows: its numbers, 0 to 100 as its leaf in the trust list holds them; trust, Judgment and reports null when it is Outdated, with no reports proof this index counts. */
+export type PeopleShown = { badge: number; trust: number | null; new: boolean; voice: number; judgment: number | null; vouches: number; reports: number | null }
+export type Shown = ({ kind: 'market' } & MarketShown) | ({ kind: 'people' } & PeopleShown)
 
 /** What a statement signs of what a profile shows, but its index, profile and time: a rating's value, vouches and reports as text, since canonical JSON's numbers are whole. */
 function contentOf(s: Shown): { [key: string]: unknown } {
@@ -91,7 +91,7 @@ export async function runPass(ctx: Context, before: number | null, now: number):
     filtered.set(r.address, { ...(await filter(store, { address: r.address, body, market: r.market, role: r.role, label: r.label }, lists.keys, markets, now)), market: r.market, role: r.role, label: r.label, body })
   }
   const kindOf = (address: string): Kind | null => filtered.get(address)?.kind ?? null
-  const authors = new Map<string, Author>([...filtered].map(([a, f]) => [a, { counted: f.counted, market: f.market, role: f.role, personal: f.kind === 'personal' }]))
+  const authors = new Map<string, Author>([...filtered].map(([a, f]) => [a, { counted: f.counted, market: f.market, role: f.role, people: f.kind === 'people' }]))
   const counted = [...filtered].filter(([, f]) => f.counted)
 
   // 3. Reviews, vouches and reports.
@@ -129,7 +129,7 @@ export async function runPass(ctx: Context, before: number | null, now: number):
 
   // 5. Shown voices, from 0 to 1.
   const trustLeaves = new Map(listedLeaves(store, 'trust').map((l) => [l.profile, l.numbers]))
-  const shownVoice = (address: string) => (kindOf(address) === 'personal' ? (trustLeaves.get(address)?.[1] ?? 0) : (copied.get(address)?.voice ?? 0)) / 100
+  const shownVoice = (address: string) => (kindOf(address) === 'people' ? (trustLeaves.get(address)?.[1] ?? 0) : (copied.get(address)?.voice ?? 0)) / 100
 
   // 6. Each counted report's weight.
   const countedReports = reports.filter(isCounted(judgedReports))
@@ -143,17 +143,17 @@ export async function runPass(ctx: Context, before: number | null, now: number):
     return sums
   }
 
-  // 7. The reports list: the reports on market profiles, to walk every label but personal.
+  // 7. The reports list: the reports on market profiles, to walk every label but people.
   const reportsLeaves: Leaf[] = [...sumOn('market')].map(([profile, sum]) => ({ profile, numbers: [inUnits(sum, n)] }))
-  signList(store, key, 'reports', reportsLeaves, markets.labels.filter((l) => l !== PERSONAL), n.reportsProofDays, now)
+  signList(store, key, 'reports', reportsLeaves, markets.labels.filter((l) => l !== PEOPLE), n.reportsProofDays, now)
 
-  // 8. Reports proofs on counted personal profiles.
+  // 8. Reports proofs on counted People profiles.
   const proved = new Map<string, { total: number; time: number }>()
   for (const [address, f] of filtered) {
     for (const [i, proof] of proofsOf(f.body as never).entries()) {
       if (proof.circuit !== 'reports') continue
       if (!f.counted) proofs.get(address)!.set(i, { circuit: 'reports', result: 'this profile does not count here' })
-      else if (f.kind !== 'personal') proofs.get(address)!.set(i, { circuit: 'reports', result: 'this index reads a reports proof only on a personal profile' })
+      else if (f.kind !== 'people') proofs.get(address)!.set(i, { circuit: 'reports', result: 'this index reads a reports proof only on a People profile' })
       else {
         const r = await reportsProof(store, address, proof, key.address, n.reportsProofDays, now)
         proofs.get(address)!.set(i, r)
@@ -163,7 +163,7 @@ export async function runPass(ctx: Context, before: number | null, now: number):
   }
 
   // 9. Each person's numbers.
-  const onPersonal = sumOn('personal')
+  const onPeople = sumOn('people')
   const countedVouches = vouches.filter(isCounted(judgedVouches))
   const vouchesBy = (pick: (v: Written) => string) => {
     const by = new Map<string, Written[]>()
@@ -173,11 +173,11 @@ export async function runPass(ctx: Context, before: number | null, now: number):
   const received = vouchesBy(subjectOf)
   const given = vouchesBy((v) => v.writer)
   const people: Person[] = counted
-    .filter(([address, f]) => f.kind === 'personal' && proved.has(address))
+    .filter(([address, f]) => f.kind === 'people' && proved.has(address))
     .map(([address, f]) => ({
       address,
       badge: f.badge,
-      reports: (onPersonal.get(address) ?? 0) + proved.get(address)!.total / n.reportUnit,
+      reports: (onPeople.get(address) ?? 0) + proved.get(address)!.total / n.reportUnit,
       vouchedBy: (received.get(address) ?? []).map((v) => v.writer),
       vouchedFor: (given.get(address) ?? []).map(subjectOf),
     }))
@@ -220,7 +220,7 @@ export async function runPass(ctx: Context, before: number | null, now: number):
       const s = settled.get(address)
       const weighed = (received.get(address) ?? []).reduce((sum, v) => sum + vouchWeight.get(v.address)!, 0)
       shownBy.set(address, {
-        kind: 'personal',
+        kind: 'people',
         badge,
         trust: s ? shownOf(s.trust, n) : null,
         new: s?.isNew ?? false,
@@ -251,8 +251,8 @@ export async function runPass(ctx: Context, before: number | null, now: number):
           ? 'its profile has no profile entry here'
           : !author.counted
             ? 'its profile does not count here'
-            : author.kind === 'personal'
-              ? markets.checkEntry(PERSONAL, 'listing', parse(l.body))
+            : author.kind === 'people'
+              ? markets.checkEntry(PEOPLE, 'listing', parse(l.body))
               : markets.checkEntry(author.market!, author.role!, 'listing', parse(l.body))
       setListing.run(why ? 0 : 1, why, l.address)
     }
@@ -284,7 +284,7 @@ export async function runPass(ctx: Context, before: number | null, now: number):
       const statement = same ? kept.statement : statementOf(key.address, address, s, now)
       const signature = same ? kept.signature : signStatement(key, statement)
       const m = s.kind === 'market' ? s : null
-      const p = s.kind === 'personal' ? s : null
+      const p = s.kind === 'people' ? s : null
       putShown.run(
         address,
         s.badge,

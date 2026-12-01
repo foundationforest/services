@@ -11,9 +11,9 @@ import { copyFileSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { mainKey, type MainKey, type PayAddresses, payAddresses, pointOf, seedNumber, stampNumberOf } from '@foundationforest/keys'
+import { mainKey, type MainKey, pointOf, seedNumber, stampNumberOf } from '@foundationforest/keys'
 import { b64u, entry, hex, type SignedEntry, write } from '@foundationforest/folders'
-import { PERSONAL } from '@foundationforest/markets'
+import { PEOPLE } from '@foundationforest/markets'
 import { REPORTS_WIDTH, TRUST_WIDTH, buildList, proofBytes, proveReports, proveTrust, proveVerification, signStamp, toBytes32, verifierKeyOf } from '@foundationforest/proofs'
 
 import { Host } from '../../host/src/plug.ts'
@@ -34,7 +34,7 @@ export const tmp = (name: string) => mkdtempSync(join(tmpdir(), `index-${name}-`
 /**
  * A markets checkout of the tests' own, as the markets package reads one: each market in
  * test/markets/, directory.json written from them in name order as the markets' check writes it,
- * with the pinned checkout's personal profile, labels.json, personal and then each market's labels,
+ * with the pinned checkout's People, labels.json, people and then each market's labels,
  * and the pinned checkout's build/lists.json, the shared lists a choice may take. Wardrobe's number
  * is 11, so the colors' cycle through ten is tested, and it has no description; matches names no
  * icon, so its first letter is.
@@ -51,9 +51,9 @@ export const MARKETS = (() => {
       copyFileSync(join(own, file), join(dir, 'markets', file))
       return JSON.parse(readFileSync(join(own, file), 'utf8')) as { name: string; summary: string; description?: string; status: string; icon?: string; number: number; roles: unknown[] }
     })
-  const { personal } = JSON.parse(readFileSync(join(ROOT, '../markets/directory.json'), 'utf8')) as { personal: unknown }
-  writeFileSync(join(dir, 'directory.json'), JSON.stringify({ personal, markets: markets.map(({ name, summary, description, status, icon, number, roles }) => ({ name, summary, description, status, ...(icon && { icon }), number, roles })) }))
-  const labels = [PERSONAL, ...markets.flatMap((m) => (m.roles as Array<{ role: string }>).map((r) => `${m.name}/${r.role}`))]
+  const { people } = JSON.parse(readFileSync(join(ROOT, '../markets/directory.json'), 'utf8')) as { people: unknown }
+  writeFileSync(join(dir, 'directory.json'), JSON.stringify({ people, markets: markets.map(({ name, summary, description, status, icon, number, roles }) => ({ name, summary, description, status, ...(icon && { icon }), number, roles })) }))
+  const labels = [PEOPLE, ...markets.flatMap((m) => (m.roles as Array<{ role: string }>).map((r) => `${m.name}/${r.role}`))]
   writeFileSync(join(dir, 'labels.json'), JSON.stringify(labels))
   return dir
 })()
@@ -68,8 +68,8 @@ export function verifier(name = 'verifier.test.example'): Verifier {
 /** A verification as a profile entry carries it. */
 export type ProofField = { circuit: 'verification'; verifier: string; verifierName: string; label: string; proof: string }
 
-/** A person's profile under one label: its main key, its pay addresses, and verifications from each verifier given. */
-export type Profile = { seed: Uint8Array<ArrayBuffer>; label: string; key: MainKey; pay: PayAddresses; proofs: ProofField[] }
+/** A person's profile under one label: its main key, and verifications from each verifier given. */
+export type Profile = { seed: Uint8Array<ArrayBuffer>; label: string; key: MainKey; proofs: ProofField[] }
 
 /** A stamp from `by` for this seed, and its verification for `label` (about a second each). */
 export async function verification(seed: Uint8Array<ArrayBuffer>, label: string, by: Verifier): Promise<ProofField> {
@@ -82,13 +82,12 @@ export async function profile(label: string, by: Verifier[] = [], seed = new Uin
   const proofs = []
   for (const v of by) proofs.push(await verification(seed, label, v))
   const key = await mainKey(seed, label)
-  return { seed, label, key, pay: await payAddresses(seed, label), proofs }
+  return { seed, label, key, proofs }
 }
 
-/** The profile entry a profile shows: its market and role, or its label when it has no slash, as the personal profile's; its hosts, pay addresses and proofs, and anything more. */
+/** The profile entry a profile shows: its label, its hosts and proofs, and anything more. */
 export function profileBody(p: Profile, hosts: string[], more: { [key: string]: unknown } = {}): { [key: string]: unknown } {
-  const [market, role] = p.label.split('/')
-  return { ...(role === undefined ? { label: p.label } : { market, role }), hosts, pay: p.pay, proofs: p.proofs, ...more }
+  return { label: p.label, hosts, proofs: p.proofs, ...more }
 }
 
 let clock = Date.now()
@@ -197,11 +196,11 @@ function rebuilt(served: { root: string; leaves: Array<{ profile: string }> }, n
   return list
 }
 
-/** A reports proof on the seed's personal profile, made from the index's reports list as it serves it now, as a profile entry carries it; `labels` the labels walked, the list's own unless given. */
+/** A reports proof on the seed's People profile, made from the index's reports list as it serves it now, as a profile entry carries it; `labels` the labels walked, the list's own unless given. */
 export async function reportsProofOf(i: Index, seed: Uint8Array, labels?: string[]): Promise<{ [key: string]: unknown }> {
   const { body } = await twin<ReportsList>(i, '/v1/lists/reports')
   const list = rebuilt(body, (l: { reports: number }) => [l.reports], REPORTS_WIDTH)
-  const r = await proveReports({ seed, labels: labels ?? body.labels, list, profileLabel: PERSONAL, artifacts: REPORTS_FILES })
+  const r = await proveReports({ seed, labels: labels ?? body.labels, list, profileLabel: PEOPLE, artifacts: REPORTS_FILES })
   return {
     circuit: 'reports',
     index: body.index,
@@ -213,10 +212,10 @@ export async function reportsProofOf(i: Index, seed: Uint8Array, labels?: string
   }
 }
 
-/** A trust proof on the seed's profile under `label`, copying its personal profile's numbers from the index's trust list as it serves it now, as a profile entry carries it. */
+/** A trust proof on the seed's profile under `label`, copying its People profile's numbers from the index's trust list as it serves it now, as a profile entry carries it. */
 export async function trustProofOf(i: Index, seed: Uint8Array, label: string): Promise<{ [key: string]: unknown }> {
   const { body } = await twin<TrustList>(i, '/v1/lists/trust')
   const list = rebuilt(body, (l: { trust: number; voice: number; new: number }) => [l.trust, l.voice, l.new], TRUST_WIDTH)
-  const t = await proveTrust({ seed, label: PERSONAL, list, profileLabel: label, artifacts: TRUST_FILES })
-  return { circuit: 'trust', index: body.index, root: body.root, time: body.time, signature: body.signature, label: PERSONAL, numbers: t.numbers.map(Number), proof: b64u.encode(proofBytes(t.proof)) }
+  const t = await proveTrust({ seed, label: PEOPLE, list, profileLabel: label, artifacts: TRUST_FILES })
+  return { circuit: 'trust', index: body.index, root: body.root, time: body.time, signature: body.signature, label: PEOPLE, numbers: t.numbers.map(Number), proof: b64u.encode(proofBytes(t.proof)) }
 }

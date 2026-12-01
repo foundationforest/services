@@ -119,11 +119,11 @@ before(async () => {
   await post(host.url, written)
   i = await index({ hosts: [host.url], keys }, { places })
   await i.pass()
-  // The two students' reviews count once each shows a trust proof, copied from their personal
+  // The two students' reviews count once each shows a trust proof, copied from their People
   // profile, which shows a reports proof: each a newcomer, voice 40, so every score weighs the same.
   for (const s of [s1!, s2!]) {
-    const personal = await profile('personal', [by], s.seed)
-    await publishProfile(host.url, { ...personal, proofs: [...personal.proofs, await reportsProofOf(i, s.seed)] as never })
+    const people = await profile('people', [by], s.seed)
+    await publishProfile(host.url, { ...people, proofs: [...people.proofs, await reportsProofOf(i, s.seed)] as never })
   }
   await i.pass()
   for (const s of [s1!, s2!]) await publishProfile(host.url, { ...s, proofs: [...s.proofs, await trustProofOf(i, s.seed, s.label)] as never })
@@ -864,12 +864,12 @@ test('the profile page: its animal, name, badges and rating, Message; the number
   assert.ok(u.includes(`<h1>Lessons tutor</h1><span class="s">${short(addressOf('uncounted'))}</span><span class="rated"><span class="s">Not verified here</span></span>`))
   assert.ok(u.includes('<span class="d">–</span><p class="s">No rating: no one with a voice here has rated it.</p>'))
   assert.equal(u.match(/<span class="d">0<\/span>/g)!.length, 2)
-  // A personal profile: its trust in place of a rating, who vouches for it and whom it vouches for in
+  // A People profile: its trust in place of a rating, who vouches for it and whom it vouches for in
   // place of listings and reviews, and its own numbers in the fold.
-  const own = i.store.db.prepare("select address from profiles where label = 'personal' order by address").get() as { address: string }
+  const own = i.store.db.prepare("select address from profiles where label = 'people' order by address").get() as { address: string }
   const ph = mainOf((await page(i, `/profiles/${own.address}`)).text)
   inOrder(ph, [
-    '<h1>Personal profile<span class="badges">',
+    '<h1>People<span class="badges">',
     '<span class="rated"><span class="s">Trust 50</span> <span class="flag" title="New: few people have vouched for this person yet.">New</span></span>',
     '<span class="d">50</span><p class="s"><span class="s">Trust 50</span>',
     '<span class="d">40</span><p class="s">Voice, 0 to 100',

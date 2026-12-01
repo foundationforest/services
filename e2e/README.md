@@ -30,8 +30,8 @@ description, so a market changing, or a new one, never stops it. Every step chec
 and the run passes only if every step does.
 
 1. **Keys:** each seed's market profile, in the role that offers or the one that requests, with its
-   address and pay addresses `{ solana, evm }`, its personal profile, label `personal`, in no
-   market, and its stamp number at the end-to-end test's verifier's name.
+   address, its People profile, label `people`, in no market, and its stamp number at the
+   end-to-end test's verifier's name.
 2. **Stamps:** each takes the face check, asking with the gift: one buy of the verifier's 10 credits
    with the host's credits client (`host/client/`). Each stamp is checked (signature, face key, stamp
    number, verifier name), the gift's ticket too, then asked back by its stamp number (`POST /stamp`)
@@ -39,9 +39,9 @@ and the run passes only if every step does.
 3. **Credits:** each app collects its buy at the host with the ticket, finishes its 10 credits, and
    spends them into its wallet, the Profiles folder's balance.
 4. **Profiles:** each funds the market profile's folder from the wallet with 3 credits and the
-   personal profile's with 2, each a buy paid from its balance, and adds both. Read back, each
-   profile entry holds the market and role, or the label, a public encryption key, pay addresses
-   and a verification that checks. Making them writes nothing to the Profiles folder: the host
+   People profile's with 2, each a buy paid from its balance, and adds both. Read back, each
+   profile entry holds its label, a public encryption key and a verification that checks, and no
+   market, role or pay addresses. Making them writes nothing to the Profiles folder: the host
    holds the same entries there before and after, its profile entry and the stamp, and none under
    `label/`.
 5. **Logins:** each AI's first act gets the challenge; the person ticks their market profile, and
@@ -67,13 +67,13 @@ and the run passes only if every step does.
    why. Each statement is signed and checked. No message appears in its JSON.
 9. **Trust:** each device builds the reports list from what the index serves, checks its root and
    signature, and proves, from the seed, the reports on its profiles under every market label onto
-   its personal profile (the standard's reports proof, six slices of four labels): total 0. Once the
-   trust list holds both personal profiles, each device copies its trust, voice and New onto its
+   its People profile (the standard's reports proof, six slices of four labels): total 0. Once the
+   trust list holds both People profiles, each device copies its trust, voice and New onto its
    market profile with a trust proof, naming neither profile. Each market profile then shows trust
    50 and New, voice 40, and the review counts: the seller rated 10 by one.
-10. **A vouch:** from the seed alone, the seller's app adds its personal profile to the connection;
-    with no new login, `list_my_profiles` shows both, and the AI vouches for the buyer's personal
-    profile with `write_review` as `personal`, signed by its access key. The buyer's trust goes from
+10. **A vouch:** from the seed alone, the seller's app adds its People profile to the connection;
+    with no new login, `list_my_profiles` shows both, and the AI vouches for the buyer's People
+    profile with `write_review` as `people`, signed by its access key. The buyer's trust goes from
     50 to 60, the index's own numbers worked out again here.
 11. **A report:** the seller's AI reports the buyer's market profile. The reports list holds it at
     once, at the seller's market profile's voice, 40 hundredths, and the buyer's trust stays at 60
@@ -84,13 +84,13 @@ and the run passes only if every step does.
     what the keys wrote still counts on the host and the index, and a new write by them is refused
     (`unlisted`).
 13. **A new device,** for each person: from the seed alone, with the markets' labels list, it finds
-    both profiles, the personal one included, each by asking the host for the folder its label
+    both profiles, People included, each by asking the host for the folder its label
     gives; the stamp, from the Profiles folder; and the buyer's connection, the seller's having
     ended. Finding writes nothing: the host's feed takes nothing new.
 14. **Addresses:** no answer either AI got holds one of its own person's addresses (profiles, the
-    personal profile's among them, pay addresses, Profiles folder, connection folder); each reads
+    People profile's among them, Profiles folder, connection folder); each reads
     the other's, as it must.
-15. **Balances:** what each folder's credits came to, the wallets' and personal profiles' included,
+15. **Balances:** what each folder's credits came to, the wallets' and People profiles' included,
     each read with that folder's key, as the host answers a balance to nobody else.
 
 Then, passed or failed, the services stop, and the run exits 0 or 1.

@@ -8,9 +8,9 @@
 //   5. checks (the proofs package's `checkVerification`);
 //   6. was first seen by this index no later than the key's `until`, when the list gives one.
 //
-// Two labels count: a market profile's, `<market>/<role>`, its profile entry's market in the
-// directory and one of that market's roles; and the personal profile's, `personal`, the markets'
-// one label outside any market, its profile entry's `label` with no market and no role.
+// Two kinds of label count, as the profile entry states it (label.ts): a market profile's,
+// `<market>/<role>`, a market in the directory and one of that market's roles; and People's,
+// `people`, the markets' one label outside any market.
 //
 // A counted profile's badge is 1 - prod(1 - c) over the confidences of the keys its verifications
 // count for, each key once (rank.ts): the chance that at least one of its checks holds. When this
@@ -19,7 +19,7 @@
 import { createHash } from 'node:crypto'
 
 import { hex, proofsOf, verificationCheck } from '@foundationforest/folders'
-import { type Markets, PERSONAL } from '@foundationforest/markets'
+import { type Markets, PEOPLE } from '@foundationforest/markets'
 import { checkVerification } from '@foundationforest/proofs'
 
 import type { ListedKey } from './lists.ts'
@@ -33,7 +33,7 @@ export type Check = { verifier: string; key: string; label: string }
 export type VerificationResult = { circuit: 'verification'; verifier: string | null; key: string | null; label: string | null; result: string }
 
 /** Which kind of profile a profile entry makes, by its label, when it is one this index counts. */
-export type Kind = 'market' | 'personal'
+export type Kind = 'market' | 'people'
 
 export type Filtered = {
   counted: boolean
@@ -46,17 +46,18 @@ export type Filtered = {
   verifications: Map<number, VerificationResult>
 }
 
+/** A profile as the profiles table holds it: its label, and a market profile's market and role, the label's halves. */
 export type Profile = { address: string; body: { [key: string]: unknown }; market: string | null; role: string | null; label: string | null }
 
 /** A profile's label and kind, when it has one this index counts; else why not. */
 export function labelOf(profile: Pick<Profile, 'market' | 'role' | 'label'>, markets: Markets): { label: string; kind: Kind } | { why: string } {
   const { market, role, label } = profile
-  if (label !== null && market === null && role === null) {
-    return label === PERSONAL ? { label, kind: 'personal' } : { why: `this profile's label, ${label}, is not ${PERSONAL}, the one label outside a market this index counts` }
-  }
-  const m = market ? markets.market(market) : undefined
-  if (m && m.roles.some((r) => r.role === role)) return { label: `${market}/${role}`, kind: 'market' }
-  return { why: `this profile's market and role, ${market}/${role}, are not a market and one of its roles in the directory` }
+  if (label === null) return { why: 'its profile entry states no label' }
+  if (label === PEOPLE) return { label, kind: 'people' }
+  if (market === null) return { why: `this profile's label, ${label}, is not ${PEOPLE}, the one label outside a market this index counts` }
+  const m = markets.market(market)
+  if (m && m.roles.some((r) => r.role === role)) return { label, kind: 'market' }
+  return { why: `this profile's market and role, ${label}, are not a market and one of its roles in the directory` }
 }
 
 export const COUNTS = 'counts'

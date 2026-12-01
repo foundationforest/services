@@ -11,6 +11,7 @@ import { type Body, type CheckedInbox, isLocked, readInbox, senderCounts } from 
 import { openInbox, openLocked } from '@foundationforest/folders/locked'
 import { type Own, folderAt, how, ownFolder, profileEntryOf } from './act.ts'
 import { indexSays, isObject } from './forest.ts'
+import { halvesOf, labelIn } from './label.ts'
 import type { Ctx } from './params.ts'
 
 /** The most inbox entries one read opens, the newest; and the most sent copies, the newest. */
@@ -99,15 +100,15 @@ export async function messagesOf(ctx: Ctx, me: Own): Promise<{ messages: Message
 export type IndexWord = { market?: unknown; role?: unknown; checks: unknown[] } | { checks: 'unknown'; unread: string }
 
 /**
- * What the index shows of another profile: its market, role and checks, from its page, each check
- * without its key. An index that has no page for it, answering 404, shows no check; one that gives
+ * What the index shows of another profile: its market and role, the halves of the label its profile
+ * entry states, and its checks, from its page, each check without its key. An index that has no page for it, answering 404, shows no check; one that gives
  * no answer leaves its checks unknown, with why.
  */
 export async function indexWordOn(ctx: Ctx, address: string): Promise<IndexWord> {
   const said = await indexSays(ctx, `profiles/${address}.json`)
   if (!('answer' in said)) return said.unread.includes('answered 404') ? { checks: [] } : { checks: 'unknown', unread: said.unread }
   const answer = isObject(said.answer) ? said.answer : {}
-  const shown = isObject(answer.profile) ? answer.profile : {}
+  const halves = isObject(answer.profile) ? halvesOf(labelIn(answer.profile)) : null
   const checks = Array.isArray(answer.checks) ? answer.checks.map((c) => (isObject(c) ? { verifier: c.verifier, label: c.label } : c)) : []
-  return { market: shown.market, role: shown.role, checks }
+  return { market: halves?.market, role: halves?.role, checks }
 }
