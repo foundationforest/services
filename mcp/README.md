@@ -259,6 +259,10 @@ folder of the person's for each AI app, and a pointer to it, which the AI app's 
   - `connection`: `{ name: <the AI app's name>, secret: <32 random bytes, base64url> }`;
   - `access/<id>`, a random id, one a profile: `{ label, address, hosts, key: <its access key's 64
     bytes, base64url> }`.
+- **It is written beside each profile shared with it.** The app writes the connection folder, its
+  access entries, and each shared profile's new access key and note at one time, and writes both
+  sides again when it adds or removes a profile. So anyone reading the host can guess those profiles
+  are one person's: at once when several are shared together, and over time when one is added later.
 - **Each access key** the app makes with `newAccessKey()` and lists in the profile entry as `{ key,
   open, can }`, with the switches the person chose (all four unless fewer, never more; `open` only with `read`
   or `read-inbox`), and notes at `key/<id>`, locked to the main key alone, as `{ key, connection, …
@@ -282,13 +286,16 @@ folder of the person's for each AI app, and a pointer to it, which the AI app's 
 
 [`test/app.ts`](test/app.ts), the reference app, is what the person's app does around this copy, in
 plain code with the standard's libraries; the tests and the end-to-end test run it. It keeps the
-person's Profiles folder (the empty label's, its `label/<id>` and `stamp/<id>` entries locked to its
-own public encryption key), makes a profile with its market, role, hosts, public encryption key,
-both pay addresses and a verification for each stamp, does the connect page's work, the connection
-folder's first write paid as the device chooses (`pay`), finds each connection from the seed by its
-notes, adds a profile or ends one, and on a new device finds the profiles and stamps from the
-Profiles folder. Its wallet, the Profiles folder's balance, takes gifts and buys, and funds a folder
-(`fund`): a buy paid from it by the Profiles folder's main key, spent into that folder.
+person's Profiles folder (the empty label's, its `stamp/<id>` entries locked to its own public
+encryption key, and nothing for a profile), makes a profile with its market, role, hosts, public
+encryption key, both pay addresses and a verification for each stamp, does the connect page's work,
+the connection folder's first write paid as the device chooses (`pay`), finds each connection from
+the seed by its notes, adds a profile or ends one, and on a new device finds the profiles from the
+seed, asking the host for the folder each label of the markets' labels list gives, and the stamps
+from the Profiles folder. Its wallet, the Profiles folder's balance, takes gifts and buys, and funds
+a folder (`fund`): a buy paid from it by the Profiles folder's main key, spent into that folder at
+once. Balances are open to anyone, so the wallet falling just as a new folder's balance rises ties
+each folder it funds, each of the person's profiles and their connection folders, to the wallet.
 
 ## Its API
 
@@ -416,8 +423,8 @@ keeps working, and logs in again the first time it acts.
 - **Each call that acts, and each search with a login, reads the connection from its hosts,** one
   post-quantum opening a profile; with none of the hosts answering, the tools that act refuse, and
   search marks nothing.
-- **A connection folder is public:** anyone can see it exists and how many profiles it holds, never
-  which.
+- **A connection folder is public:** anyone can see it exists and how many profiles it holds, and
+  guess which by when it is written ([The connection](#the-connection)).
 - **Search tells the AI which results are the person's own:** `mine` names, by label, each result
   whose profile is one this login acts in.
 - **A code works more than once in its 60 seconds,** only for the AI app holding its PKCE verifier.

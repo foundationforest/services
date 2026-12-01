@@ -46,8 +46,9 @@ test('a review between two checked profiles, read from a host, counted once its 
   await post(host.url, [at(student, 'review/maths', { subject: tutor.key.address, score: '8.5', text: 'Patient and clear.', listing: offer })])
 
   const keys = [{ key: by.key, verifier: by.name, label: 'face check', confidence: 0.75 }]
-  // On its own schedule, a pass every second, as main.ts runs one every READ_SECONDS.
-  const i = await index({ hosts: [host.url], keys }, { port: 0, readSeconds: 1 })
+  // On its own schedule, a pass every second, as main.ts runs one every READ_SECONDS; the trust
+  // list's window set apart from the reports list's, so each list is seen giving its own.
+  const i = await index({ hosts: [host.url], keys, scoring: { trustProofDays: 20 } }, { port: 0, readSeconds: 1 })
   const get = async <T>(path: string) => {
     const res = await fetch(`${i.url}${path}`)
     return { status: res.status, body: (await res.json()) as T }
@@ -60,10 +61,14 @@ test('a review between two checked profiles, read from a host, counted once its 
     throw new Error(`the index served ${what} within a minute`)
   }
   // Both lists, signed at the first pass with no leaf; the student proves its reports, then copies
-  // its trust onto its market profile from the trust list.
-  await until('its reports list', '/v1/lists/reports', () => true)
+  // its trust onto its market profile from the trust list. Beside each list, what an app needs to
+  // keep its proofs counted: how many days old a signing a proof on it may name, and the seconds
+  // between passes.
+  type Served = { proofDays: number; readSeconds: number; leaves: unknown[] }
+  const reports = await until<Served>('its reports list', '/v1/lists/reports', () => true)
   await publishProfile(host.url, { ...personal, proofs: [...personal.proofs, await reportsProofOf(i, student.seed)] as never })
-  await until("the student's leaf in its trust list", '/v1/lists/trust', (t: { leaves: unknown[] }) => t.leaves.length === 1)
+  const trust = await until<Served>("the student's leaf in its trust list", '/v1/lists/trust', (t) => t.leaves.length === 1)
+  assert.deepEqual([reports.proofDays, reports.readSeconds, trust.proofDays, trust.readSeconds], [30, 1, 20, 1], 'each list its own window, and the seconds between passes')
   await publishProfile(host.url, { ...student, proofs: [...student.proofs, await trustProofOf(i, student.seed, 'lessons/student')] as never })
 
   type Profile = { checks: unknown[]; ratings: { value: number | null; count: number }; badge: number; trust: number | null; new: boolean; voice: number; listings: Array<{ listed: boolean }> }

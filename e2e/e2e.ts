@@ -1,7 +1,8 @@
 // The end-to-end test: Forest end to end. Two people from two seeds, a seller who offers and a
 // buyer who asks, in a market of the directory at MARKETS picked by its roles, never named (MARKET
 // below). Each one's device is the reference app (mcp/test/app.ts), unchanged: it holds
-// the seed and the stamp, keeps the Profiles folder, makes each profile with its verification, and
+// the seed and the stamp, keeps the Profiles folder, finds the person's profiles from the seed by the
+// markets' labels list, makes each profile with its verification, and
 // at the connect page makes the AI's connection folder, with an access key for the profile ticked,
 // and hands the MCP server the pointer to it. What it has no method for, the device does here with
 // the standard's pieces: the stamp and its gift asked for, the credits, the reports proofs and the
@@ -26,8 +27,9 @@
 //       wallet, the Profiles folder's balance;
 //    4. profiles: the stamp kept in the Profiles folder, each profile's folder funded from the wallet
 //       (a buy paid from its balance, its credits spent into the folder), and each profile, its
-//       profile entry with a verification made on the device, listed there too: the market profile,
-//       and the personal profile, label personal, in no market;
+//       profile entry with a verification made on the device: the market profile, and the personal
+//       profile, label personal, in no market. Making them writes nothing to the Profiles folder,
+//       which holds no label/ entry;
 //    5. logins: each AI logs in through the connect page, where the person ticks their market
 //       profile and their app makes the connection folder, funded from the wallet with one credit,
 //       lists an access key in the profile entry with every switch, writes its note and its access
@@ -52,8 +54,9 @@
 //   12. ended: the seller's app ends the connection; the MCP server refuses the AI's next call, 401;
 //       what the keys wrote still counts on the host and the index, and a new write by either is
 //       refused;
-//   13. a new device: from the seller's seed alone, the Profiles folder gives its two profiles and its
-//       stamp;
+//   13. a new device, for each person: from the seed alone, with the markets' labels list, it finds
+//       both profiles, each by asking the host for the folder its label gives, the stamp in the
+//       Profiles folder, and the buyer's connection (the seller's ended); finding writes nothing;
 //   14. addresses: no answer either AI received holds one of its own person's addresses;
 //   15. balances: what each folder's credits came to.
 // Then, passed or failed, what the end-to-end test started stops, and the run exits 0 or 1. What it
@@ -66,7 +69,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 
-import { type Body, b64u, encodeEntry, encodeInbox, entry, hex, proofsOf, readFolder, readInbox, verificationCheck, write } from '@foundationforest/folders'
+import { type Body, b64u, encodeEntry, encodeInbox, entry, hex, proofsOf, readAll, readFolder, readInbox, verificationCheck, write } from '@foundationforest/folders'
 import { lockCount, openLocked } from '@foundationforest/folders/locked'
 import { PERSONAL, loadMarkets } from '@foundationforest/markets'
 import { type PayAddresses, accessKey, checkBytes, mainKey, newSeed, openingHalf, payAddresses, pointOf, seedNumber, stampNumberOf, unpackSignature } from '@foundationforest/keys'
@@ -321,6 +324,11 @@ async function newestInbox(folder: string): Promise<number> {
   return Buffer.byteLength(encodeInbox(page.entries.at(-1)!.entry))
 }
 
+/** Every entry the host holds in the person's Profiles folder, by path and id, as any reader reads them. */
+async function profilesFolder(p: Person): Promise<Array<{ path: string; id: string }>> {
+  return (await readAll(services!.host, { profile: (await mainKey(p.seed, '')).address })).entries.map((c) => ({ path: c.entry.path, id: c.id }))
+}
+
 /** A folder's current profile entry's body, as any reader reads it from the host. */
 async function profileEntry(address: string): Promise<Body | null> {
   return (await readFolder([services!.host], address, Date.now())).current.get('profile')?.entry.body ?? null
@@ -409,19 +417,23 @@ async function main() {
 
   // 4. Profiles: the stamp kept in the Profiles folder, paid from its own balance, the wallet; the
   // profile's folder funded from the wallet; then the profile. Each app funds its AI's connection
-  // folder from the wallet too, as it makes it (pay).
+  // folder from the wallet too, as it makes it (pay). Making the profiles writes nothing to the
+  // Profiles folder: the host holds the same entries there before and after, and none under label/.
   for (const p of [seller, buyer]) {
-    p.app = new App({ seed: p.seed, hosts: [s.host], pay: (folder) => p.app!.fund(folder, 1) })
+    p.app = new App({ seed: p.seed, hosts: [s.host], labels: MARKETS.labels, pay: (folder) => p.app!.fund(folder, 1) })
     const wallet = (await mainKey(p.seed, '')).address
     await p.app.keep(p.stamp!)
+    const kept = await profilesFolder(p)
     const before = await held(wallet)
     await p.app.fund(p.address, PROFILE_CREDITS)
     assert.deepEqual([await held(wallet), await held(p.address)], [before - PROFILE_CREDITS * CREDIT, PROFILE_CREDITS * CREDIT], 'funded from the wallet: a buy paid from its balance, its credits spent into the profile’s folder')
     const made = await profile(p, p.label)
     await p.app.fund(p.personal, PERSONAL_CREDITS)
     await profile(p, PERSONAL)
-    say(`${p.role}: its profile on the host, ${made}, with a verification and pay { solana, evm }, and its personal profile, ${p.personal}, listed in its Profiles folder ${wallet}, funded from its wallet with ${PROFILE_CREDITS} and ${PERSONAL_CREDITS} credits, each a buy paid from its balance`)
+    assert.deepEqual(await profilesFolder(p), kept, 'making both profiles wrote nothing to the Profiles folder')
+    say(`${p.role}: its profile on the host, ${made}, with a verification and pay { solana, evm }, and its personal profile, ${p.personal}, funded from its wallet with ${PROFILE_CREDITS} and ${PERSONAL_CREDITS} credits, each a buy paid from its balance; its Profiles folder ${wallet} holds the same ${kept.length} entries as before them, its profile entry and its stamp`)
   }
+  for (const p of [seller, buyer]) assert.deepEqual((await profilesFolder(p)).filter((e) => e.path.startsWith('label/')), [], `no entry under label/ in the ${p.role}'s Profiles folder`)
 
   // 5. Logins: each AI acts in its person's profile, with every switch.
   for (const p of [seller, buyer]) await logInAs(p)
@@ -594,7 +606,7 @@ async function main() {
   // 10. A vouch: the seller's app, finding the connection from the seed alone, adds its personal
   // profile to it, with every switch: one access key more, its note, its access entry. With no new
   // login, the seller's AI acts as both, and vouches for the buyer's personal profile as personal.
-  await new App({ seed: seller.seed, hosts: [s.host] }).addToConnection(seller.connection!, PERSONAL)
+  await new App({ seed: seller.seed, hosts: [s.host], labels: MARKETS.labels }).addToConnection(seller.connection!, PERSONAL)
   assert.deepEqual((await seller.ai!.call('list_my_profiles')).profiles.map((x: { label: string; can: string[] }) => ({ label: x.label, can: x.can })), [PERSONAL, seller.label].sort().map((label) => ({ label, can: SWITCHES })), 'with no new login, both, by their labels')
   const personalKey = (await seller.app!.keys(PERSONAL)).at(-1)!.key
   const vouch = await seller.ai!.call('write_review', { label: PERSONAL, kind: 'vouch', subject: buyer.personal, fields: { text: 'I know them: real and honest. A test vouch.' } })
@@ -670,13 +682,22 @@ async function main() {
   })
   say(`ended: the seller's app ended its AI's connection; the MCP server answered its next call 401 (${why.split('error_description=')[1]}); the listing and the vouch its keys wrote still count, on the host and at the index, and the host refused a new entry by either key`)
 
-  // 13. A new device: the seller's seed alone gives its Profiles folder, its two profiles and its stamp.
-  const device = await App.find(seller.seed, [s.host])
-  assert.deepEqual(device.labels, [PERSONAL, seller.label].sort(), 'both its profiles')
-  for (const label of device.labels) assert.ok(await profileEntry((await mainKey(seller.seed, label)).address), `${label}'s folder, on the host`)
-  assert.equal(device.stamps.length, 1)
-  assert.equal(stampFromJson(JSON.parse(device.stamps[0]!)).signature.S, seller.stamp!.signature.S, 'its stamp, the one signed')
-  say(`a new device found ${device.labels.join(' and ')}, and the stamp, from the seller's seed alone`)
+  // 13. A new device, for each person: from the seed alone, with the markets' labels list, it finds
+  // both profiles, each by asking the host for the folder its label gives, the stamp in the Profiles
+  // folder, and the connection: the buyer's, as the seller's ended. Finding writes nothing: the
+  // host's feed takes nothing new.
+  const feed = (await readAll(s.host)).cursor
+  for (const p of [seller, buyer]) {
+    const device = await App.find(p.seed, [s.host], MARKETS.labels)
+    assert.deepEqual(device.labels, [PERSONAL, p.label].sort(), `both the ${p.role}'s profiles, the personal one included`)
+    for (const label of device.labels) assert.ok(await profileEntry((await mainKey(p.seed, label)).address), `${label}'s folder, on the host`)
+    assert.equal(device.stamps.length, 1)
+    assert.equal(stampFromJson(JSON.parse(device.stamps[0]!)).signature.S, p.stamp!.signature.S, 'its stamp, the one signed')
+    const connections = await new App({ seed: p.seed, hosts: [s.host], labels: MARKETS.labels }).connections()
+    assert.deepEqual(connections.map((c) => c.address), p === buyer ? [buyer.connection] : [], p === buyer ? 'the buyer’s connection' : 'none: the seller’s ended')
+    say(`a new device found the ${p.role}'s ${device.labels.join(' and ')}, the stamp, and ${connections.length ? `its connection ${connections[0]!.address}` : 'no connection, as it ended'}, from the seed alone, asking the host for the ${MARKETS.labels.length} folders the markets' labels give`)
+  }
+  assert.equal((await readAll(s.host)).cursor, feed, 'finding wrote nothing: the host took nothing new')
 
   // 14. No answer either AI received holds one of its own person's addresses: each profile's, the
   // personal profile's included, each pay address, the Profiles folder's, and their connection

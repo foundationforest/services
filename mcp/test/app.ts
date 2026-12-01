@@ -3,12 +3,14 @@
 // and the stamps it was given, and:
 //
 // - keeps the person's Profiles folder (folders/README.md, The Profiles folder), the empty label's:
-//   its profile entry, which holds only its hosts; a `label/<id>` entry for each profile it makes
-//   and a `stamp/<id>` entry for each stamp it keeps, each at a random id, locked to the folder's own
-//   public encryption key alone;
+//   its profile entry, which holds only its hosts, and a `stamp/<id>` entry for each stamp it keeps,
+//   at a random id, locked to the folder's own public encryption key alone. It writes nothing there
+//   for a profile;
 // - keeps the wallet, the Profiles folder's balance at each host, where gifts and buys land, and
 //   funds a folder from it (`fund`): a buy paid from the wallet with the Profiles folder's main key,
-//   its credits spent into that folder. The credits say nothing about who paid for them;
+//   its credits spent into that folder at once. The credits say nothing about who paid for them, but
+//   a balance is open to anyone, so the wallet falling as the new folder's balance rises ties that
+//   folder to the wallet;
 // - makes a profile: its profile entry with its market and role, or its label alone for a label with
 //   no slash, the personal profile's, its hosts, its main key's public
 //   encryption key (so it takes inbox entries), both pay addresses, a verification made on the
@@ -24,13 +26,15 @@
 //   /open-key. Then it hands back the pointer to the folder, locked to that public encryption key
 //   alone;
 // - adds a profile to a connection, and ends one, each found from the seed alone, by opening the
-//   notes of every profile its Profiles folder lists;
+//   notes of every profile of the person's it finds;
 // - ends an access key: lists it in its profile entry with `until`, that profile entry's own time,
 //   and no public encryption key, so what it wrote by then still counts and nothing more it signs
 //   does; and deletes its entry in the connection its note names, and its note, each found by
 //   opening them;
-// - on a new device, finds the person's profiles and stamps from the seed alone, by opening every
-//   entry its Profiles folder holds.
+// - on a new device, finds the person's profiles from the seed alone: for each label of the markets'
+//   labels list, `personal` among them, the seed gives that profile's address, and a host that holds
+//   its profile entry says it is one; then their stamps, by opening the Profiles folder's. Finding
+//   writes nothing. A `label/<id>` entry an app wrote there before is never read.
 //
 // It signs with each profile's main key, the Profiles folder's, and the connection folder's own, and
 // writes straight to their hosts. It keeps nothing but the stamps, in memory.
@@ -82,14 +86,17 @@ async function wrote(hosts: string[], entries: Parameters<typeof write>[1]): Pro
 export class App {
   private readonly seed: Uint8Array
   private readonly hosts: string[]
+  /** The markets' labels list, every label there has ever been, `personal` among them: the labels it looks for the person's profiles under. */
+  private readonly labels: string[]
   /** What pays for a connection folder's first write, at its hosts, before it, where a host charges: the device's choice; the main way is `fund` from the wallet. */
   private readonly pay: ((folder: string) => Promise<unknown>) | undefined
   /** The stamps this device holds, each naming its verifier. */
   private readonly stamps: SignedStamp[] = []
 
-  constructor(options: { seed: Uint8Array; hosts: string[]; pay?: (folder: string) => Promise<unknown> }) {
+  constructor(options: { seed: Uint8Array; hosts: string[]; labels: string[]; pay?: (folder: string) => Promise<unknown> }) {
     this.seed = options.seed
     this.hosts = options.hosts
+    this.labels = options.labels
     this.pay = options.pay
   }
 
@@ -133,9 +140,10 @@ export class App {
   }
 
   /**
-   * A new profile, `<market>/<role>` or `personal`, listed in the Profiles folder: its profile entry
-   * with its market and role, or its label, and its hosts, its public encryption key, both pay
-   * addresses, a verification for each stamp this device keeps, then `proofs`. Gives back its address.
+   * A new profile, `<market>/<role>` or `personal`: its profile entry with its market and role, or
+   * its label, and its hosts, its public encryption key, both pay addresses, a verification for each
+   * stamp this device keeps, then `proofs`. It writes its own folder alone, nothing in the Profiles
+   * folder. Gives back its address.
    */
   async addProfile(label: string, more: { proofs?: Body[] } = {}): Promise<string> {
     const [market, role] = label.split('/')
@@ -154,7 +162,6 @@ export class App {
       ...(proofs.length > 0 && { proofs }),
     }
     await wrote(this.hosts, [entry(main, 'profile', body, Date.now())])
-    await this.inProfiles('label', { label, time: Date.now() })
     return main.address
   }
 
@@ -233,13 +240,14 @@ export class App {
   }
 
   /**
-   * Every connection the person's notes name, found from the seed alone: the labels in the Profiles
-   * folder, each profile's notes opened with its main key, and each connection folder they name,
-   * its entries opened with its own key. An ended one, whose connection entry is gone, is left out.
+   * Every connection the person's notes name, found from the seed alone: the person's profiles, found
+   * by their labels, each profile's notes opened with its main key, and each connection folder they
+   * name, its entries opened with its own key. An ended one, whose connection entry is gone, is left
+   * out.
    */
   async connections(): Promise<Found[]> {
     const named = new Map<string, { key: AccessKey; connector: string }>()
-    for (const label of (await App.find(this.seed, this.hosts)).labels) {
+    for (const label of await App.profiles(this.seed, this.hosts, this.labels)) {
       const { main, view } = await this.folder(label)
       for (const n of await opened(view, 'key', (await openingHalf(main.secret)).identity)) {
         if (typeof n.body.connection !== 'string') continue
@@ -304,13 +312,22 @@ export class App {
     await wrote(view.hosts, [entry(main, note.path, null, nextTime(Date.now(), view, note.path))])
   }
 
-  /** A new device: from the seed alone, the labels of the person's profiles and the stamps they hold, from the Profiles folder on `hosts`. */
-  static async find(seed: Uint8Array, hosts: string[]): Promise<{ labels: string[]; stamps: string[] }> {
+  /**
+   * The labels of the person's profiles on `hosts`, found from the seed: for each of `labels`, the
+   * markets' list, the seed gives that profile's address, and a host that holds its profile entry
+   * says it is one. Asked all at once; it writes nothing.
+   */
+  static async profiles(seed: Uint8Array, hosts: string[], labels: string[]): Promise<string[]> {
+    const held = await Promise.all(labels.map(async (label) => (await readFolder(hosts, (await mainKey(seed, label)).address, Date.now())).current.has('profile')))
+    return labels.filter((_, i) => held[i]).sort()
+  }
+
+  /** A new device: from the seed alone, the labels of the person's profiles on `hosts`, found under `labels`, the markets' list, and the stamps the Profiles folder there holds. */
+  static async find(seed: Uint8Array, hosts: string[], labels: string[]): Promise<{ labels: string[]; stamps: string[] }> {
     const key = await mainKey(seed, '')
     const view = await readFolder(hosts, key.address, Date.now())
     const { identity } = await openingHalf(key.secret)
-    const labels = (await opened(view, 'label', identity)).map((e) => e.body.label).filter((l): l is string => typeof l === 'string')
     const stamps = (await opened(view, 'stamp', identity)).map((e) => e.body.stamp).filter((s): s is string => typeof s === 'string')
-    return { labels: labels.sort(), stamps }
+    return { labels: await App.profiles(seed, hosts, labels), stamps }
   }
 }

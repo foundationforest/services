@@ -32,7 +32,7 @@ import { WORD } from '../src/forest.ts'
 import { serve } from '../src/server.ts'
 import { HOW, MAX_INSTRUCTIONS, instructionsFor } from '../src/tools.ts'
 import { App } from './app.ts'
-import { LESSONS, MARKETS, SKILL, type World, aiApp, lesson, logIn, world } from './setup.ts'
+import { LABELS, LESSONS, MARKETS, SKILL, type World, aiApp, lesson, logIn, world } from './setup.ts'
 
 /** The tests' own markets, as this copy reads them. */
 const markets = loadMarkets(MARKETS)
@@ -339,7 +339,7 @@ describe('acting for the person', () => {
     const device = App
     const folder = (await w.app.connections())[0]!
     await w.app.addProfile('knitting/knitter')
-    await new device({ seed: w.seed, hosts: [w.host] }).addToConnection(folder.address, 'knitting/knitter')
+    await new device({ seed: w.seed, hosts: [w.host], labels: LABELS }).addToConnection(folder.address, 'knitting/knitter')
     const tutor = w.own[TUTOR]!
     w.said[`/profiles/${tutor}.json`] = { index: 'stand-in', address: tutor, profile: { market: 'lessons', role: 'tutor' }, ratings: { value: 8.5, count: 3 }, badge: 75, trust: 60, new: false, voice: 45, statement: '{}', signature: 's', listings: [], reviews: { received: [], given: [] } }
     try {

@@ -385,9 +385,14 @@ on a clock the tests move, against a stand-in Resend; and this README's own code
 - **A reader that refuses redirects cannot read a file from the bucket:** each read is one.
 - **Anyone can list any inbox:** whom each entry is for, when it came and its size, never who wrote
   it or what it says.
+- **Anyone can see when each folder is written:** the feed gives every folder's entries in the order
+  this host took them, and each entry carries its own `time`.
 - **This host sees which folder paid for an inbox entry** as it takes it, and keeps nothing of it;
   readers and indexes still see no sender.
 - **A folder's balance is public** to anyone who knows its address.
+- **A buy paid from a wallet and spent into a new folder at once ties that folder to the wallet:**
+  with balances open to anyone, the wallet falls just as the new folder's balance rises, so every
+  folder an app funds this way, each of a person's profiles among them, is tied to the same wallet.
 - **A credit names nobody, so it is a bearer credit:** whoever holds its bytes can spend it.
 - **One key for everyone, as far as the app can tell:** a host could give one person a key of their
   own, and blinding holds only for a real RSA key. An app can compare keys with others; this code

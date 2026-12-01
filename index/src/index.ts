@@ -79,7 +79,7 @@ export async function startIndex(o: Options): Promise<Index> {
   if (store.rebuilt) log('the stored data had an older shape, so it was rebuilt, keeping when each proof was first seen and its lists\' signings; the first pass reads the hosts again')
   const ctx = { store, lists, markets, key, log }
   const places = placesAt(o.placesFile ?? null)
-  const pages = web({ store, lists, markets, self: key.address, places }, o.publicUrl.replace(/\/+$/, ''), ROOT)
+  const pages = web({ store, lists, markets, self: key.address, places, readSeconds: o.readSeconds }, o.publicUrl.replace(/\/+$/, ''), ROOT)
 
   let before: number | null = null
   let running: Promise<void> = Promise.resolve()

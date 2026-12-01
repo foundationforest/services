@@ -18,13 +18,13 @@ import { copyFileSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { type Body, b64u, entry, liveContent, readFolder, write } from '@foundationforest/folders'
+import { type Body, b64u, entry, liveContent, readAll, readFolder, write } from '@foundationforest/folders'
 import { lock, lockCount, openLocked } from '@foundationforest/folders/locked'
 import { accessKey, mainKey, newAccessKey, openingHalf } from '@foundationforest/keys'
 import { MAX_ACCESS, MAX_POINTER } from '../src/connection.ts'
 import { serve } from '../src/server.ts'
 import { App } from './app.ts'
-import { AiApp, CHOICE, MARKETS, REDIRECT, type World, aiApp, browse, clientFetch, logIn, world } from './setup.ts'
+import { AiApp, CHOICE, LABELS, MARKETS, REDIRECT, type World, aiApp, browse, clientFetch, logIn, world } from './setup.ts'
 
 type Result = { isError?: boolean; content: Array<{ text: string }> }
 const text = (r: unknown) => (r as Result).content[0]!.text
@@ -225,12 +225,22 @@ describe('the login, end to end', () => {
   })
 })
 
+describe('a new device', () => {
+  test("finds the person's profiles from the seed and the markets' labels, and writes nothing; the Profiles folder holds nothing for them", async () => {
+    const profiles = (await mainKey(w.seed, '')).address
+    assert.deepEqual((await readAll(w.host, { profile: profiles })).entries, [], 'making three profiles wrote nothing to the Profiles folder')
+    const before = (await readAll(w.host)).cursor
+    assert.deepEqual(await App.find(w.seed, [w.host], LABELS), { labels: Object.keys(w.own).sort(), stamps: [] }, 'each profile, by its label, and no stamp, as none was kept')
+    assert.equal((await readAll(w.host)).cursor, before, 'the host took nothing new')
+  })
+})
+
 describe('a connection, changed with no new login', () => {
   test('a profile added from another device, from the seed alone, then one removed', async () => {
     const c = await aiApp(w.mcp.origin)
     await logIn(c)
     const folder = await connectionOf(TUTOR)
-    const device = new App({ seed: w.seed, hosts: [w.host] })
+    const device = new App({ seed: w.seed, hosts: [w.host], labels: LABELS })
     assert.ok((await device.connections()).some((x) => x.address === folder.address), 'a new device finds it from the seed')
     await device.addToConnection(folder.address, SELLER)
     assert.equal((await entriesOf(folder, 'access')).length, 3, 'one access entry more')
@@ -257,7 +267,7 @@ describe('a connection, changed with no new login', () => {
     const folder = await connectionOf(TUTOR)
     const keys = [(await w.app.keys(TUTOR)).at(-1)!.key, (await w.app.keys(STUDENT)).at(-1)!.key]
     const token = c.app.tokens()!.access_token
-    await new App({ seed: w.seed, hosts: [w.host] }).endConnection(folder.address)
+    await new App({ seed: w.seed, hosts: [w.host], labels: LABELS }).endConnection(folder.address)
     assert.deepEqual(await entriesOf(folder, 'connection'), [], 'its connection entry deleted')
     assert.deepEqual(await entriesOf(folder, 'access'), [], 'and every access entry')
     for (const label of [TUTOR, STUDENT]) {
