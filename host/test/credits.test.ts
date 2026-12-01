@@ -6,7 +6,9 @@
 // at once, and not at all when the bucket does not take it; an inbox entry paid by its sender's
 // folder, by its bytes, signed over its id by the folder's main key or an access key listed with
 // message, and paid once; a buy paid by a ticket, or from a folder's balance by its main key or an
-// access key listed with message, and paid once; the credit key made at the first start; and one
+// access key listed with message, and paid once; a balance read only with such a key, signed here
+// near its time, and told by no spend and no refusal of an entry or a file; the credit key made at
+// the first start; and one
 // end to end, a folder, an entry and a file, read back. The host API's own tests are plug.test.ts
 // and its neighbours, and the standard's host check is check.test.ts.
 
@@ -20,8 +22,8 @@ import { mainKey, newAccessKey, newSeed, openingHalf } from '@foundationforest/k
 import { type Body, LOCKED_FILE_TYPE, type Payment, type SignedEntry, base58, encodeEntry, encodeInbox, entry, fetchFile, fileOf, leave, readFolder, upload, write } from '@foundationforest/folders'
 import { inboxEntry, lock, lockFile } from '@foundationforest/folders/locked'
 
-import { balancePayment, inboxPayment } from '../client/client.ts'
-import { DIRECTORY_PATH, MILLIONTHS } from '../src/credits.ts'
+import { balanceAt, balancePayment, balanceRead, inboxPayment } from '../client/client.ts'
+import { BALANCE_PATH, DIRECTORY_PATH, MILLIONTHS } from '../src/credits.ts'
 import { type RunningHost, readConfig, startHost } from '../src/host.ts'
 import { buy, collect, keyOf, spend, sponsor } from './buyer.ts'
 import { freePort } from './helpers.ts'
@@ -145,7 +147,7 @@ test('a write is refused with no balance, joining too; leaving and taking your o
     const now = Date.now()
     const join = (await results(running, [entry(me, 'profile', profileOf(running), now)]))[0]!
     assert.deepEqual([join.ok, join.error], [false, 'refused'], 'joining costs a write')
-    assert.match(join.message!, /costs 1 credit, and the folder holds 0 here/)
+    assert.equal(join.message, `this write costs 1 credit, more than the folder holds here; credits are sold at ${DIRECTORY_PATH}`, 'its price, and nothing of the balance: anyone holding the entry can send it')
     const refused = (await results(running, [entry(me, 'listing/maths', { text: 'maths' }, now)]))[0]!
     assert.deepEqual([refused.ok, refused.error], [false, 'refused'])
 
@@ -189,7 +191,7 @@ test('a file is paid by a folder whose current entry names it: the newest naming
     assert.ok((await results(running, [naming(broke, 'clip/1', clip, 'video/mp4', now)]))[0]!.ok)
     const short = await put(running, clip, 'video/mp4')
     assert.deepEqual([short.ok, short.error], [false, 'refused'], 'none of the folders naming it can pay')
-    assert.match(short.message!, /costs 1 credit, and the folder holds 0 here/)
+    assert.equal(short.message, `this write costs 1 credit, more than the folder holds here; credits are sold at ${DIRECTORY_PATH}`, 'its price, and nothing of the balance: anyone holding the bytes can upload them')
   } finally {
     await running.close()
   }
@@ -294,7 +296,7 @@ test('an inbox entry is paid by its sender’s folder, by its bytes: signed over
     assert.equal(spent(), [two, three].reduce((sum, e) => sum + running.credits.entryPrice(Buffer.byteLength(encodeInbox(e))), 0))
 
     const short = said(await left([await letter('four')], by(poor)))[0]!
-    assert.match(short, /^refused: this inbox entry costs 0\.0[0-9]+ credits, and the folder holds 0 here/, 'a folder that holds too little: the price and the balance')
+    assert.match(short, /^refused: this inbox entry costs 0\.0[0-9]+ credits, and the folder holds 0 here/, 'a folder that holds too little: the price and the balance, to a request its key signed')
   } finally {
     await running.close()
   }
@@ -319,7 +321,7 @@ test('a ticket is collected, once, and only from a sponsor this host lists', asy
     const me = await folder()
     const credits = await b.finish(first.body)
     assert.equal(credits.length, 3)
-    assert.deepEqual(await spend(running.url, me.address, credits), { status: 200, body: { folder: me.address, credits: 3 } })
+    assert.deepEqual(await spend(running.url, me.address, credits), { status: 200, body: { added: 3 } })
     assert.equal((await spend(running.url, me.address, credits)).status, 409, 'a credit is spent once')
   } finally {
     await running.close()
@@ -356,8 +358,59 @@ test('a buy paid from a folder’s balance: by its main key or an access key its
     assert.equal((await paidBy({ profile: me.address, key: other }, 1)).got.status, 402, 'nor another folder’s main key')
     const poor = await paidBy(me, 1)
     assert.equal(poor.got.status, 402, 'nor more than the folder holds')
-    assert.match(JSON.parse(Buffer.from(poor.got.body).toString()).detail, /this buy costs 1 credit, and the folder holds 0\.997 here/)
+    assert.match(JSON.parse(Buffer.from(poor.got.body).toString()).detail, /this buy costs 1 credit, and the folder holds 0\.997 here/, 'the price and the balance, to a request its key signed')
     assert.equal(balance(running, me.address), 0.997)
+  } finally {
+    await running.close()
+  }
+})
+
+test('a balance is read only with a key of its folder: its main key or an access key listed with message, signed here, within ten minutes of its time', async () => {
+  // Its host names itself, port and all: a read signs the host's origin, as a payment does.
+  const port = await freePort()
+  const running = await start({ PUBLIC_ORIGIN: `http://127.0.0.1:${port}`, PORT: String(port) })
+  try {
+    const [me, other] = [await folder(), await folder()]
+    const [messages, writes, ended] = [await newAccessKey(), await newAccessKey(), await newAccessKey()]
+    await fund(running, me.address, 3, running.url)
+    const now = Date.now()
+    const keys: Body[] = [{ key: messages.address, can: ['message'] }, { key: writes.address, can: ['write'] }, { key: ended.address, can: ['message'], until: now }]
+    assert.ok((await results(running, [entry(me, 'profile', profileOf(running, { keys }), now)]))[0]!.ok)
+    const held = balance(running, me.address)
+    assert.ok(held > 2 && held < 3)
+    const asked = async (body: unknown) => {
+      const res = await fetch(`${running.url}${BALANCE_PATH}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> }
+    }
+
+    assert.deepEqual(await asked(balanceRead(running.url, me)), { status: 200, body: { folder: me.address, credits: held } }, 'its main key')
+    assert.equal(await balanceAt(running.url, me), held, 'read by the credits client')
+    assert.equal(await balanceAt(running.url, { profile: me.address, key: messages }), held, 'an access key listed with message')
+
+    const MINUTE = 60_000
+    const signed = balanceRead(running.url, me)
+    const refused: [unknown, number, string][] = [
+      [{ folder: me.address }, 400, 'no signature'],
+      [{ ...signed, sig: balanceRead(running.url, other).sig }, 403, 'a signature by a key it does not name'],
+      [{ ...signed, folder: other.address }, 403, 'its signature, for another folder'],
+      [balanceRead(running.url, { profile: me.address, key: other }), 403, 'another folder’s main key'],
+      [balanceRead(running.url, { profile: me.address, key: writes }), 403, 'an access key listed with write only'],
+      [balanceRead(running.url, { profile: me.address, key: ended }), 403, 'an access key that ended'],
+      [balanceRead(running.url, me, Date.now() - 11 * MINUTE), 403, 'signed eleven minutes ago'],
+      [balanceRead(running.url, me, Date.now() + 11 * MINUTE), 403, 'dated eleven minutes ahead'],
+      [balanceRead('http://127.0.0.1:1', me), 403, 'signed for another host'],
+    ]
+    for (const [body, status, what] of refused) {
+      const got = await asked(body)
+      assert.deepEqual([got.status, got.body.error], [status, status === 400 ? 'bad_request' : 'not_signed'], what)
+      assert.ok(!('credits' in got.body) && !String(got.body.detail ?? '').match(/[0-9]/), `${what}: nothing of the balance`)
+    }
+    assert.equal((await fetch(`${running.url}${BALANCE_PATH}/${me.address}`)).status, 404, 'the folder in a path reads nothing')
+    assert.equal((await fetch(`${running.url}${BALANCE_PATH}`)).status, 405, 'nor a GET')
+
+    const spent = await spend(running.url, me.address, await credits(running, 1, running.url))
+    assert.deepEqual(spent, { status: 200, body: { added: 1 } }, 'spending into a folder one holds no key of answers nothing of its balance')
+    assert.equal(await balanceAt(running.url, me), held + 1)
   } finally {
     await running.close()
   }

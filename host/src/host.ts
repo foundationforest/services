@@ -268,10 +268,13 @@ async function readBytes(req: IncomingMessage, max = MAX_CREDIT_BODY): Promise<U
   return new Uint8Array(Buffer.concat(chunks))
 }
 
-/** The credit routes (credits.ts); false for any other path, which goes to the host API. */
+/**
+ * The credit routes (credits.ts); false for any other path, which goes to the host API. A balance
+ * is read with a POST, the folder in its body, never in a path, which front doors log.
+ */
 function creditRoute(credits: Credits, path: string, req: IncomingMessage, res: ServerResponse): boolean {
-  const routes = [DIRECTORY_PATH, BUY_PATH, SPEND_PATH]
-  if (!routes.includes(path) && !path.startsWith(BALANCE_PATH)) return false
+  const routes = [DIRECTORY_PATH, BUY_PATH, SPEND_PATH, BALANCE_PATH]
+  if (!routes.includes(path)) return false
   if (req.method === 'OPTIONS') {
     req.resume()
     res.writeHead(204, { ...CORS, 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': `content-type, ${PAYMENT_HEADER}`, 'access-control-max-age': '86400' }).end()
@@ -282,12 +285,7 @@ function creditRoute(credits: Credits, path: string, req: IncomingMessage, res: 
     send(res, { status: 200, body: credits.directory(), type: 'application/private-token-issuer-directory' })
     return true
   }
-  if (req.method === 'GET' && path.startsWith(BALANCE_PATH)) {
-    req.resume()
-    send(res, credits.balanceOf(path.slice(BALANCE_PATH.length)))
-    return true
-  }
-  if (req.method !== 'POST' || (path !== BUY_PATH && path !== SPEND_PATH)) {
+  if (req.method !== 'POST' || path === DIRECTORY_PATH) {
     req.resume()
     send(res, refuse('method', 405))
     return true
@@ -296,13 +294,7 @@ function creditRoute(credits: Credits, path: string, req: IncomingMessage, res: 
     .then(async (bytes) => {
       if (!bytes) return send(res, refuse('too_big', 413))
       if (path === BUY_PATH) return send(res, await credits.seller.collect(bytes, req.headers[PAYMENT_HEADER] as string | undefined))
-      let body: unknown
-      try {
-        body = JSON.parse(Buffer.from(bytes).toString('utf8'))
-      } catch {
-        body = undefined
-      }
-      send(res, await credits.spend(body))
+      send(res, path === BALANCE_PATH ? credits.balanceFor(jsonOf(bytes)) : await credits.spend(jsonOf(bytes)))
     })
     .catch((err: unknown) => {
       // A request dropped while it arrived gets no 500, so it logs none.

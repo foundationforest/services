@@ -1,7 +1,8 @@
 // The host's credits, what a credit is: its id, and the check the host makes when one is spent into
 // a folder's balance; and a buy's price. The wire format (the challenge, a buy's reference, what a
-// sponsor's ticket and a folder's balance payment sign, for a buy or an inbox entry) is the buyer's
-// side's, read from ../client/client.ts, so the two never differ. See README.md, "Credits".
+// sponsor's ticket and a folder's balance payment sign, for a buy or an inbox entry, and what a
+// folder's key signs to read its balance) is the buyer's side's, read from ../client/client.ts, so
+// the two never differ. See README.md, "Credits".
 //
 // A credit is a Privacy Pass credit of type 2 (RFC 9578): an RSA signature the host made blind, over
 // a nonce only the buyer's app knows, so when it comes back to be spent the host sees a good
@@ -12,7 +13,7 @@ import { Token, publicVerif } from '@cloudflare/privacypass-ts'
 
 import { CREDIT_TYPE, challengeOf, creditBytes, importKey } from '../client/client.ts'
 
-export { BUY_TYPE, CREDIT_BYTES, CREDIT_TYPE, DIRECTORY_PATH, PAYMENT_HEADER, SPEND_PATH, balanceMessage, challengeOf, inboxMessage, referenceOf, ticketMessage } from '../client/client.ts'
+export { BALANCE_PATH, BUY_TYPE, CREDIT_BYTES, CREDIT_TYPE, DIRECTORY_PATH, PAYMENT_HEADER, SPEND_PATH, balanceMessage, balanceReadMessage, challengeOf, inboxMessage, referenceOf, ticketMessage } from '../client/client.ts'
 
 const { BLIND_RSA, BlindRSAMode } = publicVerif
 

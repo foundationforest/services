@@ -144,6 +144,17 @@ for any buy, so such a key can spend the whole balance. Credits move between
 folders only as blind credits and are never refunded; each is a cent of writes here, and nothing
 anywhere else.
 
+**Who reads a balance:** only the keys that may pay a buy from it, the folder's main key and an
+access key its profile entry here lists with `message` and no `until`, since a balance anyone could
+read would show a wallet falling just as a new folder's balance rises, and tie the two. The app
+sends `{ folder, key, time, sig }` to `POST /credits/balance`: `time` in milliseconds since 1970,
+and `sig` the key's signature over `forest balance\n<origin>\n<folder>\n<time>`. The host
+answers `{ folder, credits }` only within ten minutes of `time`, either way (the standard's
+allowance for a clock ahead), so a copy of one read stops working then. No other answer gives a balance to anyone
+without such a key: a spend says how many credits it added; a refusal for want of credits gives what
+the folder holds only to a request its key signed, a buy or an inbox entry, and the price alone for
+an entry or a file, which anyone holding them can send.
+
 **What a write costs:** what it stores, counted as at least 1,000 bytes, rounded up to a millionth:
 an entry's or an inbox entry's canonical text at `ENTRY_PER_KB`, on the disk; a file's bytes at
 `FILE_PER_KB`, in the bucket. An entry pays from its own folder, an inbox entry from its sender's
@@ -232,8 +243,8 @@ Unsubscribe (RFC 8058).
 | `GET /v1/files/<sha256>` | The bytes, with their type; from a bucket, `302` to a link to them there | |
 | `GET /.well-known/private-token-issuer-directory` | [Its directory](#credits) | |
 | `POST /credits/buy` | A buy's bytes, as `application/private-token-generic-batch-request`, with `Forest-Payment`, a ticket or a balance; answers its blind signatures | `not_a_buy`, `too_many` (over `MAX_BUY`), `bad_payment`, `not_paid` (402, with what to pay) |
-| `POST /credits/spend` | `{ folder, credits }`, 1 to 100 credits in base64url, all into that folder or none; answers `{ folder, credits }`, the balance, up to six decimals | `bad_request`, `credit` (402: one does not hold, or twice), `spent` (409) |
-| `GET /credits/balance/<folder>` | `{ folder, credits }` | `bad_request` |
+| `POST /credits/spend` | `{ folder, credits }`, 1 to 100 credits in base64url, all into that folder or none; answers `{ added }`, how many it added | `bad_request`, `credit` (402: one does not hold, or twice), `spent` (409) |
+| `POST /credits/balance` | `{ folder, key, time, sig }`, signed by one of the folder's keys ([Who reads a balance](#credits)); answers `{ folder, credits }`, the balance, up to six decimals | `bad_request`, `not_signed` (403: not a key that may pay a buy from it, not signed here, or its time over ten minutes from the host's clock) |
 | `POST /email` | `{ email, timeZone, profiles: [{ profile, sig }] }`: emails a code to the email address; answers `{ id }` | `bad_request`, `not_signed` (a profile's main key did not sign it for this email address here), `not_here` (no folder here with a market and a role), `too_soon` (429: past the limits on codes), `not_sent` (502: Resend did not take it) |
 | `POST /email/confirm` | `{ id, code }`: turns it on; answers `{ id }` | `bad_request`, `code` (wrong, or expired) |
 | `POST /email/<id>` | `{ timeZone, profiles }`, listed as for `POST /email`: changes them, with no code; answers `{ id }` | `unknown` (404), `bad_request`, `not_signed`, `not_here` |
@@ -295,9 +306,10 @@ Every number is set in this directory: `src/host.ts` (`choice`), `src/plug.ts` (
   wrong ones delete it; codes go to one email address at most once a **minute** and **5** times a
   day, and **100** an hour from the whole host. At most **50** profiles an email address. When
   Resend answers 429, it asks again up to **3** times.
-- **Public:** every entry here (a locked one as an envelope), every file, any folder's balance, the
-  directory. **Secret:** the credit key, the bucket's key and Resend's key. **Kept, not published:**
-  what `credits/credits.sqlite` and `email/email.sqlite` hold.
+- **Public:** every entry here (a locked one as an envelope), every file, the directory. **Seen by
+  this host alone:** every folder's balance, and every buy and spend; it answers a balance only to
+  its folder's keys. **Secret:** the credit key, the bucket's key and Resend's key. **Kept, not
+  published:** what `credits/credits.sqlite` and `email/email.sqlite` hold.
 - **Where:** Railway, one replica of `deploy/Dockerfile` built from the repo root, the data
   directory on its volume, files in a Railway bucket (`FILES=s3`).
 
@@ -389,10 +401,11 @@ on a clock the tests move, against a stand-in Resend; and this README's own code
   this host took them, and each entry carries its own `time`.
 - **This host sees which folder paid for an inbox entry** as it takes it, and keeps nothing of it;
   readers and indexes still see no sender.
-- **A folder's balance is public** to anyone who knows its address.
-- **A buy paid from a wallet and spent into a new folder at once ties that folder to the wallet:**
-  with balances open to anyone, the wallet falls just as the new folder's balance rises, so every
-  folder an app funds this way, each of a person's profiles among them, is tied to the same wallet.
+- **Only this host can see a wallet fund a folder:** it sees the wallet fall just as the new
+  folder's balance rises, so it can tie every folder an app funds this way to the same wallet.
+- **A copy of a balance read reads the balance** until ten minutes after its time.
+- **Anyone holding an entry, or bytes an entry names, that are not here yet can send them:** they
+  are paid as any write, and the answer shows whether the folder held the price.
 - **A credit names nobody, so it is a bearer credit:** whoever holds its bytes can spend it.
 - **One key for everyone, as far as the app can tell:** a host could give one person a key of their
   own, and blinding holds only for a real RSA key. An app can compare keys with others; this code

@@ -40,7 +40,7 @@ export async function collect(url: string, bytes: Uint8Array, payment?: string):
 }
 
 /** Credits spent into `folder`'s balance at `url`: the status and the answer. */
-export async function spend(url: string, folder: string, credits: string[]): Promise<{ status: number; body: { folder?: string; credits?: number; error?: string } }> {
+export async function spend(url: string, folder: string, credits: string[]): Promise<{ status: number; body: { added?: number; error?: string } }> {
   const res = await fetch(`${url}${SPEND_PATH}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ folder, credits }) })
-  return { status: res.status, body: (await res.json()) as { folder?: string; credits?: number } }
+  return { status: res.status, body: (await res.json()) as { added?: number; error?: string } }
 }
