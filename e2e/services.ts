@@ -11,10 +11,9 @@
 //                  directory of its own; its gifts, credits at the end-to-end test's host
 //   the host       host/src, as `npm start` runs it, the host API and the credits, taking the
 //                  end-to-end test's verifier's sponsor's tickets
-//   the index      index/src, with lists of its own: the host it reads, the end-to-end test's
+//   the index      index/src, with lists of its own: the host it reads and the end-to-end test's
 //                  verifier's two keys (the face check at 0.75, the ID check at 0.95, as the
-//                  foundation's index lists them), and its own reputation proofs; its numbers are
-//                  index/config's
+//                  foundation's index lists them); its numbers are index/config's
 //   the MCP server mcp/src, reading the end-to-end test's index and the markets, with `appUrl` as
 //                  its connect page, the end-to-end test's stand-in for the Forest app's, and
 //                  reaching the host on loopback
@@ -219,7 +218,6 @@ export async function startServices(o: { appUrl: string; say: (line: string) => 
         { key: verifier.keys.id, verifier: VERIFIER_NAME, label: 'ID check', confidence: 0.95 },
       ],
     })
-    write('indexes.json', { maxAgeDays: 30, indexes: [{ index: 'self', name: 'e2e loop index' }] })
     const indexPort = await freePort()
     const indexUrl = `http://127.0.0.1:${indexPort}`
     const index = await startIndex({ dataDir: join(dir, 'index'), publicUrl: indexUrl, readSeconds: 5, listsRoot: lists, port: indexPort, hostname: '127.0.0.1', log: log('loop index') })

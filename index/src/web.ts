@@ -13,7 +13,7 @@ import { market } from './pages/market.ts'
 import { profile } from './pages/profile.ts'
 import { search } from './pages/search.ts'
 import { type Context, draw, esc, FONT_FILES, type Page, siteOf, urls } from './pages/template.ts'
-import { newestRoot, servedLeaves } from './tree.ts'
+import { listedLeaves, type ListName, newestSigning, WIDTH } from './signed.ts'
 
 /** The address llms.txt and skill.md are written for; each copy serves them with its own PUBLIC_URL. */
 export const WRITTEN_FOR = 'https://index.forest.foundation'
@@ -62,12 +62,18 @@ export function web(reads: Omit<Context, 'base'>, base: string, root: string): W
       if (!Object.hasOwn(fonts, name)) return answer(404, TEXT, 'Nothing here.\n')
       return new Response(fonts[name], { headers: { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=86400', 'content-type': 'font/woff2' } })
     }
-    if (path === '/v1/reputation' || path === '/v1/reputation/leaves') {
-      const leaves = servedLeaves(ctx.store)
-      const root = newestRoot(ctx.store)
-      if (!root || !leaves.length) return json({ error: 'no tree yet' }, 404)
-      if (path === '/v1/reputation') return json({ index: ctx.self, root: root.root, time: root.time, signature: root.signature, leaves: root.leaves })
-      return json({ root: root.root, leaves })
+    // Each list whole, as its newest signing stands for it: no request takes one profile, since
+    // asking for one would tell the index, and whoever logs its requests, which profile is the caller's.
+    if (path === '/v1/lists/reports' || path === '/v1/lists/trust') {
+      const list = path.slice('/v1/lists/'.length) as ListName
+      const signing = newestSigning(ctx.store, list)
+      if (!signing) return json({ error: 'not signed yet' }, 404)
+      const leaves = listedLeaves(ctx.store, list).map((l) =>
+        list === 'reports' ? { profile: l.profile, reports: l.numbers[0] } : { profile: l.profile, trust: l.numbers[0], voice: l.numbers[1], new: l.numbers[2] },
+      )
+      if (leaves.some((l) => Object.keys(l).length !== WIDTH[list] + 1)) throw new Error(`a ${list} leaf of another width`)
+      const { root, time, signature, labels } = signing
+      return json({ index: ctx.self, root, time, signature, ...(list === 'reports' && { labels }), leaves })
     }
 
     const twin = path === '/index.json' || (path.endsWith('.json') && path !== '/.json')

@@ -1,18 +1,20 @@
 // A small Forest on loopback for the tests: this repo's host (its host API, host/src/plug.ts), the
 // index's place file built from a small world in GeoNames' formats (geonames.ts), a stand-in
 // verifier whose key the test's lists name, people with seeds, profiles with real verifications made
-// from the verification circuit's committed proving files, entries signed with their main keys, and
-// the index itself, with lists written to a directory of its own and markets of its own:
-// test/markets/, so no test depends on what a market in the pinned checkout holds.
+// from the verification circuit's committed proving files, reports proofs and trust proofs made from
+// the index's own lists with theirs, entries signed with their main keys, and the index itself, with
+// lists written to a directory of its own and markets of its own: test/markets/, so no test depends
+// on what a market in the pinned checkout holds.
 
 import { randomBytes } from 'node:crypto'
 import { copyFileSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { mainKey, type MainKey, type PayAddresses, payAddresses, seedNumber, stampNumberOf } from '@foundationforest/keys'
-import { b64u, entry, type SignedEntry, write } from '@foundationforest/folders'
-import { proofBytes, proveVerification, signStamp, verifierKeyOf } from '@foundationforest/proofs'
+import { mainKey, type MainKey, type PayAddresses, payAddresses, pointOf, seedNumber, stampNumberOf } from '@foundationforest/keys'
+import { b64u, entry, hex, type SignedEntry, write } from '@foundationforest/folders'
+import { PERSONAL } from '@foundationforest/markets'
+import { REPORTS_WIDTH, TRUST_WIDTH, buildList, proofBytes, proveReports, proveTrust, proveVerification, signStamp, toBytes32, verifierKeyOf } from '@foundationforest/proofs'
 
 import { Host } from '../../host/src/plug.ts'
 import { buildFixture, serveSources } from './geonames.ts'
@@ -23,16 +25,16 @@ export const VERIFICATION_FILES = {
   wasm: join(STANDARD, 'proofs/verification/setup/verification.wasm'),
   zkey: join(STANDARD, 'proofs/verification/setup/verification.zkey'),
 }
-export const REPUTATION_FILES = {
-  wasm: join(STANDARD, 'proofs/reputation/setup/reputation.wasm'),
-  zkey: join(STANDARD, 'proofs/reputation/setup/reputation.zkey'),
-}
+const filesOf = (circuit: string) => ({ wasm: join(STANDARD, `proofs/${circuit}/setup/${circuit}.wasm`), zkey: join(STANDARD, `proofs/${circuit}/setup/${circuit}.zkey`) })
+export const REPORTS_FILES = filesOf('reports')
+export const TRUST_FILES = filesOf('trust')
 
 export const tmp = (name: string) => mkdtempSync(join(tmpdir(), `index-${name}-`))
 
 /**
  * A markets checkout of the tests' own, as the markets package reads one: each market in
  * test/markets/, directory.json written from them in name order as the markets' check writes it,
+ * with the pinned checkout's personal profile, labels.json, personal and then each market's labels,
  * and the pinned checkout's build/lists.json, the shared lists a choice may take. Wardrobe's number
  * is 11, so the colors' cycle through ten is tested, and it has no description; matches names no
  * icon, so its first letter is.
@@ -49,7 +51,10 @@ export const MARKETS = (() => {
       copyFileSync(join(own, file), join(dir, 'markets', file))
       return JSON.parse(readFileSync(join(own, file), 'utf8')) as { name: string; summary: string; description?: string; status: string; icon?: string; number: number; roles: unknown[] }
     })
-  writeFileSync(join(dir, 'directory.json'), JSON.stringify({ markets: markets.map(({ name, summary, description, status, icon, number, roles }) => ({ name, summary, description, status, ...(icon && { icon }), number, roles })) }))
+  const { personal } = JSON.parse(readFileSync(join(ROOT, '../markets/directory.json'), 'utf8')) as { personal: unknown }
+  writeFileSync(join(dir, 'directory.json'), JSON.stringify({ personal, markets: markets.map(({ name, summary, description, status, icon, number, roles }) => ({ name, summary, description, status, ...(icon && { icon }), number, roles })) }))
+  const labels = [PERSONAL, ...markets.flatMap((m) => (m.roles as Array<{ role: string }>).map((r) => `${m.name}/${r.role}`))]
+  writeFileSync(join(dir, 'labels.json'), JSON.stringify(labels))
   return dir
 })()
 
@@ -80,10 +85,10 @@ export async function profile(label: string, by: Verifier[] = [], seed = new Uin
   return { seed, label, key, pay: await payAddresses(seed, label), proofs }
 }
 
-/** The profile entry a profile shows: its market, role, hosts, pay addresses and proofs, and anything more. */
+/** The profile entry a profile shows: its market and role, or its label when it has no slash, as the personal profile's; its hosts, pay addresses and proofs, and anything more. */
 export function profileBody(p: Profile, hosts: string[], more: { [key: string]: unknown } = {}): { [key: string]: unknown } {
   const [market, role] = p.label.split('/')
-  return { market, role, hosts, pay: p.pay, proofs: p.proofs, ...more }
+  return { ...(role === undefined ? { label: p.label } : { market, role }), hosts, pay: p.pay, proofs: p.proofs, ...more }
 }
 
 let clock = Date.now()
@@ -125,8 +130,6 @@ export const at = (p: Profile, path: string, body: { [key: string]: unknown } | 
 export type Lists = {
   hosts: string[]
   keys?: Array<{ key: string; verifier: string; label: string; confidence: number; until?: string }>
-  indexes?: Array<{ index: string; name: string }>
-  maxAgeDays?: number
   scoring?: { [key: string]: unknown }
   /** lists/apps.json's whole object; TEST_APPS unless given, and no file with null. */
   apps?: unknown
@@ -146,14 +149,13 @@ export function listsDir(l: Lists): string {
   const about = 'For a test.'
   writeFileSync(join(dir, 'lists/hosts.json'), JSON.stringify({ about, hosts: l.hosts }))
   writeFileSync(join(dir, 'lists/verifiers.json'), JSON.stringify({ about, keys: l.keys ?? [] }))
-  writeFileSync(join(dir, 'lists/indexes.json'), JSON.stringify({ about, maxAgeDays: l.maxAgeDays ?? 30, indexes: l.indexes ?? [{ index: 'self', name: 'Test index' }] }))
   writeFileSync(join(dir, 'config/scoring.json'), JSON.stringify({ ...SCORING, about, ...l.scoring }))
   if (l.apps !== null) writeFileSync(join(dir, 'lists/apps.json'), JSON.stringify(l.apps ?? { about, apps: TEST_APPS }))
   return dir
 }
 
-/** The index over these lists; with no readSeconds, no pass of its own: the test asks for each. `now`, a clock of the test's, Date.now unless given; `places`, the place file it names places from, none unless given. */
-export async function index(l: Lists, options: { port?: number | null; dataDir?: string; readSeconds?: number; now?: () => number; places?: string } = {}): Promise<Index & { dataDir: string }> {
+/** The index over these lists; with no readSeconds, no pass of its own: the test asks for each. `now`, a clock of the test's, Date.now unless given; `places`, the place file it names places from, none unless given; `markets`, a markets checkout, MARKETS unless given. */
+export async function index(l: Lists, options: { port?: number | null; dataDir?: string; readSeconds?: number; now?: () => number; places?: string; markets?: string } = {}): Promise<Index & { dataDir: string }> {
   const dataDir = options.dataDir ?? tmp('data')
   const i = await startIndex({
     dataDir,
@@ -161,7 +163,7 @@ export async function index(l: Lists, options: { port?: number | null; dataDir?:
     ...(options.places && { placesFile: options.places }),
     readSeconds: options.readSeconds ?? 0,
     listsRoot: listsDir(l),
-    marketsDir: MARKETS,
+    marketsDir: options.markets ?? MARKETS,
     port: options.port ?? null,
     hostname: '127.0.0.1',
     log: () => {},
@@ -182,3 +184,39 @@ export async function page(i: Index, path: string): Promise<{ status: number; te
 }
 
 export const cleanup = (dir: string) => rmSync(dir, { recursive: true, force: true })
+
+/** The reports list as the index serves it. */
+export type ReportsList = { index: string; root: string; time: number; signature: string; labels: string[]; leaves: Array<{ profile: string; reports: number }> }
+/** The trust list as the index serves it. */
+export type TrustList = { index: string; root: string; time: number; signature: string; leaves: Array<{ profile: string; trust: number; voice: number; new: number }> }
+
+/** A list the index serves, built again from its leaves, as an app does: refused unless its root is the one served. */
+function rebuilt(served: { root: string; leaves: Array<{ profile: string }> }, numbers: (l: never) => number[], width: number) {
+  const list = buildList(served.leaves.map((l) => ({ profile: pointOf(l.profile), numbers: numbers(l as never).map(BigInt) })), width)
+  if (hex.encode(toBytes32(list.root)) !== served.root) throw new Error('the leaves served do not make the root served')
+  return list
+}
+
+/** A reports proof on the seed's personal profile, made from the index's reports list as it serves it now, as a profile entry carries it; `labels` the labels walked, the list's own unless given. */
+export async function reportsProofOf(i: Index, seed: Uint8Array, labels?: string[]): Promise<{ [key: string]: unknown }> {
+  const { body } = await twin<ReportsList>(i, '/v1/lists/reports')
+  const list = rebuilt(body, (l: { reports: number }) => [l.reports], REPORTS_WIDTH)
+  const r = await proveReports({ seed, labels: labels ?? body.labels, list, profileLabel: PERSONAL, artifacts: REPORTS_FILES })
+  return {
+    circuit: 'reports',
+    index: body.index,
+    root: body.root,
+    time: body.time,
+    signature: body.signature,
+    total: Number(r.total),
+    slices: r.slices.map((s) => ({ labels: s.labels, total: Number(s.total), proof: b64u.encode(proofBytes(s.proof)) })),
+  }
+}
+
+/** A trust proof on the seed's profile under `label`, copying its personal profile's numbers from the index's trust list as it serves it now, as a profile entry carries it. */
+export async function trustProofOf(i: Index, seed: Uint8Array, label: string): Promise<{ [key: string]: unknown }> {
+  const { body } = await twin<TrustList>(i, '/v1/lists/trust')
+  const list = rebuilt(body, (l: { trust: number; voice: number; new: number }) => [l.trust, l.voice, l.new], TRUST_WIDTH)
+  const t = await proveTrust({ seed, label: PERSONAL, list, profileLabel: label, artifacts: TRUST_FILES })
+  return { circuit: 'trust', index: body.index, root: body.root, time: body.time, signature: body.signature, label: PERSONAL, numbers: t.numbers.map(Number), proof: b64u.encode(proofBytes(t.proof)) }
+}

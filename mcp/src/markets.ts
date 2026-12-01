@@ -7,9 +7,11 @@
 //
 // The kinds of entry are the markets manual's, the same in every market: listing, review, vouch and
 // report, each with the fields every market's hold (the package's SHARED: a listing's contact, and
-// what every review, vouch and report holds). An entry of a kind sits at `<kind>/<id>`.
+// what every review, vouch and report holds). An entry of a kind sits at `<kind>/<id>`. A listing
+// and a review fit only in a market profile, a vouch only in the personal profile, the person's one
+// profile outside any market, and a report in either.
 
-import { type Asked, type Market, type Markets, SHARED, previewOf } from '@foundationforest/markets'
+import { type Asked, type Market, type Markets, PERSONAL, SHARED, previewOf } from '@foundationforest/markets'
 import { refuse } from './forest.ts'
 
 /** The kinds of entry every market defines: listing, review, vouch and report. */
@@ -55,7 +57,8 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
  * What a market asks, from the package's ask: its file but its fields, with its preview; each
  * field's rules once, by kind (`fields`); and each role's words, in the order a form asks them
  * (`roles`): for its listings, and for a review about a profile of that role, whose fields and words
- * the role reviewed picks. A vouch's and a report's are the same for every role.
+ * the role reviewed picks. A vouch's and a report's are the same for every role: a vouch's as the
+ * personal profile asks them, where every vouch is written.
  *
  * A rule may differ by role: a field several only from the roles it names, a price for one spot in a
  * listing by a role that spots is for, and so how its answer is written. So `fields` holds each rule
@@ -80,7 +83,7 @@ export function describe(markets: Markets, market: Market) {
   const reviews = keep('review', market.roles.map(({ role }) => [role, markets.ask(market.name, role, 'review', role)]))
   const roles = Object.fromEntries(market.roles.map(({ role }) => [role, { listing: listings[role]!, review: reviews[role]! }]))
   const first = market.roles[0]!.role
-  const vouch = keep('vouch', [[first, markets.ask(market.name, first, 'vouch')]])[first]!
+  const vouch = keep('vouch', [[first, markets.ask(PERSONAL, 'vouch')]])[first]!
   const report = keep('report', [[first, markets.ask(market.name, first, 'report')]])[first]!
   return { market: { ...file, preview: previewOf(market) }, fields, roles, vouch, report }
 }

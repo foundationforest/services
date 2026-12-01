@@ -1,13 +1,13 @@
 // A review, vouch or report by one of the person's profiles about another profile, at
-// <kind>/<id> in its folder, signed with its access key, checked against its market as a listing is
-// (entries.ts). The index counts one vouch and one report per writer and profile, the latest, and a
+// <kind>/<id> in its folder, signed with its access key, checked against its market, or against the
+// personal profile, as a listing is (entries.ts). The index counts one vouch and one report per writer and profile, the latest, and a
 // review's latest per profile and listing, so when the profile's folder already holds an entry of
 // that kind about that subject (for a review, about that listing too), this writes at its path and
 // updates it; else at a new random id. A folder then holds no dead copies.
 
 import { type Body, isLocked } from '@foundationforest/folders'
 import { ownFolder, ownProfile, publish } from '../act.ts'
-import { checkPublic, marketOf, newId } from '../entries.ts'
+import { checkPublic, newId, placeOf } from '../entries.ts'
 import { refuse } from '../forest.ts'
 import { profilePage } from '../links.ts'
 import type { Args, Ctx, Param } from '../params.ts'
@@ -35,9 +35,8 @@ export async function run(args: Args, ctx: Ctx) {
   if ('subject' in fields) refuse('subject is its own argument, not one of fields')
   const me = await ownProfile(ctx, args.label as string)
   const { view, profile } = await ownFolder(ctx, me)
-  const market = marketOf(ctx, me, profile)
   const body: Body = { ...fields, subject }
-  await checkPublic(ctx, market, typeof profile.role === 'string' ? profile.role : '', kind, body)
+  await checkPublic(ctx, placeOf(ctx, me, profile), kind, body)
   // The person's own earlier entry of that kind about that subject, and for a review that listing: the newest.
   const earlier = [...view.current]
     .filter(([path, c]) => path.startsWith(`${kind}/`) && c.entry.body !== null && !isLocked(c.entry.body) && c.entry.body.subject === subject && (kind !== 'review' || c.entry.body.listing === body.listing))

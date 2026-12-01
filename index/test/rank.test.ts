@@ -1,221 +1,180 @@
-// The ranking, on fixtures: pure functions for one market, no database, with this index's own
-// numbers (config/scoring.json). Each part is tested on its own, then what rank() makes of them
-// together: the guarantees README.md, How it scores, says the ranking keeps.
+// The numbers, on fixtures: pure functions, no database, with this index's own numbers
+// (config/scoring.json). Each number on its own, with the exact values README.md, How trust works,
+// gives; then settle, which works everyone's out together, and ratings.
 
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
-import {
-  type Numbers,
-  rank,
-  type RankProfile,
-  type RankRating,
-  reportPart,
-  type Said,
-  scoreWeight,
-  searchOrder,
-  trustOf,
-  uniqueness,
-  vouchPart,
-  wordsOf,
-} from '../src/rank.ts'
+import { badgeOf, inUnits, judgmentOf, keptOf, type Numbers, type Person, ratingsOf, searchOrder, settle, sharesOf, shown, trustOf, voiceOf } from '../src/rank.ts'
 
 const numbers = JSON.parse(readFileSync(new URL('../config/scoring.json', import.meta.url), 'utf8')) as Numbers
-const FACE = 0.75
-const ID = 0.95
-const face = (address: string): RankProfile => ({ address, uniqueness: FACE })
 const near = (a: number, b: number, within = 1e-9) => Math.abs(a - b) <= within
+/** A value to one decimal, 0 to 100, as the README's tables write it. */
+const tenthOf = (x: number) => Math.round(x * 1000) / 10
 
-let clock = 0
-const rating = (writer: string, subject: string, score: number): RankRating => ({ writer, subject, score })
-const said = (writer: string, subject: string, kind: Said['kind']): Said => ({ writer, subject, kind, time: ++clock, address: `${writer}/${kind}/${clock}` })
-/** Ratings, each also said as a rating, for its writer's word. */
-const rated = (...ratings: RankRating[]) => ({ ratings, said: ratings.map((r) => said(r.writer, r.subject, 'rating')) })
-
-test("uniqueness: the chance at least one check holds; a face check's 0.75, with an ID check's 0.9875", () => {
-  assert.equal(uniqueness([]), 0)
-  assert.equal(uniqueness([FACE]), FACE)
-  assert.ok(near(uniqueness([FACE, ID]), 1 - 0.25 * 0.05))
+test("the badge: the chance at least one check holds; a face check's 0.75, with an ID check's 0.9875", () => {
+  assert.equal(badgeOf([]), 0)
+  assert.equal(badgeOf([0.75]), 0.75)
+  assert.ok(near(badgeOf([0.75, 0.95]), 0.9875))
 })
 
-test("a newcomer's trust is 0.5, whatever its checks", () => {
-  const r = rank([face('face'), { address: 'id', uniqueness: ID }, { address: 'both', uniqueness: uniqueness([FACE, ID]) }], [], [], numbers)
-  for (const a of ['face', 'id', 'both']) assert.equal(r.trust.get(a), 0.5, a)
-  assert.equal(r.pickiness.get('face'), 0.5)
+test('trust: 50 with no vouch and no report; vouches 0.5 give 60; vouches 2.5 give 77.8, shown 80, still New', () => {
+  assert.equal(trustOf(0, 0, numbers), 0.5)
+  assert.equal(shown(trustOf(0, 0, numbers), numbers), 50)
+  assert.equal(tenthOf(trustOf(0.5, 0, numbers)), 60)
+  const t = trustOf(2.5, 0, numbers)
+  assert.equal(tenthOf(t), 77.8)
+  assert.equal(shown(t, numbers), 80)
+  assert.ok(2.5 < numbers.newUntil, 'New until vouches reach 5')
 })
 
-test('one full vouch closes half the gap to 1, and each more closes half of what is left; never all of it', () => {
-  assert.equal(vouchPart(0, numbers), 0.5)
-  assert.equal(vouchPart(1, numbers), 0.75)
-  assert.equal(vouchPart(2, numbers), 0.875)
-  assert.ok(vouchPart(40, numbers) < 1)
-  assert.equal(trustOf(vouchPart(1, numbers), 1), 0.5 + (1 - 0.5) / 2)
-  // rank() puts them together: a vouch weighs its giver's uniqueness times trust.
-  const r = rank([face('giver'), face('x')], [], [said('giver', 'x', 'vouch')], numbers)
-  const [word] = r.words
-  assert.deepEqual({ ...word, weight: undefined }, { writer: 'giver', subject: 'x', word: 'vouch', weight: undefined })
-  assert.equal(word!.weight, FACE * 0.5)
-  assert.ok(near(r.trust.get('x')!, trustOf(vouchPart(word!.weight, numbers), 1)))
+test('trust: reports 1 and no vouch give 20; vouches 2.5 and reports 1.5 give 38.9, shown 40', () => {
+  assert.equal(tenthOf(trustOf(0, 1, numbers)), 20)
+  const t = trustOf(2.5, 1.5, numbers)
+  assert.equal(tenthOf(t), 38.9)
+  assert.equal(shown(t, numbers), 40)
 })
 
-test('one full report cuts trust to a quarter', () => {
-  assert.equal(reportPart(0, numbers), 1)
-  assert.equal(reportPart(1, numbers), 0.25)
-  assert.equal(trustOf(vouchPart(0, numbers), reportPart(1, numbers)), 0.5 / 4)
-  const r = rank([face('reporter'), face('x')], [], [said('reporter', 'x', 'report')], numbers)
-  assert.ok(near(r.trust.get('x')!, 0.5 * reportPart(FACE * 0.5, numbers)))
+test('kept: vouches 3 and reports 2.16 give trust 34.8 and kept 0.4355; whoever vouched only for them has Judgment 45.9', () => {
+  const t = trustOf(3, 2.16, numbers)
+  assert.equal(tenthOf(t), 34.8)
+  const kept = keptOf(3, 2.16, numbers)
+  assert.equal(Math.round(kept * 1e4) / 1e4, 0.4355)
+  assert.ok(near(kept, t / ((1 + 3) / (2 + 3))), 'their trust over what it would be with no reports')
+  assert.equal(keptOf(7, 0, numbers), 1, 'no reports: all of it, whatever the vouches')
+  assert.equal(tenthOf(judgmentOf([kept], numbers)), 45.9)
 })
 
-test('the vouch part and the report part each change without touching the other', () => {
-  const profiles = [face('voucher'), face('reporter'), face('x')]
-  const nothing = rank(profiles, [], [], numbers).trust.get('x')!
-  const vouched = rank(profiles, [], [said('voucher', 'x', 'vouch')], numbers).trust.get('x')!
-  const reported = rank(profiles, [], [said('reporter', 'x', 'report')], numbers).trust.get('x')!
-  const both = rank(profiles, [], [said('voucher', 'x', 'vouch'), said('reporter', 'x', 'report')], numbers).trust.get('x')!
-  // A report scales trust by the same part with or without the vouch, and the vouch by the same
-  // part with or without the report.
-  assert.ok(near(both / vouched, reported / nothing))
-  assert.ok(near(both / reported, vouched / nothing))
-  assert.ok(vouched > nothing && reported < nothing)
+test('Judgment: 100 with no vouch given; for 4 never reported, 100; for 1 who kept half, 50; for 5, one who kept 0, 62.5', () => {
+  assert.equal(judgmentOf([], numbers), 1)
+  assert.equal(judgmentOf([1, 1, 1, 1], numbers), 1)
+  assert.equal(judgmentOf([0.5], numbers), 0.5)
+  assert.equal(judgmentOf([1, 1, 1, 1, 0], numbers), 0.625)
 })
 
-test("uniqueness weighs a word, never a trust: Ana's ID check and Ben's selfie, both at 80, vouch 0.76 and 0.60", () => {
-  // One vouch each from the same giver, whom no one has said a word about, stands Ana and Ben at
-  // one trust whatever their checks: 80, at a vouchStep of 0.16. Each then vouches for x, and each
-  // vouch weighs its giver's uniqueness times that trust.
-  const r = rank(
-    [{ address: 'giver', uniqueness: 1 }, { address: 'ana', uniqueness: ID }, face('ben'), face('x')],
-    [],
-    [said('giver', 'ana', 'vouch'), said('giver', 'ben', 'vouch'), said('ana', 'x', 'vouch'), said('ben', 'x', 'vouch')],
-    { ...numbers, vouchStep: 0.16 },
+test('voice: badge 0.99, trust 0.5, Judgment 1 give 0.495, shown 50', () => {
+  const v = voiceOf(0.99, 0.5, 1)
+  assert.ok(near(v, 0.495))
+  assert.equal(shown(v, numbers), 50)
+})
+
+test('shown: to the nearest 5, halves up, even where floating point lands a hair below the half', () => {
+  assert.ok(0.575 * 100 < 57.5, 'the trap: 57.4999…')
+  assert.equal(Math.round((0.575 * 100) / 5) * 5, 55, 'rounded without six decimals first')
+  assert.equal(shown(0.575, numbers), 60)
+  assert.equal(shown(0.574999, numbers), 55)
+  assert.equal(shown(0.375, numbers), 40)
+  assert.equal(shown(0.0249, numbers), 0)
+  assert.equal(shown(1, numbers), 100)
+})
+
+test("reports share their writer's shown voice: voice 40 and one report weighs 0.40; four weigh 0.10 each; 1,000 weigh 0.0004 each, and a profile with only that one lists 0", () => {
+  const voice = (writer: string) => ({ one: 0.4, four: 0.4, many: 0.4 })[writer as 'one'] ?? 0
+  const reports = [{ writer: 'one' }, ...Array.from({ length: 4 }, () => ({ writer: 'four' })), ...Array.from({ length: 1000 }, () => ({ writer: 'many' })), { writer: 'stranger' }]
+  const shares = sharesOf(reports, voice)
+  assert.ok(near(shares[0]!, 0.4))
+  for (const s of shares.slice(1, 5)) assert.ok(near(s, 0.1))
+  for (const s of shares.slice(5, 1005)) assert.ok(near(s, 0.0004))
+  assert.equal(shares[1005], 0, 'a writer with no shown voice')
+  assert.equal(inUnits(shares[0]!, numbers), 40)
+  assert.equal(inUnits(shares[1]!, numbers), 10)
+  assert.equal(inUnits(shares[5]!, numbers), 0)
+  assert.equal(inUnits(0.005, numbers), 1, 'halves up')
+})
+
+const person = (address: string, more: Partial<Person> = {}): Person => ({ address, badge: 0.75, reports: 0, vouchedBy: [], vouchedFor: [], ...more })
+
+test('settle: a newcomer has trust 50, Judgment 100 and voice badge times a half, and is New', () => {
+  const { settled } = settle([person('a')], numbers)
+  assert.deepEqual(settled.get('a'), { trust: 0.5, judgment: 1, voice: 0.375, vouches: 0, kept: 1, isNew: true })
+})
+
+test('settle: a vouch moves trust, and a report on the person vouched for lowers the voucher’s Judgment, until it settles', () => {
+  const vouched = settle([person('a', { vouchedFor: ['b'] }), person('b', { vouchedBy: ['a'] })], numbers).settled
+  assert.equal(tenthOf(vouched.get('b')!.trust), 57.9)
+  assert.equal(shown(vouched.get('b')!.trust, numbers), 60)
+  assert.equal(vouched.get('a')!.judgment, 1)
+
+  // b is reported, 0.4 by weight: their trust falls, and with it a's Judgment, so a's voice, so b's
+  // vouches; settled, b at 35.8 and a's Judgment at 61.1.
+  const { settled } = settle([person('a', { vouchedFor: ['b'] }), person('b', { vouchedBy: ['a'], reports: 0.4 })], numbers)
+  const a = settled.get('a')!
+  const b = settled.get('b')!
+  assert.ok(near(b.vouches, a.voice, 1e-8), "b's vouches are a's voice")
+  assert.ok(near(a.voice, 0.75 * 0.5 * a.judgment, 1e-8))
+  assert.ok(near(b.trust, trustOf(b.vouches, 0.4, numbers), 1e-8))
+  assert.ok(near(a.judgment, judgmentOf([keptOf(b.vouches, 0.4, numbers)], numbers), 1e-8))
+  assert.equal(tenthOf(b.trust), 35.8)
+  assert.equal(shown(b.trust, numbers), 35)
+  assert.equal(tenthOf(a.judgment), 61.1)
+  assert.equal(shown(a.judgment, numbers), 60)
+})
+
+test('settle: a vouch from or for anyone without numbers, or of oneself, is left out', () => {
+  const { settled } = settle([person('a', { vouchedBy: ['nobody', 'a'], vouchedFor: ['nobody', 'a'] })], numbers)
+  assert.deepEqual(settled.get('a'), { trust: 0.5, judgment: 1, voice: 0.375, vouches: 0, kept: 1, isNew: true })
+})
+
+test('settle: the result is the same, to the bit, whatever order the people and their vouches come in', () => {
+  const ring = Array.from({ length: 12 }, (_, i) => `p${String(i).padStart(2, '0')}`)
+  const people = ring.map((a, i) =>
+    person(a, {
+      badge: i % 3 ? 0.75 : 0.9875,
+      reports: i % 4 === 0 ? 0.35 : 0,
+      vouchedBy: ring.filter((_, j) => j !== i && (i + j) % 3 !== 0),
+      vouchedFor: ring.filter((_, j) => j !== i && (i + j) % 3 !== 0),
+    }),
   )
-  assert.equal(r.trust.get('ana'), r.trust.get('ben'))
-  assert.ok(near(r.trust.get('ana')!, 0.8), `${r.trust.get('ana')}`)
-  const weight = (writer: string) => r.words.find((w) => w.writer === writer && w.subject === 'x')!.weight
-  assert.ok(near(weight('ana'), 0.76), `${weight('ana')}`)
-  assert.ok(near(weight('ben'), 0.6), `${weight('ben')}`)
+  const once = settle(people, numbers).settled
+  const shuffled = [...people].reverse().map((p) => ({ ...p, vouchedBy: [...p.vouchedBy].reverse(), vouchedFor: [...p.vouchedFor].reverse() }))
+  const again = settle(shuffled, numbers).settled
+  for (const a of ring) assert.deepEqual(again.get(a), once.get(a))
 })
 
-test('trust stays above 0 and below 1, whatever the checks: ten faces vouching for each other reach the top', () => {
-  const ring = Array.from({ length: 10 }, (_, i) => face(`ring-${i}`))
-  const { ratings, said: saidRing } = rated(...ring.flatMap((w) => ring.filter((s) => s !== w).map((s) => rating(w.address, s.address, 10))))
-  const r = rank(ring, ratings, [...saidRing, ...ring.flatMap((w) => ring.filter((s) => s !== w).map((s) => said(w.address, s.address, 'vouch')))], numbers)
-  assert.ok(r.rounds < numbers.maxRounds)
-  for (const p of ring) {
-    const t = r.trust.get(p.address)!
-    assert.ok(t > 0.99 && t < 1, `${t}`)
-    // Shown as a whole number from 0 to 100, it is 100, as high as anyone's: only the badges, and
-    // the uniqueness, say these are faces.
-    assert.equal(Math.round(t * 100), 100)
-  }
-  // And on random graphs of ratings, vouches and reports, by a seeded generator.
-  let seed = 11
-  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-  for (let g = 0; g < 40; g++) {
-    const profiles = Array.from({ length: 3 + Math.floor(random() * 15) }, (_, i) => ({ address: `p${i}`, uniqueness: [FACE, ID, uniqueness([FACE, ID])][Math.floor(random() * 3)]! }))
-    const ratings: RankRating[] = []
-    const words: Said[] = []
-    for (const w of profiles) {
-      for (const s of profiles) {
-        const roll = random()
-        if (w === s || roll > 0.5) continue
-        if (roll < 0.25) ratings.push(rating(w.address, s.address, 1 + Math.floor(random() * 10))), words.push(said(w.address, s.address, 'rating'))
-        else words.push(said(w.address, s.address, roll < 0.38 ? 'vouch' : 'report'))
-      }
-    }
-    const out = rank(profiles, ratings, words, numbers)
-    assert.ok(out.rounds < numbers.maxRounds, `graph ${g} settled`)
-    for (const p of profiles) assert.ok(out.trust.get(p.address)! > 0 && out.trust.get(p.address)! < 1, `graph ${g}`)
-  }
+test('settle: ten face checks all vouching for each other leave New and settle near 87; New ends once vouches reach 5', () => {
+  const ten = Array.from({ length: 10 }, (_, i) => `f${i}`)
+  const { settled } = settle(ten.map((a) => person(a, { vouchedBy: ten, vouchedFor: ten })), numbers)
+  const one = settled.get('f0')!
+  assert.equal(shown(one.trust, numbers), 85)
+  assert.ok(one.vouches >= 5 && !one.isNew)
+  assert.ok(near(one.vouches, 9 * one.voice, 1e-8))
 })
 
-test('reports that push trust both ways still settle: thirty profiles all reporting each other', () => {
-  // Moved the whole way each round, these flip for ever: trust high, so heavy reports, so trust
-  // low, so light reports. Moving half as far once the biggest move stops shrinking, they settle
-  // where trust equals what the reports leave of it.
-  const ring = Array.from({ length: 30 }, (_, i) => ({ address: `r${i}`, uniqueness: 1 }))
-  const r = rank(ring, [], ring.flatMap((w) => ring.filter((s) => s !== w).map((s) => said(w.address, s.address, 'report'))), numbers)
-  assert.ok(r.rounds < numbers.maxRounds, `${r.rounds}`)
-  const t = r.trust.get('r0')!
-  for (const p of ring) assert.ok(near(r.trust.get(p.address)!, t, 1e-7))
-  assert.ok(near(t, trustOf(vouchPart(0, numbers), reportPart(29 * t, numbers)), 1e-7), `${t}`)
-})
-
-test("a rater who gives 1s to well-rated places counts less on low scores than a neutral rater", () => {
-  // Three places, each rated 10 by three raters; the harsh rater gives each a 1. Then the harsh
-  // rater and a neutral one, who has scored nothing else, each give the target a 1. Neither has
-  // received a word, so both have the same trust.
-  const places = ['p1', 'p2', 'p3']
-  const fans = ['f1', 'f2', 'f3']
-  const { ratings, said: words } = rated(
-    ...places.flatMap((p) => fans.map((f) => rating(f, p, 10))),
-    ...places.map((p) => rating('harsh', p, 1)),
-    rating('harsh', 'target', 1),
-    rating('neutral', 'target', 1),
-  )
-  const r = rank([...places, ...fans, 'harsh', 'neutral', 'target'].map(face), ratings, words, numbers)
-  assert.equal(r.trust.get('harsh'), r.trust.get('neutral'))
-  assert.ok(r.pickiness.get('harsh')! > 0.5, 'tough')
-  assert.equal(r.pickiness.get('neutral'), 0.5)
-  const weightOf = (writer: string) => r.weights[ratings.findIndex((x) => x.writer === writer && x.subject === 'target')]!
-  assert.ok(weightOf('harsh') < weightOf('neutral'), `${weightOf('harsh')} against ${weightOf('neutral')}`)
-  // As the part says: a 1 is 0 on 0 to 1, so it weighs 1 - P.
-  assert.ok(near(weightOf('harsh') / weightOf('neutral'), scoreWeight(0, r.pickiness.get('harsh')!) / scoreWeight(0, 0.5)))
-})
-
-test("words: each writer's one word, by its latest counted entry: a report, or else a vouch, a rating of 1 among them", () => {
-  const word = (...kinds: Said['kind'][]) => wordsOf(kinds.map((k) => said('w', 's', k)))[0]!.word
-  assert.equal(word('rating', 'report'), 'report')
-  assert.equal(word('report', 'rating'), 'vouch')
-  assert.equal(word('vouch', 'report', 'vouch'), 'vouch')
-  assert.equal(word('report'), 'report')
-  // Two writers, two words; a word about its own writer, or by or about a profile not given, is
-  // none.
-  const r = rank([face('a'), face('b')], [rating('a', 'b', 1)], [said('a', 'b', 'rating'), said('b', 'a', 'report'), said('a', 'a', 'vouch'), said('nobody', 'a', 'report'), said('a', 'nobody', 'vouch')], numbers)
-  assert.deepEqual(
-    r.words.map((w) => [w.writer, w.subject, w.word]),
+test('ratings: reviews of 10 from voice 0.2 and 6 from voice 0.6 make 7.0; a writer whose voice is 0 counts for nothing', () => {
+  const voice = (w: string) => ({ low: 0.2, high: 0.6 })[w as 'low'] ?? 0
+  const { ratings, weights } = ratingsOf(
+    ['low', 'high', 'silent', 'shop'],
     [
-      ['a', 'b', 'vouch'],
-      ['b', 'a', 'report'],
+      { writer: 'low', subject: 'shop', score: 10 },
+      { writer: 'high', subject: 'shop', score: 6 },
+      { writer: 'silent', subject: 'shop', score: 1 },
     ],
+    voice,
+    numbers,
   )
+  assert.ok(near(ratings.get('shop')!.value!, 7))
+  assert.equal(ratings.get('shop')!.count, 2)
+  assert.deepEqual(weights, [0.2, 0.6, 0])
 })
 
-test('ratings: the weighted average of their scores, shown as it is, with how many raters', () => {
-  const { ratings, said: words } = rated(rating('w', 's', 10), rating('w', 's', 6), rating('v', 's', 9))
-  const r = rank([face('w'), face('v'), face('s')], ratings, words, numbers)
-  const s = r.ratings.get('s')!
-  assert.equal(s.count, 2)
-  // w's two reviews of s are one score, their mean, 8, and each weighs half of it.
-  assert.equal(r.weights[0], r.weights[1])
-  const w = r.weights[0]! + r.weights[1]!
-  assert.ok(near(s.value!, (w * 8 + r.weights[2]! * 9) / (w + r.weights[2]!)))
-  // One rater's 10 is a 10, however little it weighs.
-  const ten = rated(rating('w', 's', 10))
-  const one = rank([face('w'), face('s')], ten.ratings, ten.said, numbers)
-  assert.deepEqual({ ...one.ratings.get('s'), order: undefined }, { value: 10, count: 1, order: undefined })
+test("ratings: a rater's reviews of one profile, one per listing, are one score, their mean, its weight split among them; a rating of oneself counts for nothing", () => {
+  const { ratings, weights } = ratingsOf(
+    ['a', 'shop'],
+    [
+      { writer: 'a', subject: 'shop', score: 10 },
+      { writer: 'a', subject: 'shop', score: 6 },
+      { writer: 'shop', subject: 'shop', score: 10 },
+    ],
+    () => 0.5,
+    numbers,
+  )
+  assert.deepEqual(ratings.get('shop'), { value: 8, count: 1, order: (0.5 * 8 + 8) / 1.5 })
+  assert.deepEqual(weights, [0.25, 0.25, 0])
 })
 
 test("search's order: each profile's ratings with marketWeight of the market's average added; an unrated one at the average", () => {
-  const { ratings, said: words } = rated(rating('w', 'top', 10), rating('w', 'low', 2))
-  const r = rank([face('w'), face('top'), face('low'), face('new')], ratings, words, numbers)
-  const [top, low] = [0, 1].map((i) => r.weights[i]!)
-  const average = (top! * 10 + low! * 2) / (top! + low!)
-  assert.ok(near(r.average!, average))
-  assert.ok(near(r.ratings.get('top')!.order!, searchOrder(top! * 10, top!, average, numbers)!))
-  assert.ok(near(r.ratings.get('new')!.order!, average))
-  assert.ok(r.ratings.get('top')!.order! > r.ratings.get('new')!.order! && r.ratings.get('new')!.order! > r.ratings.get('low')!.order!)
-  assert.deepEqual(r.ratings.get('new'), { value: null, count: 0, order: average })
-  // A market with no score at all has no average, and no order.
-  const none = rank([face('a'), face('b')], [], [], numbers)
-  assert.equal(none.average, null)
-  assert.deepEqual(none.ratings.get('a'), { value: null, count: 0, order: null })
-})
-
-test('a rating of oneself, or by or of a profile not given, counts for nothing', () => {
-  const r = rank([face('a'), face('b')], [rating('a', 'a', 10), rating('nobody', 'b', 10), rating('a', 'nobody', 10)], [], numbers)
-  assert.deepEqual(r.weights, [0, 0, 0])
-  assert.equal(r.ratings.get('a')!.count, 0)
-  assert.equal(r.ratings.get('b')!.value, null)
+  assert.equal(searchOrder(0, 0, 7, numbers), 7)
+  assert.equal(searchOrder(10 * 0.5, 0.5, 7, numbers), (5 + 7) / 1.5)
+  assert.equal(searchOrder(0, 0, null, numbers), null)
 })

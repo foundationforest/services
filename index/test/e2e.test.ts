@@ -1,10 +1,11 @@
-// End to end, on loopback, over real HTTP: this repo's host; two profiles with real verifications
-// from a stand-in verifier key the index lists; an offer and a review; the index reading the host
-// on its own schedule, counting the review, and serving the rating and the trust it gives. Then
-// `rebuild`: every table dropped but when each proof and review was first seen and the signed
-// roots, read again, the same rating and trust; in a process of its own, as `npm run rebuild` runs
-// it, the process ends once it is done; and `node src/main.ts rebuild`, with something still open,
-// says so and exits.
+// End to end, on loopback, over real HTTP: this repo's host; two market profiles with real
+// verifications from a stand-in verifier key the index lists, and the student's personal profile;
+// an offer and a review; the index reading the host on its own schedule, serving its two lists, the
+// student proving its reports and copying its trust onto its market profile, and the index counting
+// the review and serving the rating. Then `rebuild`: every table dropped but when each proof was
+// first seen and the signings of its lists, read again, the same rating; in a process of its own,
+// as `npm run rebuild` runs it, the process ends once it is done; `node src/main.ts rebuild`, with
+// something still open, says so and exits; and a file an older copy wrote is rebuilt at start.
 
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -13,10 +14,11 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
-import { ROOT } from '../src/index.ts'
+import { ROOT, startIndex } from '../src/index.ts'
 import { SEED_FILE } from '../src/seed.ts'
-import { openStore } from '../src/store.ts'
-import { MARKETS, at, cleanup, index, listsDir, placeFile, verifier, post, profile, publishProfile, startHost, tmp } from './world.ts'
+import { FILE, openStore, SHAPE } from '../src/store.ts'
+import { DatabaseSync } from 'node:sqlite'
+import { MARKETS, at, cleanup, index, listsDir, placeFile, verifier, post, profile, publishProfile, reportsProofOf, startHost, tmp, trustProofOf } from './world.ts'
 
 /** A child process's exit code once its output is all read, or 'still running' once `ms` pass, when it is killed. */
 function exitOf(child: ReturnType<typeof spawn>, ms: number): Promise<number | null | 'still running'> {
@@ -32,13 +34,13 @@ function exitOf(child: ReturnType<typeof spawn>, ms: number): Promise<number | n
   })
 }
 
-test('a review between two checked profiles, read from a host, counted, and served', async () => {
+test('a review between two checked profiles, read from a host, counted once its writer shows a trust proof, and served', async () => {
   const host = await startHost()
   const by = verifier()
   const tutor = await profile('lessons/tutor', [by])
   const student = await profile('lessons/student', [by])
-  await publishProfile(host.url, tutor)
-  await publishProfile(host.url, student)
+  const personal = await profile('personal', [by], student.seed)
+  for (const p of [tutor, student, personal]) await publishProfile(host.url, p)
   const offer = `${tutor.key.address}/listing/maths`
   await post(host.url, [at(tutor, 'listing/maths', { description: 'Maths for secondary school, online.', subjects: ['maths'], levels: ['secondary'], mode: ['online'], price: { amount: '25', currency: 'USD', per: 'hour' } })])
   await post(host.url, [at(student, 'review/maths', { subject: tutor.key.address, score: '8.5', text: 'Patient and clear.', listing: offer })])
@@ -50,42 +52,45 @@ test('a review between two checked profiles, read from a host, counted, and serv
     const res = await fetch(`${i.url}${path}`)
     return { status: res.status, body: (await res.json()) as T }
   }
-  type Profile = { checks: unknown[]; ratings: { value: number | null; count: number }; trust: number; uniqueness: number; listings: Array<{ listed: boolean }> }
-  let p: Profile | undefined
-  for (const until = Date.now() + 60_000; Date.now() < until; await new Promise((r) => setTimeout(r, 200))) {
-    const got = await get<Profile>(`/profiles/${tutor.key.address}.json`)
-    if (got.status === 200 && got.body.ratings.count === 1) {
-      p = got.body
-      break
+  const until = async <T>(what: string, path: string, done: (body: T) => boolean): Promise<T> => {
+    for (const end = Date.now() + 60_000; Date.now() < end; await new Promise((r) => setTimeout(r, 200))) {
+      const got = await get<T>(path)
+      if (got.status === 200 && done(got.body)) return got.body
     }
+    throw new Error(`the index served ${what} within a minute`)
   }
-  assert.ok(p, 'the index served the rating within a minute')
+  // Both lists, signed at the first pass with no leaf; the student proves its reports, then copies
+  // its trust onto its market profile from the trust list.
+  await until('its reports list', '/v1/lists/reports', () => true)
+  await publishProfile(host.url, { ...personal, proofs: [...personal.proofs, await reportsProofOf(i, student.seed)] as never })
+  await until("the student's leaf in its trust list", '/v1/lists/trust', (t: { leaves: unknown[] }) => t.leaves.length === 1)
+  await publishProfile(host.url, { ...student, proofs: [...student.proofs, await trustProofOf(i, student.seed, 'lessons/student')] as never })
+
+  type Profile = { checks: unknown[]; ratings: { value: number | null; count: number }; badge: number; trust: number | null; new: boolean; voice: number; listings: Array<{ listed: boolean }> }
+  const p = await until<Profile>('the rating', `/profiles/${tutor.key.address}.json`, (b) => b.ratings.count === 1)
   assert.deepEqual(p.checks, [{ verifier: by.name, key: by.key, label: 'face check' }])
-  // One 8.5 is a rating of 8.5, shown as it is. It is the student's word too, a vouch weighing the
-  // student's uniqueness times trust, 0.75 times 0.5: it lifts the tutor's trust from a newcomer's
-  // 50 to 1 - 0.5 x 0.5^0.375, 61.
-  const shown = { ratings: p.ratings, trust: p.trust, uniqueness: p.uniqueness }
-  assert.deepEqual(shown, { ratings: { value: 8.5, count: 1 }, trust: 61, uniqueness: 75 })
+  // One 8.5 is a rating of 8.5, shown as it is. The tutor shows no trust proof: Outdated.
+  assert.deepEqual({ ratings: p.ratings, badge: p.badge, trust: p.trust, voice: p.voice }, { ratings: { value: 8.5, count: 1 }, badge: 75, trust: null, voice: 0 })
+  const s = (await get<Profile>(`/profiles/${student.key.address}.json`)).body
+  assert.deepEqual([s.trust, s.new, s.voice], [50, true, 40])
   assert.equal(p.listings[0]!.listed, true)
-  const found = (await get<{ total: number; results: Array<{ listing: { address: string }; ratings: { value: number }; trust: number }> }>('/search.json?q=maths&market=lessons&role=tutor')).body
+  const found = (await get<{ total: number; results: Array<{ listing: { address: string }; ratings: { value: number } }> }>('/search.json?q=maths&market=lessons&role=tutor')).body
   assert.equal(found.total, 1)
   assert.equal(found.results[0]!.listing.address, offer)
-  assert.deepEqual([found.results[0]!.ratings.value, found.results[0]!.trust], [8.5, 61])
+  assert.equal(found.results[0]!.ratings.value, 8.5)
   const html = await (await fetch(`${i.url}/profiles/${tutor.key.address}`)).text()
   assert.ok(html.includes('Lessons tutor<span class="badges"><span class="vb lg" role="img" aria-label="Verified with a selfie"'))
-  assert.match(html, /<span class="rated"><span class="rate"><svg[^>]*>.*?<\/svg>8\.5<\/span><span class="s">· 1 review<\/span><\/span>/)
-  for (const n of ['8.5', '61', '75']) assert.ok(html.includes(`<div class="num"><span class="d">${n}</span>`), n)
+  assert.match(html, /<span class="rated"><span class="rate"><svg[^>]*>.*?<\/svg>8\.5<\/span><span class="s">· 1 review<\/span> <span class="s">·<\/span> <span class="s">Trust<\/span> <span class="flag"[^>]*>Outdated<\/span><\/span>/)
+  for (const n of ['8.5', '75']) assert.ok(html.includes(`<div class="num"><span class="d">${n}</span>`), n)
   // The listing's own page, over HTTP, at its address under /profiles.
   const listingPage = await fetch(`${i.url}/profiles/${tutor.key.address}/listing/maths`)
   assert.equal(listingPage.status, 200)
   assert.ok((await listingPage.text()).includes('<h1>Maths for secondary school, online.</h1><div class="prices"><p><span class="d">$25 an hour each</span></p></div>'))
-  // A leaf for each counted profile: the tutor's and the student's.
-  const tree = (await get<{ root: string; leaves: number }>('/v1/reputation')).body
-  assert.equal(tree.leaves, 2)
+  const { root, time } = (await get<{ root: string; time: number }>('/v1/lists/trust')).body
   const first = i.store.db.prepare('select first from seen where profile = ?').get(tutor.key.address)!.first
   await i.close()
 
-  // rebuild: drops what the hosts give back, keeps when each proof was first seen and every root.
+  // rebuild: drops what the hosts give back, keeps when each proof was first seen and every signing.
   const store = openStore(i.dataDir)
   store.drop()
   assert.equal(store.db.prepare('select count(*) n from entries').get()!.n, 0)
@@ -94,8 +99,8 @@ test('a review between two checked profiles, read from a host, counted, and serv
   assert.equal(again.address, i.address)
   await again.pass()
   assert.equal(again.store.db.prepare('select first from seen where profile = ?').get(tutor.key.address)!.first, first)
-  assert.deepEqual({ ...again.store.db.prepare('select value, count, trust, uniqueness from ratings where profile = ?').get(tutor.key.address) }, { value: 8.5, count: 1, trust: 61, uniqueness: 75 })
-  assert.equal(again.store.db.prepare('select root from roots order by time desc limit 1').get()!.root, tree.root)
+  assert.deepEqual({ ...again.store.db.prepare('select value, count, badge from shown where profile = ?').get(tutor.key.address) }, { value: 8.5, count: 1, badge: 75 })
+  assert.deepEqual({ ...again.store.db.prepare("select root, time from signed where list = 'trust' order by time desc limit 1").get() }, { root, time }, 'the same leaves: the same signing')
   await again.close()
   await host.close()
 })
@@ -140,11 +145,11 @@ test('`node src/main.ts rebuild`, with something still open, says it rebuilt and
   for (const f of ['lists', 'config']) cpSync(join(lists, f), join(dir, f), { recursive: true })
   symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'))
   symlinkSync(MARKETS, join(parent, 'markets'))
-  // The data a deploy rebuilds: its seed, a root it signed, and the tutor's proof first seen long ago.
+  // The data a deploy rebuilds: its seed, a signing of its trust list, and the tutor's proof first seen long ago.
   const dataDir = tmp('old')
   const old = openStore(dataDir)
   old.db.prepare('insert into seen values (?, ?, ?)').run(tutor.key.address, by.key, 1)
-  old.db.prepare('insert into roots values (?, 1, ?, 1)').run('00'.repeat(32), 'a signature')
+  old.db.prepare("insert into signed values ('trust', ?, 1, ?, null, 0)").run('00'.repeat(32), 'a signature')
   old.close()
   writeFileSync(join(dataDir, SEED_FILE), JSON.stringify({ seed: 'ab'.repeat(32) }), { mode: 0o600 })
 
@@ -158,14 +163,64 @@ test('`node src/main.ts rebuild`, with something still open, says it rebuilt and
   const ended = await exitOf(child, 30_000)
   try {
     assert.equal(ended, 0)
-    assert.match(out, /^rebuilt: read the hosts again, and ranked$/m)
+    assert.match(out, /^rebuilt: read the hosts again, and worked everything out$/m)
     const store = openStore(dataDir)
     assert.deepEqual({ ...store.db.prepare('select * from seen').get() }, { profile: tutor.key.address, key: by.key, first: 1 }, 'seen keeps its row')
     assert.equal(store.db.prepare('select counted from profiles where address = ?').get(tutor.key.address)!.counted, 1, 'it read the profile, its verification checked')
-    assert.equal(store.db.prepare('select count(*) n from roots where time = 1').get()!.n, 1, 'the old root is kept')
+    assert.equal(store.db.prepare('select count(*) n from signed where time = 1').get()!.n, 1, 'the old signing is kept')
     store.close()
   } finally {
     await host.close()
     for (const d of [parent, lists, dataDir]) cleanup(d)
   }
 })
+
+test('a file an older copy of this code wrote is rebuilt when the index starts: every table dropped but seen, signed and listed, and the hosts read again', async () => {
+  const host = await startHost()
+  const by = verifier()
+  const tutor = await profile('lessons/tutor', [by])
+  await publishProfile(host.url, tutor)
+  // The shape before this one: no user_version, the old tree's tables, ratings with uniqueness, and
+  // a full-text table, which takes its own tables with it.
+  const dataDir = tmp('older')
+  const db = new DatabaseSync(join(dataDir, FILE))
+  db.exec(`create table seen (profile text not null, key text not null, first integer not null, primary key (profile, key));
+    create table roots (root text primary key, time integer not null, signature text not null, leaves integer not null);
+    create table leaves (n integer primary key, profile text not null, score integer not null);
+    create table words (writer text, subject text, word text, weight real);
+    create table ratings (profile text primary key, value real, count integer, trust integer, uniqueness integer, sort real, statement text, signature text);
+    create table profiles (address text primary key, body text not null, market text, role text, time integer not null);
+    create virtual table listings_text using fts5 (address unindexed, text);`)
+  db.prepare('insert into seen values (?, ?, ?)').run(tutor.key.address, by.key, 1)
+  db.prepare("insert into roots values ('00', 1, 'a signature', 1)").run()
+  db.close()
+
+  const lines: string[] = []
+  const keys = [{ key: by.key, verifier: by.name, label: 'face check', confidence: 0.75 }]
+  const i = await startIndexFor(dataDir, host.url, keys, (line) => lines.push(line))
+  try {
+    assert.ok(lines.some((l) => l.startsWith('the stored data had an older shape, so it was rebuilt')), lines.join('\n'))
+    assert.equal(i.store.rebuilt, true)
+    const tables = (i.store.db.prepare("select name from sqlite_master where type = 'table'").all() as Array<{ name: string }>).map((t) => t.name)
+    for (const gone of ['roots', 'leaves', 'words']) assert.ok(!tables.includes(gone), gone)
+    assert.equal((i.store.db.prepare('pragma user_version').get() as { user_version: number }).user_version, SHAPE)
+    await i.pass()
+    assert.deepEqual({ ...i.store.db.prepare('select first from seen where profile = ?').get(tutor.key.address) }, { first: 1 }, 'seen keeps its row')
+    assert.equal(i.store.db.prepare('select counted from profiles where address = ?').get(tutor.key.address)!.counted, 1, 'it read the host again')
+    assert.equal(i.store.db.prepare('select count(*) n from signed').get()!.n, 2, 'both lists signed')
+  } finally {
+    await i.close()
+  }
+  // Opened again, at this shape, nothing is rebuilt.
+  const again = await startIndexFor(dataDir, host.url, keys, () => {})
+  assert.equal(again.store.rebuilt, false)
+  assert.equal(again.store.db.prepare('select count(*) n from profiles').get()!.n, 1)
+  await again.close()
+  await host.close()
+  cleanup(dataDir)
+})
+
+/** The index over one host and these keys, on `dataDir`, logging to `log`, with no pass of its own. */
+function startIndexFor(dataDir: string, host: string, keys: Array<{ key: string; verifier: string; label: string; confidence: number }>, log: (line: string) => void) {
+  return startIndex({ dataDir, publicUrl: 'https://index.test.example', readSeconds: 0, listsRoot: listsDir({ hosts: [host], keys }), marketsDir: MARKETS, port: null, log })
+}

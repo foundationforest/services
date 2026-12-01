@@ -32,18 +32,12 @@ export type ListedKey = {
  */
 export type ListedApp = { name: string; message: string; about: string }
 
-/** An index whose reputation proofs this index shows. `self` is this index's own key. */
-export type ListedIndex = { index: string; name: string }
-
 export type Lists = {
   hosts: string[]
   keys: ListedKey[]
-  /** How many days old a root, not the newest, may be for a reputation proof to show. */
-  maxAgeDays: number
-  indexes: ListedIndex[]
   /** The apps a profile's page and a listing's page link to, to message the profile (lists/apps.json); none without the file. */
   apps: ListedApp[]
-  /** The numbers the ranking takes (config/scoring.json), each explained in README.md, How it scores. */
+  /** The numbers trust and ratings are worked out by (config/scoring.json), each explained in README.md, How trust works. */
   scoring: Numbers
 }
 
@@ -86,31 +80,37 @@ export function loadLists(root: string): Lists {
   })
   if (new Set(keys.map((k) => k.key)).size !== keys.length) fail('lists/verifiers.json', 'a key is listed twice')
 
-  const indexesFile = read(root, 'lists/indexes.json')
-  if (!Number.isSafeInteger(indexesFile.maxAgeDays) || (indexesFile.maxAgeDays as number) < 1) fail('lists/indexes.json', 'maxAgeDays is a whole number of days from 1')
-  if (!Array.isArray(indexesFile.indexes)) fail('lists/indexes.json', 'indexes is a list')
-  const indexes = indexesFile.indexes.map((i): ListedIndex => {
-    if (!isObject(i) || typeof i.name !== 'string' || (i.index !== 'self' && !publicKeyFromAddress(i.index))) fail('lists/indexes.json', `${JSON.stringify(i)}: each is { index: self or an address, name }`)
-    return { index: i.index as string, name: i.name }
-  })
-
   const apps = existsSync(join(root, 'lists/apps.json')) ? appsOf(read(root, 'lists/apps.json')) : []
 
   const scoringFile = read(root, 'config/scoring.json')
-  const { vouchStep, reportCut, marketWeight, tolerance, maxRounds } = scoringFile
-  if (!isNumber(vouchStep) || vouchStep < 0 || vouchStep > 1) fail('config/scoring.json', 'vouchStep is from 0 to 1')
-  if (!isNumber(reportCut) || reportCut < 0 || reportCut > 1) fail('config/scoring.json', 'reportCut is from 0 to 1')
-  if (!isNumber(marketWeight) || marketWeight <= 0) fail('config/scoring.json', 'marketWeight is above 0')
-  if (!isNumber(tolerance) || tolerance <= 0) fail('config/scoring.json', 'tolerance is above 0')
-  if (!Number.isSafeInteger(maxRounds) || (maxRounds as number) < 1) fail('config/scoring.json', 'maxRounds is a whole number from 1')
+  const scoring = scoringOf(scoringFile)
 
   return {
     hosts,
     keys,
-    maxAgeDays: indexesFile.maxAgeDays as number,
-    indexes,
     apps,
-    scoring: { vouchStep, reportCut, marketWeight, tolerance, maxRounds: maxRounds as number },
+    scoring,
+  }
+}
+
+/** config/scoring.json's numbers, each checked. */
+function scoringOf(file: { [key: string]: unknown }): Numbers {
+  const at = (name: keyof Numbers, ok: (v: number) => boolean, what: string): number => {
+    const v = file[name]
+    if (!isNumber(v) || !ok(v)) fail('config/scoring.json', `${name} is ${what}`)
+    return v
+  }
+  const days = (v: number) => Number.isSafeInteger(v) && v >= 1
+  return {
+    reportWeight: at('reportWeight', (v) => v > 0, 'above 0'),
+    reportsProofDays: at('reportsProofDays', days, 'a whole number of days from 1'),
+    trustProofDays: at('trustProofDays', days, 'a whole number of days from 1'),
+    roundTo: at('roundTo', (v) => Number.isSafeInteger(v) && v >= 1 && 100 % v === 0, 'a whole number from 1 that 100 divides'),
+    newUntil: at('newUntil', (v) => v >= 0, '0 or above'),
+    reportUnit: at('reportUnit', (v) => Number.isSafeInteger(v) && v >= 1, 'a whole number from 1'),
+    marketWeight: at('marketWeight', (v) => v > 0, 'above 0'),
+    tolerance: at('tolerance', (v) => v > 0, 'above 0'),
+    maxRounds: at('maxRounds', (v) => Number.isSafeInteger(v) && v >= 1, 'a whole number from 1'),
   }
 }
 

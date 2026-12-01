@@ -1,6 +1,6 @@
-// `/search`: the listings this index lists, each with what its profile shows (its ratings, trust,
-// uniqueness and checks), in one of three orders: Top rated, by its ratings with one unit of its
-// market's average added (README.md, How it scores), then the newest listing; Nearest; Cheapest.
+// `/search`: the listings this index lists, each with what its profile shows (its badge, ratings,
+// trust, New, voice and checks), in one of three orders: Top rated, by its ratings with one unit of
+// its market's average added (README.md, How trust works), then the newest listing; Nearest; Cheapest.
 // `find`, below, is a market's page's too (market.ts), with its market and side fixed.
 //
 //   q            words in the listing, each a word's start, all of them (FTS5)

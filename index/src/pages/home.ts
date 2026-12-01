@@ -42,7 +42,7 @@ export const home: Page<Home> = {
         listed: Object.fromEntries(m.roles.map((r) => [r.role, listed(m.name, r.role)])),
         words: Object.fromEntries(m.roles.map((r) => [r.role, r.listings])),
       })),
-      lists: listsOf(lists, self),
+      lists: listsOf(lists),
     }
   },
   title: () => 'Forest index: markets',

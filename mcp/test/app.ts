@@ -9,9 +9,10 @@
 // - keeps the wallet, the Profiles folder's balance at each host, where gifts and buys land, and
 //   funds a folder from it (`fund`): a buy paid from the wallet with the Profiles folder's main key,
 //   its credits spent into that folder. The credits say nothing about who paid for them;
-// - makes a profile: its profile entry with its market and role, its hosts, its main key's public
+// - makes a profile: its profile entry with its market and role, or its label alone for a label with
+//   no slash, the personal profile's, its hosts, its main key's public
 //   encryption key (so it takes inbox entries), both pay addresses, a verification made on the
-//   device for each stamp it keeps, and any more proofs;
+//   device for each stamp it keeps, and any more proofs; and shows a proof made later on it;
 // - at the connect page, on the person's yes: makes the AI app's connection folder, named by a key
 //   made at random, its first write paid as the device chooses (`pay`): its profile entry, which
 //   holds only its hosts, and its `connection` entry, the AI app's name and a random secret. Then,
@@ -132,9 +133,9 @@ export class App {
   }
 
   /**
-   * A new profile, `<market>/<role>`, listed in the Profiles folder: its profile entry with its
-   * market, role and hosts, its public encryption key, both pay addresses, a verification for each
-   * stamp this device keeps, then `proofs`. Gives back its address.
+   * A new profile, `<market>/<role>` or `personal`, listed in the Profiles folder: its profile entry
+   * with its market and role, or its label, and its hosts, its public encryption key, both pay
+   * addresses, a verification for each stamp this device keeps, then `proofs`. Gives back its address.
    */
   async addProfile(label: string, more: { proofs?: Body[] } = {}): Promise<string> {
     const [market, role] = label.split('/')
@@ -146,8 +147,7 @@ export class App {
     }
     const proofs = [...verifications, ...(more.proofs ?? [])]
     const body: Body = {
-      market: market!,
-      role: role!,
+      ...(role === undefined ? { label } : { market: market!, role }),
       hosts: this.hosts,
       openKey: (await openingHalf(main.secret)).openKey,
       pay: { ...(await payAddresses(this.seed, label)) },
@@ -167,6 +167,14 @@ export class App {
   async note(label: string, address: string): Promise<{ path: string; locked: { private: string }; body: Body } | undefined> {
     const { main, view } = await this.folder(label)
     return (await opened(view, 'key', (await openingHalf(main.secret)).identity)).find((n) => n.body.key === address)
+  }
+
+  /**
+   * `label`'s profile entry showing `proofs` beside its verifications, in place of any other proof
+   * it showed: as the app shows a reports proof, or a trust proof, it made on the device.
+   */
+  async showProofs(label: string, proofs: Body[]): Promise<void> {
+    await this.changeProfile(label, (body) => ({ ...body, proofs: [...((body.proofs as Body[] | undefined) ?? []).filter((p) => p.circuit === 'verification'), ...proofs] }))
   }
 
   /** `label`'s profile entry, changed by `change`, given the new one's time, and written by its main key at it. */

@@ -33,7 +33,7 @@ import { search, type SearchPage } from '../src/pages/search.ts'
 import { about } from '../src/pages/about.ts'
 import { draw, esc, type Page, short, siteOf } from '../src/pages/template.ts'
 import { validateJsonLd } from './schemaorg/validate.ts'
-import { at, index, listsDir, verifier, MARKETS, page, placeFile, post, profile, publishProfile, startHost, TEST_APPS, twin } from './world.ts'
+import { at, index, listsDir, verifier, MARKETS, page, placeFile, post, profile, publishProfile, reportsProofOf, startHost, TEST_APPS, trustProofOf, twin } from './world.ts'
 
 const BASE = 'https://index.test.example'
 /** The site's fixed parts, as the index draws its pages with them: the markets, and the apps the test lists name. */
@@ -119,6 +119,15 @@ before(async () => {
   await post(host.url, written)
   i = await index({ hosts: [host.url], keys }, { places })
   await i.pass()
+  // The two students' reviews count once each shows a trust proof, copied from their personal
+  // profile, which shows a reports proof: each a newcomer, voice 40, so every score weighs the same.
+  for (const s of [s1!, s2!]) {
+    const personal = await profile('personal', [by], s.seed)
+    await publishProfile(host.url, { ...personal, proofs: [...personal.proofs, await reportsProofOf(i, s.seed)] as never })
+  }
+  await i.pass()
+  for (const s of [s1!, s2!]) await publishProfile(host.url, { ...s, proofs: [...s.proofs, await trustProofOf(i, s.seed, s.label)] as never })
+  await i.pass()
 })
 after(async () => {
   await i.close()
@@ -126,8 +135,8 @@ after(async () => {
 })
 
 const keysOf = (o: object) => Object.keys(o).sort()
-const RESULT = ['checks', 'listing', 'market', 'profile', 'ratings', 'role', 'trust', 'uniqueness']
-const SHOWN = ['ratings', 'trust', 'uniqueness']
+const RESULT = ['badge', 'checks', 'listing', 'market', 'new', 'profile', 'ratings', 'role', 'trust', 'voice']
+const SHOWN = ['badge', 'new', 'ratings', 'trust', 'voice']
 /** Every field a listing gave before listings had pages, and the two added beside them: its page and its photos. */
 const LISTING = ['address', 'body']
 const LISTING_ADDED = ['photos', 'url']
@@ -208,34 +217,33 @@ test('the JSON answers, in their shapes: every field they gave, and those added 
   assert.deepEqual((await s('')).found, { lessons: 4, repairs: 1, wardrobe: 1 })
 
   const p = (await twin<{ [k: string]: unknown }>(i, `/profiles/${people.a!.key.address}.json`)).body
-  assert.deepEqual(keysOf(p), both(['address', 'checks', 'index', 'listings', 'profile', 'proofs', 'reports', 'reviews', 'signature', 'statement', 'vouches', 'words', ...SHOWN], ['message']))
+  assert.deepEqual(keysOf(p), both(['address', 'checks', 'index', 'kind', 'listings', 'profile', 'proofs', 'reports', 'reviews', 'signature', 'statement', 'vouches', ...SHOWN], ['message']))
   for (const x of p.listings as object[]) assert.deepEqual(keysOf(x), both([...LISTING, 'listed', 'time'], LISTING_ADDED))
   assert.deepEqual(p.message, [{ name: 'Forest app', url: `https://app.test.example/message?to=${addressOf('a')}` }])
   const reviews = p.reviews as { received: Array<{ [k: string]: unknown }>; given: unknown[] }
   assert.deepEqual(keysOf(reviews), ['given', 'received'])
   for (const r of reviews.received) assert.deepEqual(keysOf(r), both(['address', 'body', 'counted', 'reviewer', 'time', 'weight', ...(r.counted ? [] : ['why'])].sort(), OTHER))
-  for (const kind of ['vouches', 'reports', 'words']) assert.deepEqual(keysOf(p[kind] as object), ['given', 'received'])
+  for (const kind of ['vouches', 'reports']) assert.deepEqual(keysOf(p[kind] as object), ['given', 'received'])
   for (const kind of ['vouches', 'reports']) {
     const received = (p[kind] as { received: Array<{ [k: string]: unknown }> }).received
     assert.equal(received.length, 1, kind)
-    for (const r of received) assert.deepEqual(keysOf(r), both(['address', 'body', 'counted', 'time', 'writer', ...(r.counted ? [] : ['why'])].sort(), OTHER))
+    for (const r of received) assert.deepEqual(keysOf(r), both(['address', 'body', 'counted', 'time', 'weight', 'writer', ...(r.counted ? [] : ['why'])].sort(), OTHER))
   }
-  const words = (p.words as { received: Array<{ [k: string]: unknown }> }).received
-  assert.deepEqual(words.map((w) => [keysOf(w), w.word]), [0, 1].map(() => [['subject', 'weight', 'word', 'writer'], 'vouch']))
-  // Two raters of 9: a rating of 9, shown as it is. Each is a vouch, so a's trust is above a
-  // newcomer's 50, and below 100.
-  assert.deepEqual(p.ratings, { value: 9, count: 2 })
-  assert.equal(p.uniqueness, 75)
-  assert.ok((p.trust as number) > 50 && (p.trust as number) < 100, `${p.trust}`)
+  // Two raters of 9, each at voice 40: a rating of 9, shown as it is. a shows no trust proof, so it
+  // is Outdated: no trust, voice 0.
+  assert.deepEqual([p.kind, p.ratings, p.badge, p.trust, p.new, p.voice], ['market', { value: 9, count: 2 }, 75, null, false, 0])
 
   // The statement of what it shows, signed by the index's key.
   const { statement, signature } = p as unknown as { statement: string; signature: string }
-  assert.deepEqual(JSON.parse(statement), { index: i.address, profile: people.a!.key.address, ratings: { value: '9.0', count: 2 }, trust: p.trust, uniqueness: 75, time: JSON.parse(statement).time })
+  assert.deepEqual(JSON.parse(statement), { index: i.address, profile: people.a!.key.address, badge: 75, ratings: { value: '9.0', count: 2 }, trust: null, new: false, voice: 0, time: JSON.parse(statement).time })
   assert.ok(checkBytes(i.address, new TextEncoder().encode(statement), unpackSignature(b64u.decode(signature))!))
+  // A student shows its trust proof's numbers: a newcomer's 50, New, voice 40.
+  const s1 = (await twin<{ [k: string]: unknown }>(i, `/profiles/${people.s1!.key.address}.json`)).body
+  assert.deepEqual([s1.trust, s1.new, s1.voice], [50, true, 40])
 
-  // A profile that does not count has a page, and no rating, trust or uniqueness.
+  // A profile that does not count has a page, and no rating, trust or badge.
   const u = (await twin<{ [k: string]: unknown }>(i, `/profiles/${people.uncounted!.key.address}.json`)).body
-  assert.deepEqual([u.ratings, u.trust, u.uniqueness, u.statement], [{ value: null, count: 0 }, 0, 0, undefined])
+  assert.deepEqual([u.kind, u.ratings, u.trust, u.badge, u.voice, u.statement], ['market', { value: null, count: 0 }, null, 0, 0, undefined])
   assert.deepEqual(u.checks, [])
 })
 
@@ -378,12 +386,18 @@ test('results, one look: a picture and three lines in a grid, or two lines in a 
   assert.equal(titleOf(SITE, 'wardrobe', 'seller', { title: '  ', description: 'A wool coat.' }), 'A wool coat.')
 })
 
-test('trust and uniqueness only in a fold', async () => {
+test("trust on a counted profile's own page, never in a result or on a listing's page; voice and badge only in a fold", async () => {
   const outsideFolds = (html: string) => mainOf(html).replace(/<details[\s\S]*?<\/details>/g, '')
-  for (const path of ['/', '/markets/lessons', '/markets/wardrobe', '/search?q=maths', `/profiles/${addressOf('a')}`, `/profiles/${addressOf('a')}/listing/a`, `/profiles/${addressOf('uncounted')}`]) {
-    const html = outsideFolds((await page(i, path)).text)
-    assert.ok(!/trust|uniqueness/i.test(html), path)
+  /** The words a page shows, its tags and their names left out. */
+  const wordsOf = (html: string) => html.replace(/<[^>]*>/g, ' ')
+  for (const path of ['/', '/markets/lessons', '/markets/wardrobe', '/search?q=maths', `/profiles/${addressOf('a')}/listing/a`, `/profiles/${addressOf('uncounted')}`]) {
+    const html = wordsOf(outsideFolds((await page(i, path)).text))
+    assert.ok(!/trust|voice|badge/i.test(html), path)
   }
+  const a = outsideFolds((await page(i, `/profiles/${addressOf('a')}`)).text)
+  assert.ok(a.includes('<span class="s">Trust</span> <span class="flag" title="Outdated: no proof of its trust this index counts, so its word weighs nothing.">Outdated</span>'))
+  assert.ok(outsideFolds((await page(i, `/profiles/${addressOf('s1')}`)).text).includes('<span class="s">Trust 50</span> <span class="flag" title="New: few people have vouched for this person yet.">New</span>'))
+  assert.ok(!/voice|badge/i.test(wordsOf(a)))
 })
 
 test("search: words, market, role, a place, a rating, raters, pages; Top rated by ratings with the market's average added", async () => {
@@ -592,7 +606,7 @@ test("a listing's page and its twin: its fields in its market's order, its place
   assert.deepEqual(keysOf(o.listing), both([...LISTING, 'listed', 'time'], LISTING_ADDED))
   assert.deepEqual([o.index, o.profile, o.market, o.role, o.listing.address, o.listing.url, o.listing.listed], [i.address, a, 'lessons', 'tutor', `${a}/listing/a`, `${BASE}/profiles/${a}/listing/a`, true])
   const p = (await twin<ProfilePage>(i, `/profiles/${a}.json`)).body
-  assert.deepEqual([o.checks, o.ratings, o.trust, o.uniqueness], [p.checks, p.ratings, p.trust, p.uniqueness])
+  assert.deepEqual([o.checks, o.ratings, o.badge, o.trust, o.new, o.voice], [p.checks, p.ratings, p.badge, p.trust, p.new, p.voice])
   assert.deepEqual(o.listing.body, p.listings.find((x) => x.address === `${a}/listing/a`)!.body)
   // Its message link is each app's about: the profile, and the listing's full address.
   assert.deepEqual(o.message, [{ name: 'Forest app', url: `https://app.test.example/message?to=${a}&listing=${encodeURIComponent(`${a}/listing/a`)}` }])
@@ -824,7 +838,7 @@ test('the profile page: its animal, name, badges and rating, Message; the number
     `<div class="phead"><div class="me"><span class="av animal lg" style="--h:${colorOf('lessons')}" aria-hidden="true"><svg class="i" data-animal="${animalOf(a)[0]}"`,
     '<h1>Lessons tutor<span class="badges"><span class="vb lg" role="img" aria-label="Verified with a selfie" title="Verified with a selfie">',
     `<span class="s">${short(a)}</span><span class="rated"><span class="rate">`,
-    '9.0</span><span class="s">· 2 reviews</span></span>',
+    '9.0</span><span class="s">· 2 reviews</span> <span class="s">·</span> <span class="s">Trust</span> <span class="flag" title="Outdated: no proof of its trust this index counts, so its word weighs nothing.">Outdated</span></span>',
     `<a class="btn go wide" href="https://app.test.example/message?to=${a}">`,
     'Message</a></div>',
     '<h2>Offers</h2>',
@@ -834,7 +848,7 @@ test('the profile page: its animal, name, badges and rating, Message; the number
   ])
   assert.ok(at('Message</a></div>') < meaning)
   const numbers = html.slice(meaning, lists)
-  for (const text of ['<span class="d">9.0</span><p class="s">The average of 2 people&#39;s reviews', `<span class="d">${o.trust}</span><p class="s">Trust, 0 to 100`, '<span class="d">75</span><p class="s">Uniqueness, 0 to 100']) assert.ok(numbers.includes(text), text)
+  for (const text of ['<span class="d">9.0</span><p class="s">The average of 2 people&#39;s reviews', '<span class="d">–</span><p class="s"><span class="s">Trust</span> <span class="flag"', '<span class="d">0</span><p class="s">Voice, 0 to 100', '<span class="d">75</span><p class="s">Badge, 0 to 100']) assert.ok(numbers.includes(text), text)
   // The reviews it received, newest first: each its score, its month, its text, its writer's animal
   // and short name, a link to them; one that does not count says why. Vouches are in the fold.
   const reviews = html.slice(at('<h2 id="reviews">'), fold).match(/<div class="rv">[\s\S]*?<\/div>/g)!
@@ -843,13 +857,29 @@ test('the profile page: its animal, name, badges and rating, Message; the number
   assert.match(reviews.find((r) => r.includes(s1))!, new RegExp(`^<div class="rv"><span class="line"><span class="rate">${ICON('star').source}9</span><span class="xs"><time datetime="[\\d-]{7}">[^<]+</time></span></span><span class="text">Very clear\\.</span><a class="who" href="${BASE}/profiles/${s1}"><span class="av animal xs look" style="--h:${colorOf('lessons')}" aria-hidden="true"><svg class="i" data-animal="${animalOf(s1)[0]}"[^>]*>.*?</svg></span><span>${short(s1)}</span></a></div>$`))
   assert.ok(reviews.find((r) => r.includes(addressOf('uncounted')))!.includes('<span class="s red">Does not count: '))
   assert.ok(!html.slice(lists, fold).includes('Vouch'))
-  const inFold = [`<code>${a}</code>`, '<h3>Reviews received</h3>', '<h3>Reviews given</h3>', '<h3>Vouches and reports received</h3>', '<h3>Vouches and reports given</h3>', '<h3>Words</h3>', '<h3>Proofs</h3>', '<h3>Signed statement</h3>', `<code>${esc(o.statement!)}</code>`, `<code>${o.signature}</code>`, 'Counts, weight ']
+  const inFold = [`<code>${a}</code>`, '<h3>Reviews received</h3>', '<h3>Reviews given</h3>', '<h3>Vouches and reports received</h3>', '<h3>Vouches and reports given</h3>', '<h3>Proofs</h3>', '<h3>Signed statement</h3>', `<code>${esc(o.statement!)}</code>`, `<code>${o.signature}</code>`, 'Counts, weight ']
   for (const text of inFold) assert.ok(at(text) > fold && at(text) < end, text)
-  // A profile no verification counts for: no badge, no rating, and 0 and 0 in its fold.
+  // A profile no verification counts for: no badges, no rating, and a voice and a badge of 0 in its fold.
   const u = mainOf((await page(i, `/profiles/${addressOf('uncounted')}`)).text)
   assert.ok(u.includes(`<h1>Lessons tutor</h1><span class="s">${short(addressOf('uncounted'))}</span><span class="rated"><span class="s">Not verified here</span></span>`))
-  assert.ok(u.includes('<span class="d">–</span><p class="s">No rating: no one this index counts has rated it.</p>'))
+  assert.ok(u.includes('<span class="d">–</span><p class="s">No rating: no one with a voice here has rated it.</p>'))
   assert.equal(u.match(/<span class="d">0<\/span>/g)!.length, 2)
+  // A personal profile: its trust in place of a rating, who vouches for it and whom it vouches for in
+  // place of listings and reviews, and its own numbers in the fold.
+  const own = i.store.db.prepare("select address from profiles where label = 'personal' order by address").get() as { address: string }
+  const ph = mainOf((await page(i, `/profiles/${own.address}`)).text)
+  inOrder(ph, [
+    '<h1>Personal profile<span class="badges">',
+    '<span class="rated"><span class="s">Trust 50</span> <span class="flag" title="New: few people have vouched for this person yet.">New</span></span>',
+    '<span class="d">50</span><p class="s"><span class="s">Trust 50</span>',
+    '<span class="d">40</span><p class="s">Voice, 0 to 100',
+    '<span class="d">75</span><p class="s">Badge, 0 to 100',
+    '<span class="d">100</span><p class="s">Judgment, 0 to 100',
+    '<span class="d">0.00</span><p class="s">Vouches:',
+    '<span class="d">0.00</span><p class="s">Reports:',
+    '<div class="lists"><h2>Vouches</h2>\n<p class="s">None yet.</p>\n<h2>Vouches for</h2>\n<p class="s">No one yet.</p></div>',
+  ])
+  assert.ok(!ph.includes('No rating') && !ph.includes('<h2 id="reviews">'))
   // Wardrobe shows its listings as a grid; a student's animal is light.
   assert.ok(mainOf((await page(i, `/profiles/${addressOf('seller')}`)).text).includes('<h2>Offers</h2>\n<div class="grid">'))
   assert.ok((await page(i, `/profiles/${s1}`)).text.includes(`<span class="av animal lg look" style="--h:${colorOf('lessons')}"`))
@@ -1002,14 +1032,17 @@ test('the About page and its twin: what this index is, its links, what it reads,
     'Anyone can run another index with its own lists and rules, starting from this code.',
     `<a class="li" href="${BASE}/index.json">`,
     'Everything as JSON',
+    `<a class="li" href="${BASE}/v1/lists/reports">`,
+    'Its reports list, signed',
+    `<a class="li" href="${BASE}/v1/lists/trust">`,
+    'Its trust list, signed',
     `<a class="li" href="${BASE}/skill.md">`,
     '<a class="li" href="https://github.com/foundationforest/services/tree/main/index">',
     '<h2>What it reads</h2>',
     `<code>${host.url}</code>`,
     `The face check of ${by.name}, confidence 0.75: <code>${by.key}</code>`,
-    `Test index: <code>${i.address}</code>`,
-    'or one it signed in the last 30 days.',
     `<span class="s">Its address</span><code>${i.address}</code>`,
+    'which signs what each profile shows and each root of its reports list and its trust list.',
     `<span class="s">Names of places</span><span>${esc(o.credit)}</span>`,
   ])
   assert.equal(inWords('home-cleaning'), 'Home cleaning')

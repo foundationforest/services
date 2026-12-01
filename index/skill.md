@@ -1,12 +1,14 @@
 # Reading the Forest index: a skill for AI agents
 
 Forest is open software for people to offer, pay and review each other through profiles they own. A
-profile is one person's identity in one market and role, its label, such as `tutoring/tutor`; its
-address is its name. This index ranks what is public: it reads the hosts it lists, keeps the
-profiles whose profile entry carries a verification that checks for a verifier key it lists (a
-proof that the person behind the profile holds a stamp from a verifier this index counts as checking
-one real person), ranks them, and serves what it finds. A profile that does not count here still has
-a page, with what this index made of each of its proofs.
+market profile is one person's identity in one market and role, its label, such as `tutoring/tutor`;
+each person also has one personal profile, label `personal`, in no market, where people vouch for
+and report each other. A profile's address is its name. This index ranks what is public: it reads
+the hosts it lists, keeps the profiles whose profile entry carries a verification that checks for a
+verifier key it lists (a proof that the person behind the profile holds a stamp from a verifier this
+index counts as checking one real person), works out each person's trust, rates each market
+profile, and serves what it finds. A profile that does not count here still has a page, with what
+this index made of each of its proofs.
 
 ## How to read
 
@@ -30,33 +32,46 @@ a page, with what this index made of each of its proofs.
   nearest its centre. A date is one day, `{ "on" }`, a weekly repeat, `{ "every": ["monday"] }`
   with a `from` and a `to` if wanted, or a span, `{ "from", "to" }`, and each may hold hours,
   `start` and an `end` if wanted, as clock times, with their `zone`, a time zone by name. A choice
-  is one of its field's values, such as a language by its code, `es`. In this index's JSON, a rating, a
-  trust and a uniqueness are plain numbers; in its signed `statement`, a rating is text.
+  is one of its field's values, such as a language by its code, `es`. In this index's JSON, every
+  number is a plain number; in its signed `statement`, a rating, vouches and reports are text.
 
 ## What each profile shows
 
-Every profile this index counts shows three things, each ranked inside its own market only:
+Two actions say what one person thinks of another, each from their personal profile: a **vouch**,
+"I know this person is real and honest", and a **report**, "this person is fake or a scam"; a market
+profile may report another of its own market too. Of one writer's vouch and report about one
+profile, the later counts. Four numbers come from them, each 0 to 100:
 
-- **Ratings,** `{ "value", "count" }`: `value` is the profile's rating from 1 to 10, to one decimal,
-  and `count` is how many raters scored it. The rating is the plain weighted average of its scores,
-  shown as it is: one 10 from one rater shows 10, with a count of 1, so read the count beside it. A
-  score weighs more from a rater with more uniqueness and trust, and counts for what it means from
-  that rater: a tough rater's high scores weigh more and its low ones less; an easy rater's the
-  other way. `value` is null with no rating.
-- **Trust,** from 0 to 100: what others' words make of this profile. A newcomer's is 50, whatever
-  its checks. It rises with each vouch, and with each rating it gets, since a rating is a vouch
-  (the rater dealt with it), and falls with each report; each counts by its giver's uniqueness
-  times trust. Trust does not say which checks the profile has: read `checks` beside it.
-- **Uniqueness,** from 0 to 100: how sure this index is that the profile is one real person, from
-  the checks its verifications count for: 75 with a face check, 99 with a face check and an ID check;
-  and so how much its own words and scores weigh, times its trust.
+- **Badge:** how sure this index is that the profile is one real person, from the checks its
+  verifications count for: 75 with a face check, 99 with a face check and an ID check.
+- **Trust:** what others' vouches and reports make of the person. A newcomer's is 50. Vouches
+  raise it, each by its giver's voice; reports lower it, each weighing three vouches. A report on a
+  personal profile counts at once; one on a market profile once the person shows a reports proof
+  made after it.
+- **Judgment:** how well the people this person vouches for kept their trust against their
+  reports. 100 until someone they vouched for is reported.
+- **Voice:** badge times trust times Judgment: what the person's vouches, reports and reviews
+  weigh. A writer's reports share its voice, each its voice divided by how many it wrote.
+
+A person is **New** while their vouches add up to less than 5. Trust, voice and Judgment show to the
+nearest 5. A market profile shows its person's trust, voice and New as its trust proof copied them
+from this index's trust list; with no trust proof this index counts, it is **Outdated**: `trust` is
+null, `voice` 0, and its reviews and reports weigh nothing. A personal profile with no reports proof
+this index counts is Outdated too, and has no trust, voice or Judgment.
+
+- **Ratings,** `{ "value", "count" }`, on a market profile: `value` is the profile's rating from 1 to
+  10, to one decimal, and `count` is how many raters scored it. The rating is the plain weighted
+  average of its scores, each weighed by its writer's voice, shown as it is: one 10 from one rater
+  shows 10, with a count of 1, so read the count beside it. A review from a writer whose voice is 0
+  does not count. `value` is null with no rating.
 
 On the pages, a result shows its listing's first photo, its title (its `title`, else its
 description's first line) and its first price, and its profile's rating with how many raters scored
 it, "★ 9.2 (14)", and, near a place, its distance; nothing when no one has rated it. A profile's
 page and a listing's show the profile's animal, the Forest app's for its address, and its badges,
-"Verified with a selfie" for a face check and "Verified with ID" for an ID check. Its trust and its
-uniqueness are in a fold on its profile's page, What these mean, with what each means. A review's
+"Verified with a selfie" for a face check and "Verified with ID" for an ID check. A profile's page
+shows its trust, with New or Outdated beside it; its other numbers are in a fold, What these mean,
+with what each means. A review's
 date there is its entry's `time`, in UTC. Each field is under its market's label for it, and each
 answer reads as the markets read it in English: a choice in words, `like-new` as "Like new", or by
 its label, `xl` as "XL" or a language's code `es` as "Spanish"; a number in its field's unit, `"45"`
@@ -82,8 +97,7 @@ page say so), its roles, how many listings each role has `listed`, such as
 `{ "tutor": 3, "student": 1 }`, and each role's word for its listings, `offers` or `requests`, such
 as `{ "tutor": "offers", "student": "requests" }`, and the lists it reads by: `hosts`; `keys`, each
 verifier key it counts with its `verifier`, its `label` (such as face check) and its `confidence`
-from 0 to 1, that a profile it checked is one real person; `indexes`, whose reputation
-proofs it shows; and `maxAgeDays`.
+from 0 to 1, that a profile it checked is one real person.
 
     GET https://index.forest.foundation/markets/<name>.json
 
@@ -149,8 +163,8 @@ none, and `found` how many results each market holds, every page of them, such a
 - `limit` (20 unless given, at most 100) and `offset`, for the next page.
 
 A result is `{ "profile", "market", "role", "listing": { "address", "body", "url", "photos" },
-"ratings", "trust", "uniqueness", "checks" }`: the listing, with what its profile shows and its
-checks. The listing's body holds its market's fields; `url` is its page; `photos` links to each file
+"ratings", "badge", "trust", "new", "voice", "checks" }`: the listing, with what its profile shows
+and its checks. The listing's body holds its market's fields; `url` is its page; `photos` links to each file
 its fields name, at the first host its profile entry names, `<host>/v1/files/<sha256>`. This index
 keeps no bytes. Top rated sorts by each profile's rating with one rater's worth of its market's
 average added, so a profile with few scores sits near the average, then by the newest listing; a
@@ -163,19 +177,28 @@ and `near.name` in the link, so the page never asks for it again.
 
     GET https://index.forest.foundation/profiles/<address>.json
 
-- `profile`: its profile entry, as the hosts serve it: `market`, `role`, `hosts` (where its folder
-  is), `openKey` (what an inbox entry to it is locked to; with none, it takes no inbox entries),
+- `kind`: `market` or `personal`, by its profile entry's label; null for a label this index does
+  not count.
+- `profile`: its profile entry, as the hosts serve it: `market` and `role`, or `label` for the
+  personal profile, `hosts` (where its folder is), `openKey` (what an inbox entry to it is locked to; with none, it takes no inbox entries),
   `pay` (its pay addresses, any of `{ "solana", "evm" }`), `keys` (the access keys it hands out,
   each with what it `can` do), `proofs`.
 - `checks`: each verifier key it counts for here, `{ "verifier", "key", "label" }`, such as a face
-  check. Its uniqueness comes from these.
-- `ratings`, `trust`, `uniqueness`: what it shows, as above. A profile that does not count has no
-  rating, and a trust and uniqueness of 0. A profile whose `market` is no longer in the directory
-  never counts, and its page, and each of its listings' pages, says so.
+  check. Its badge comes from these.
+- `badge`, `ratings`, `trust`, `new`, `voice`: what it shows, as above; a personal profile's ratings
+  are always none. A profile that does not count has badge 0, no rating, trust null and voice 0. A
+  profile whose `market` is no longer in the directory never counts, and its page, and each of its
+  listings' pages, says so.
+- `personal`, for a counted personal profile: `{ "judgment", "vouches", "reports", "vouchedFor" }`,
+  its Judgment (null when Outdated), its vouches' total weight, its reports' total (null when
+  Outdated), and each person it vouches for, `{ "profile", "kept" }`, `kept` how much of their trust
+  they kept against their reports, 0 to 1, null when their numbers are not known.
 - `statement` and `signature`, for a profile that counts: `statement` is what this index signed,
-  canonical JSON of `{ index, profile, ratings: { value, count }, trust, uniqueness, time }`,
-  the rating's value as text; `signature` is its EdDSA-Poseidon signature over the statement's UTF-8
-  bytes, by the key whose address is `index`, which the standard's keys check (`checkBytes`).
+  canonical JSON of `{ index, profile, badge, ratings: { value, count }, trust, new, voice, time }`
+  for a market profile, `{ index, profile, badge, trust, new, voice, judgment, vouches, reports,
+  time }` for a personal profile, a rating's value, vouches and reports as text; `signature` is its
+  EdDSA-Poseidon signature over the statement's UTF-8 bytes, by the key whose address is `index`,
+  which the standard's keys check (`checkBytes`).
 - `listings`: each listing, `{ "address", "body", "time", "listed", "url", "photos" }`, with `why`
   when it is not listed (it does not fit its market, its profile does not count, or it was deleted:
   a deleted listing keeps its last body here, and that body's time, so a review that names it still
@@ -185,22 +208,21 @@ and `near.name` in the link, so the page never asks for it again.
   "why", "weight", "market", "role", "checks" }`. A review's body holds its `subject`, its `score`,
   any `text`, the `listing` it is about, and the fields its market adds. `time` is as for a listing.
   `counted` says whether it counts here; `why`, only when it does not, says why (its writer does not
-  count, it gives no score, it is about another market or its own writer, or a later one by the same
-  writer about the same profile and listing counts instead). `weight` is how much its score weighs
-  in the rating, split equally across that rater's reviews of the profile. `market`, `role` and
+  count, it gives no score, it is about another market or its own writer, a later one by the same
+  writer about the same profile and listing counts instead, or its writer's voice is 0). `weight` is
+  how much its score weighs in the rating, its writer's voice from 0 to 1, split equally across that
+  rater's reviews of the profile. `market`, `role` and
   `checks` are the other profile's: its writer's on one received, its subject's on one given, as
   this index holds them, `checks` as above; `null`, `null` and `[]` for one with no profile entry
   here.
 - `vouches` and `reports`: `received` and `given`, each `{ "writer", "address", "body", "time",
-  "counted", "why", "market", "role", "checks" }`. A vouch says "I know this profile is real and
-  honest"; a report says "this profile is fake or a scam"; each body holds its `subject` and any
-  `text`. `time`, `counted`, `why`, `market`, `role` and `checks` as for a review; one vouch and one
-  report count per writer and profile, the latest.
-- `words`: `received` and `given`, each `{ "writer", "subject", "word", "weight" }`: each writer's
-  one word about a profile, `report` if its latest counted entry about it is a report, otherwise
-  `vouch`, and its weight, the writer's uniqueness times trust, from 0 to 1. Trust comes from these.
-- `proofs`: each proof on the profile entry, with what this index made of it: a verification's
-  `result` is `counts` or why not; a reputation proof's shows the `trust` it carries.
+  "counted", "why", "weight", "market", "role", "checks" }`. Each body holds its `subject` and any
+  `text`. `time`, `counted`, `why`, `market`, `role` and `checks` as for a review; per writer and
+  profile, the latest vouch or report counts. A vouch's `weight` is its writer's voice, from 0 to 1;
+  a report's, its writer's share of its voice.
+- `proofs`: each proof on the profile entry, with what this index made of it, `result` `counts` or
+  why not: a verification; a reports proof, on a personal profile, with its `total`; a trust proof,
+  on a market profile, with the `numbers` it copied, trust, voice and New.
 - `message`: `[{ "name", "url" }]`, a link to message the profile from each app this index lists.
   A listing's page gives each app's link to message it about that listing instead.
 
@@ -209,9 +231,9 @@ and `near.name` in the link, so the page never asks for it again.
     GET https://index.forest.foundation/profiles/<address>/listing/<id>.json
 
 A listing's own page, at its address under `/profiles`: `{ "index", "profile", "market", "role",
-"listing", "checks", "ratings", "trust", "uniqueness", "fields", "pieces", "units", "labels",
-"captions", "reviews", "message" }`. `listing` is as its profile's page gives it; `checks`,
-`ratings`, `trust` and `uniqueness` are its profile's; `message` is a link to message its profile
+"listing", "checks", "badge", "ratings", "trust", "new", "voice", "fields", "pieces", "units",
+"labels", "captions", "reviews", "message" }`. `listing` is as its profile's page gives it; `checks`,
+`badge`, `ratings`, `trust`, `new` and `voice` are its profile's; `message` is a link to message its profile
 about this listing from each app this index lists, the listing's full address in it; `fields` is the
 fields its market asks its role's listings, in that order, `title` and `description` first, then
 the market's preview, and `contact` last; `pieces` is each one's piece, as its market names it, a
@@ -233,19 +255,20 @@ gives, in the writer's words, and `message`. A listing that is not listed has it
 gives them, and the credit for the names of places on these pages, GeoNames'. Its page says what this index is, links to the JSON, this file and the source, and lists
 what it reads, its address and the credit.
 
-## The tree
+## The two lists
 
-    GET https://index.forest.foundation/v1/reputation
-    GET https://index.forest.foundation/v1/reputation/leaves
+    GET https://index.forest.foundation/v1/lists/reports
+    GET https://index.forest.foundation/v1/lists/trust
 
-The root of this index's tree of trusts, its time and signature, and every leaf, in the standard's
-format: a person proves a trust from their own profiles on their device, naming none of them, and
-carries it to another of their profiles. A leaf is one counted profile's, `{ "profile", "score" }`:
-its address, and its trust, from 0 to 100, as its score, so a proof carrying several profiles shows
-their average.
-A proof shows here against this index's newest root, or one it signed within `maxAgeDays`, in
-`/index.json`'s `lists`. It is only shown: the profile's own trust, uniqueness and ratings, and
-whether it counts, stay what its own verifications and words make them.
+Each whole, as this index last signed it, in the standard's format, so a person's app builds the
+list itself and proves from it on their device, and this index never learns which profiles are one
+person's: `{ "index", "root", "time", "signature", "leaves" }`, the root as 32 bytes in hex, signed
+with its time. The reports list adds `labels`, every label a reports proof on it must walk, each
+once: every label the markets have had, but `personal`. Its leaves are `{ "profile", "reports" }`,
+each counted market profile with counted reports, what they weigh in hundredths of a report. The
+trust list's are `{ "profile", "trust", "voice", "new" }`, each person with numbers, `new` 1 or 0,
+the three numbers a trust proof copies, in that order. A proof counts here against a list's newest
+signing, or one this index made within 30 days. 404 before the first signing.
 
 ## To act
 
