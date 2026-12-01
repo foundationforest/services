@@ -9,7 +9,8 @@ main way is `npm run e2e`, with no chain and no secret.
 
 - **Each device** is the reference app, [`mcp/test/app.ts`](../mcp/test/app.ts), unchanged: it holds
   the seed and the stamp, keeps the Profiles folder (the empty label's folder, locked to a key only
-  the seed gives, which lists the person's profiles and stamps), makes each profile with a verification,
+  the seed gives, which keeps the person's stamps and nothing for a profile), finds the person's
+  profiles from the seed by the markets' labels list, makes each profile with a verification,
   signs with its main key, writes straight to the host, funds each folder from its wallet, and makes
   the AI's connection, and shows a proof made later on a profile. What it has no method for,
   `e2e.ts` does with the standard's pieces: asking the stamp with its gift, collecting the gift's
@@ -40,7 +41,9 @@ and the run passes only if every step does.
 4. **Profiles:** each funds the market profile's folder from the wallet with 3 credits and the
    personal profile's with 2, each a buy paid from its balance, and adds both. Read back, each
    profile entry holds the market and role, or the label, a public encryption key, pay addresses
-   and a verification that checks.
+   and a verification that checks. Making them writes nothing to the Profiles folder: the host
+   holds the same entries there before and after, its profile entry and the stamp, and none under
+   `label/`.
 5. **Logins:** each AI's first act gets the challenge; the person ticks their market profile, and
    the app makes the connection folder (funded from the wallet with one credit), an access key with
    all four switches, its note and its access entry, and hands over the pointer. Read back: one
@@ -80,8 +83,10 @@ and the run passes only if every step does.
     with `until`, with its note and its access entry deleted; the MCP server answers the AI 401;
     what the keys wrote still counts on the host and the index, and a new write by them is refused
     (`unlisted`).
-13. **A new device:** from the seller's seed alone, the Profiles folder gives both profiles, each with
-    its folder, and its stamp.
+13. **A new device,** for each person: from the seed alone, with the markets' labels list, it finds
+    both profiles, the personal one included, each by asking the host for the folder its label
+    gives; the stamp, from the Profiles folder; and the buyer's connection, the seller's having
+    ended. Finding writes nothing: the host's feed takes nothing new.
 14. **Addresses:** no answer either AI got holds one of its own person's addresses (profiles, the
     personal profile's among them, pay addresses, Profiles folder, connection folder); each reads
     the other's, as it must.

@@ -60,6 +60,9 @@ export const MARKETS = (() => {
 
 export const LESSONS = JSON.parse(readFileSync(join(MARKETS, 'markets/lessons.json'), 'utf8'))
 
+/** The tests' markets' labels list, labels.json: the labels the person's app finds their profiles under. */
+export const LABELS = JSON.parse(readFileSync(join(MARKETS, 'labels.json'), 'utf8')) as string[]
+
 /** A listing that fits a tutor's lessons: its price per hour, its ages a range with no top, one level, as a tutor gives it, and its hours weekly in a zone. */
 export const lesson = (description: string): Body => ({
   description,
@@ -259,7 +262,7 @@ export async function world(options: { noApp?: boolean } = {}): Promise<World> {
   const hosts = [host.url!]
 
   const seed = newSeed()
-  const app = new App({ seed, hosts })
+  const app = new App({ seed, hosts, labels: LABELS })
   const own: World['own'] = {}
   for (const label of ['lessons/tutor', 'lessons/student', 'wardrobe/seller']) own[label] = await app.addProfile(label)
 

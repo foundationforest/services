@@ -64,6 +64,8 @@ export function web(reads: Omit<Context, 'base'>, base: string, root: string): W
     }
     // Each list whole, as its newest signing stands for it: no request takes one profile, since
     // asking for one would tell the index, and whoever logs its requests, which profile is the caller's.
+    // Beside it, what an app needs to keep its proofs counted: how many days old a signing a proof
+    // on it may name, when not the newest, and the seconds between passes.
     if (path === '/v1/lists/reports' || path === '/v1/lists/trust') {
       const list = path.slice('/v1/lists/'.length) as ListName
       const signing = newestSigning(ctx.store, list)
@@ -73,7 +75,8 @@ export function web(reads: Omit<Context, 'base'>, base: string, root: string): W
       )
       if (leaves.some((l) => Object.keys(l).length !== WIDTH[list] + 1)) throw new Error(`a ${list} leaf of another width`)
       const { root, time, signature, labels } = signing
-      return json({ index: ctx.self, root, time, signature, ...(list === 'reports' && { labels }), leaves })
+      const proofDays = list === 'reports' ? ctx.lists.scoring.reportsProofDays : ctx.lists.scoring.trustProofDays
+      return json({ index: ctx.self, root, time, signature, ...(list === 'reports' && { labels }), proofDays, readSeconds: ctx.readSeconds, leaves })
     }
 
     const twin = path === '/index.json' || (path.endsWith('.json') && path !== '/.json')

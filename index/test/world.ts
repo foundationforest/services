@@ -186,9 +186,9 @@ export async function page(i: Index, path: string): Promise<{ status: number; te
 export const cleanup = (dir: string) => rmSync(dir, { recursive: true, force: true })
 
 /** The reports list as the index serves it. */
-export type ReportsList = { index: string; root: string; time: number; signature: string; labels: string[]; leaves: Array<{ profile: string; reports: number }> }
+export type ReportsList = { index: string; root: string; time: number; signature: string; labels: string[]; proofDays: number; readSeconds: number; leaves: Array<{ profile: string; reports: number }> }
 /** The trust list as the index serves it. */
-export type TrustList = { index: string; root: string; time: number; signature: string; leaves: Array<{ profile: string; trust: number; voice: number; new: number }> }
+export type TrustList = { index: string; root: string; time: number; signature: string; proofDays: number; readSeconds: number; leaves: Array<{ profile: string; trust: number; voice: number; new: number }> }
 
 /** A list the index serves, built again from its leaves, as an app does: refused unless its root is the one served. */
 function rebuilt(served: { root: string; leaves: Array<{ profile: string }> }, numbers: (l: never) => number[], width: number) {

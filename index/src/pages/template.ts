@@ -33,8 +33,8 @@ import { icon } from './icons.ts'
 
 export { esc, html, Raw } from './html.ts'
 
-/** What a page reads the store with, the place file it names places from, and `base`, where the pages are published, for the links its JSON gives. */
-export type Context = { store: Store; lists: Lists; markets: Markets; self: string; base: string; places: Places }
+/** What a page reads the store with, the place file it names places from, `base`, where the pages are published, for the links its JSON gives, and `readSeconds`, the seconds between the end of one pass and the start of the next, which each list gives. */
+export type Context = { store: Store; lists: Lists; markets: Markets; self: string; base: string; places: Places; readSeconds: number }
 
 /** The site's fixed parts every page is drawn with: the markets, each market's icon and number among them, and the apps. */
 export type Site = { markets: Markets; apps: ListedApp[] }

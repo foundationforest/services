@@ -262,13 +262,15 @@ what it reads, its address and the credit.
 
 Each whole, as this index last signed it, in the standard's format, so a person's app builds the
 list itself and proves from it on their device, and this index never learns which profiles are one
-person's: `{ "index", "root", "time", "signature", "leaves" }`, the root as 32 bytes in hex, signed
-with its time. The reports list adds `labels`, every label a reports proof on it must walk, each
+person's: `{ "index", "root", "time", "signature", "proofDays", "readSeconds", "leaves" }`, the root
+as 32 bytes in hex, signed with its time. The reports list adds `labels`, every label a reports proof on it must walk, each
 once: every label the markets have had, but `personal`. Its leaves are `{ "profile", "reports" }`,
 each counted market profile with counted reports, what they weigh in hundredths of a report. The
 trust list's are `{ "profile", "trust", "voice", "new" }`, each person with numbers, `new` 1 or 0,
 the three numbers a trust proof copies, in that order. A proof counts here against a list's newest
-signing, or one this index made within 30 days. 404 before the first signing.
+signing, or one this index made within that list's `proofDays` days. `readSeconds` is the seconds
+between the end of one pass, when this index reads the hosts, and the start of the next. 404 before
+the first signing.
 
 ## To act
 
