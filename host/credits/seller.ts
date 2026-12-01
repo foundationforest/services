@@ -101,7 +101,8 @@ export async function answer(buy: Uint8Array, key: CreditKey): Promise<Uint8Arra
 /** An ed25519 public key's DER prefix, for node:crypto. */
 const ED25519_SPKI = Buffer.from('302a300506032b6570032100', 'hex')
 
-function bytesOf(text: string, base: 'base58' | 'base64url', length: number): Uint8Array | null {
+/** `text` as exactly `length` bytes, in its one spelling in `base`; null for anything else. */
+export function bytesOf(text: string, base: 'base58' | 'base64url', length: number): Uint8Array | null {
   try {
     const bytes = base === 'base58' ? base58.decode(text) : base64urlnopad.decode(text)
     const again = base === 'base58' ? base58.encode(bytes) : base64urlnopad.encode(bytes)

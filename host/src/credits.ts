@@ -5,7 +5,7 @@
 //   POST /credits/buy                                   a paid buy's blind signatures: paid by a sponsor's
 //                                                       ticket, or from a folder's balance here
 //   POST /credits/spend     { folder, credits }         up to 100 credits, together, into the folder's balance
-//   GET  /credits/balance/<folder>                      { folder, credits }
+//   POST /credits/balance   { folder, key, time, sig }  { folder, credits }, to one of the folder's keys only
 //
 // A write is priced by what it stores, counted as at least a kilobyte, at the rate of where it is
 // kept: an entry or an inbox entry on the host's disk (ENTRY_PER_KB), a file's bytes in the bucket
@@ -14,6 +14,13 @@
 // entry is a write like any other; a later profile entry is free (src/host.ts). An inbox entry is
 // paid like an entry, from the balance of the folder its request's payment names, signed over its
 // id by that folder's key.
+//
+// A balance is told only to a key that may pay a buy from it, the folder's main key or an access
+// key listed with message: a balance open to anyone would show a wallet falling just as a new
+// folder's rises, and tie the two. A read that key signed, within ten minutes of its time, gets it;
+// so does a request it signed that the folder cannot pay for, a buy or an inbox entry. A spend says
+// only how many credits it added. An entry's line and a file's upload are not signed by whoever
+// sends them, so a refusal of one gives the price alone.
 //
 // An entry is claimed once, by its id, in the same transaction that takes its price: a second copy
 // in flight, or the same one sent again, costs nothing. A file's bytes are stored first and charged
@@ -30,15 +37,14 @@ import { join } from 'node:path'
 
 import { base58 } from '@scure/base'
 
-import { checkSignature } from '@foundationforest/folders'
+import { MAX_FUTURE_MS, checkSignature } from '@foundationforest/folders'
 
-import { PAYMENT_HEADER, SPEND_PATH, amountOf, checkCredits, inboxMessage } from '../credits/credit.ts'
-import { type Answer, type CreditKey, DIRECTORY_PATH, type Seller, type SpentList, UNIT, readBalance, refuse, seller } from '../credits/seller.ts'
+import { BALANCE_PATH, PAYMENT_HEADER, SPEND_PATH, amountOf, balanceReadMessage, checkCredits, inboxMessage } from '../credits/credit.ts'
+import { type Answer, type CreditKey, DIRECTORY_PATH, type Seller, type SpentList, UNIT, bytesOf, readBalance, refuse, seller } from '../credits/seller.ts'
 
-export { type Answer, DIRECTORY_PATH, SPEND_PATH, UNIT }
+export { type Answer, BALANCE_PATH, DIRECTORY_PATH, SPEND_PATH, UNIT }
 
 export const BUY_PATH = '/credits/buy'
-export const BALANCE_PATH = '/credits/balance/'
 /** The most credits one spend may carry. */
 export const SPEND_MAX = 100
 
@@ -72,7 +78,7 @@ export type CreditConfig = {
   sponsors: string[]
   /** What a kilobyte costs, in credits as decimal text: `entry` on the disk, `file` in the bucket. */
   rates: { entry: string; file: string }
-  /** Whether `key` may pay for a buy or an inbox entry from `folder`'s balance: its main key, or an access key its profile entry here lists with message and no until. */
+  /** Whether `key` may pay for a buy or an inbox entry from `folder`'s balance, and read it: its main key, or an access key its profile entry here lists with message and no until. */
   keyCounts(folder: string, key: string): boolean
 }
 
@@ -149,6 +155,25 @@ export class Credits {
       return true
     })
     if (!landed) return refuse('spent', 409)
+    return { status: 200, body: { added: ids.length } }
+  }
+
+  /**
+   * A read of a folder's balance, `{ folder, key, time, sig }`: `{ folder, credits }` when `key` may
+   * pay a buy from it (`keyCounts`) and signed `balanceReadMessage` here, at a `time` within the
+   * standard's allowance for a clock ahead (MAX_FUTURE_MS, ten minutes) of `now`, either way, so a
+   * copy of one read stops working ten minutes after its time. No refusal says anything of the
+   * balance.
+   */
+  balanceFor(body: unknown, now: number = Date.now()): Answer {
+    const read = typeof body === 'object' && body !== null && !Array.isArray(body) && Object.keys(body).sort().join() === 'folder,key,sig,time' ? (body as Record<string, unknown>) : undefined
+    const sig = typeof read?.sig === 'string' ? bytesOf(read.sig, 'base64url', 64) : null
+    if (!read || !isFolder(read.folder) || !isFolder(read.key) || !Number.isSafeInteger(read.time) || (read.time as number) < 0 || !sig) return refuse('bad_request')
+    const { folder, key, time } = read as { folder: string; key: string; time: number }
+    if (Math.abs(now - time) > MAX_FUTURE_MS) return refuse('not_signed', 403, "its time is more than ten minutes from this host's clock")
+    if (!this.#config.keyCounts(folder, key) || !checkSignature(sig, balanceReadMessage(this.#config.origin, folder, time), key)) {
+      return refuse('not_signed', 403, "not signed here by the folder's main key, or by an access key its profile entry here lists with message")
+    }
     return { status: 200, body: { folder, credits: this.balance(folder) } }
   }
 
@@ -166,8 +191,10 @@ export class Credits {
     return this.#millionths(folder) - (this.#reserved.get(folder) ?? 0)
   }
 
-  #short(folder: string, price: number, what = 'this write'): string {
-    return `${what} costs ${plural(price)}, and the folder holds ${creditsText(this.#free(folder))} here; credits are sold at ${DIRECTORY_PATH}`
+  /** Why the folder cannot pay `price`: what it holds only when the folder's key signed the request (`signed`), a buy or an inbox entry; else the price alone. */
+  #short(folder: string, price: number, what: string, signed: boolean): string {
+    const holds = signed ? `, and the folder holds ${creditsText(this.#free(folder))} here` : ', more than the folder holds here'
+    return `${what} costs ${plural(price)}${holds}; credits are sold at ${DIRECTORY_PATH}`
   }
 
   /** `price`, in millionths, taken from what the folder holds that nothing in flight has reserved: false, and nothing taken, if it holds less. */
@@ -178,15 +205,16 @@ export class Credits {
 
   /** A buy's price, in millionths, from the folder's balance, inside the buy's transaction: null when taken, else why not. */
   #take(folder: string, price: number): string | null {
-    return this.#takes(folder, price) ? null : this.#short(folder, price, 'this buy')
+    return this.#takes(folder, price) ? null : this.#short(folder, price, 'this buy', true)
   }
 
   /**
    * An inbox entry's price, in millionths, from the balance of the folder its line's payment names:
    * `<folder>.<key>.<signature>`, signed over the inbox entry's id at this host (`inboxMessage`) by
    * the folder's main key, or an access key its profile entry here lists with message and no until.
-   * Null when taken, else what to tell the sender. Nothing keeps which folder paid for which inbox
-   * entry: the host API refuses the same one again by its id before it asks its price.
+   * Null when taken, else what to tell the sender, what the folder holds among it. Nothing keeps
+   * which folder paid for which inbox entry: the host API refuses the same one again by its id
+   * before it asks its price.
    */
   inbox(payment: string | undefined, id: string, price: number): string | null {
     if (payment === undefined) return `an inbox entry here is paid from a folder's balance, in the ${PAYMENT_HEADER} header as \`balance <folder>.<key>.<signature> …\`, one for each line in order`
@@ -194,28 +222,28 @@ export class Credits {
     if (!paid || !this.#config.keyCounts(paid.folder, paid.key) || !checkSignature(paid.signature, inboxMessage(this.#config.origin, id), paid.key)) {
       return "this inbox entry's payment is not signed over its id here by the folder's main key, or by an access key its profile entry here lists with message"
     }
-    return this.#takes(paid.folder, price) ? null : this.#short(paid.folder, price, 'this inbox entry')
+    return this.#takes(paid.folder, price) ? null : this.#short(paid.folder, price, 'this inbox entry', true)
   }
 
   /**
    * An entry's price, in millionths, from the folder's balance, claimed by its id
    * (lowercase hex) in the same transaction: null if it was paid, now or before, else what to tell
-   * the writer.
+   * whoever sent it: the price alone, since anyone holding the signed entry can send it.
    */
   charge(folder: string, price: number, id: string): string | null {
     const db = this.seller.db
     return this.seller.together(() => {
       const write = Buffer.from(id, 'hex')
       if (db.prepare('SELECT 1 FROM paid WHERE id = ?').get(write)) return null
-      if (!this.#takes(folder, price)) return this.#short(folder, price)
+      if (!this.#takes(folder, price)) return this.#short(folder, price, 'this write', false)
       db.prepare('INSERT INTO paid (id) VALUES (?)').run(write)
       return null
     })
   }
 
-  /** Reserves `price`, in millionths, on `folder` for the bytes named `name`, before they are stored: null if the folder holds it, else what to tell the writer. */
+  /** Reserves `price`, in millionths, on `folder` for the bytes named `name`, before they are stored: null if the folder holds it, else what to tell the uploader, the price alone. */
   reserve(name: string, folder: string, price: number): string | null {
-    if (this.#free(folder) < price) return this.#short(folder, price)
+    if (this.#free(folder) < price) return this.#short(folder, price, 'this write', false)
     this.#reserved.set(folder, (this.#reserved.get(folder) ?? 0) + price)
     this.#pending.set(name, { folder, price })
     return null
@@ -230,11 +258,6 @@ export class Credits {
     if (left > 0) this.#reserved.set(held.folder, left)
     else this.#reserved.delete(held.folder)
     if (done) this.seller.db.prepare('UPDATE balances SET millionths = millionths - ? WHERE folder = ? AND millionths >= ?').run(held.price, held.folder, held.price)
-  }
-
-  /** The answer to a balance request: `{ folder, credits }`. */
-  balanceOf(folder: string): Answer {
-    return isFolder(folder) ? { status: 200, body: { folder, credits: this.balance(folder) } } : refuse('bad_request')
   }
 
   close(): void {

@@ -6,7 +6,8 @@
 //
 // The service, from its directory; the buy, and the reference its payment names it by; what a
 // payer signs, a sponsor's ticket or a folder's key paying from its balance, for a buy or for an
-// inbox entry; finishing the credits from the service's answer; a list of them for a spend. It
+// inbox entry; finishing the credits from the service's answer; a list of them for a spend; and a
+// folder's balance, read with one of its keys, since the host answers it to nobody else. It
 // reaches a host only through the fetch it is given. The blinding and the signatures are
 // Cloudflare's privacypass-ts, unchanged; its type 2 client keeps the blinding in memory only, so
 // the buy here keeps it as bytes, to finish later, from what the app keeps. The host checks and
@@ -30,6 +31,8 @@ export const PAYMENT_HEADER = 'forest-payment'
 export const BUY_TYPE = 'application/private-token-generic-batch-request'
 /** Where credits are spent into a folder's balance, at a Forest host: `{ folder, credits }`. */
 export const SPEND_PATH = '/credits/spend'
+/** Where a folder's balance is read, at a Forest host, with one of its keys: `{ folder, key, time, sig }`. */
+export const BALANCE_PATH = '/credits/balance'
 /** A request to a host is given up after a minute, as the standard's reads are. */
 const TIMEOUT_MS = 60_000
 
@@ -287,11 +290,44 @@ export async function bought(service: Service, count: number, pay: (reference: s
   return finish(b.pending, new Uint8Array(await res.arrayBuffer()))
 }
 
-/** Credits spent into `folder`'s balance at the host at `origin`, up to 100 at once: the balance it then holds. Throws with the host's words when it takes none. */
+/**
+ * Credits spent into `folder`'s balance at the host at `origin`, up to 100 at once: how many it
+ * added. Anyone can spend into any folder, so the host answers nothing of the balance; `balanceAt`
+ * reads it, with a key of the folder. Throws with the host's words when it takes none.
+ */
 export async function spendInto(origin: string, folder: string, credits: (Credit | Uint8Array | string)[], fetchWith: typeof fetch = fetch): Promise<number> {
   const res = await fetchWith(`${origin}${SPEND_PATH}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ folder, credits: creditList(credits) }), redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) })
+  const said = (await res.json().catch(() => ({}))) as { added?: number; error?: string; detail?: string }
+  if (!res.ok || typeof said.added !== 'number') throw new Error(`${origin} took no credits: ${[said.error ?? res.status, said.detail].filter(Boolean).join(', ')}`)
+  return said.added
+}
+
+/**
+ * What a folder's key signs to read the folder's balance at a host: the host, the folder and the
+ * time, so it reads there alone, and only near that time.
+ */
+export function balanceReadMessage(origin: string, folder: string, time: number): Uint8Array {
+  originOf(origin)
+  base58Bytes(folder, 'a folder')
+  if (!Number.isSafeInteger(time) || time < 0) throw new RangeError('a time is whole milliseconds since 1970')
+  return new TextEncoder().encode(`forest balance\n${origin}\n${folder}\n${time}`)
+}
+
+/**
+ * A read of a folder's balance at the host at `origin`, as its body carries it, signed at `time` by
+ * the folder's main key (then `key` is the folder) or an access key its profile entry there lists
+ * with `message`. A host answers it within ten minutes of its time, either way.
+ */
+export function balanceRead(origin: string, writer: Writer, time: number = Date.now()): { folder: string; key: string; time: number; sig: string } {
+  const { profile, key } = writerOf(writer)
+  return { folder: profile, key: key.address, time, sig: signAs(key, key.address, balanceReadMessage(origin, profile, time)) }
+}
+
+/** The credits a folder holds at the host at `origin`, read with one of its keys (`balanceRead`). Throws with the host's words when it answers none. */
+export async function balanceAt(origin: string, writer: Writer, fetchWith: typeof fetch = fetch): Promise<number> {
+  const res = await fetchWith(`${origin}${BALANCE_PATH}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(balanceRead(origin, writer)), redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) })
   const said = (await res.json().catch(() => ({}))) as { credits?: number; error?: string; detail?: string }
-  if (!res.ok || typeof said.credits !== 'number') throw new Error(`${origin} took no credits: ${[said.error ?? res.status, said.detail].filter(Boolean).join(', ')}`)
+  if (!res.ok || typeof said.credits !== 'number') throw new Error(`${origin} gave no balance: ${[said.error ?? res.status, said.detail].filter(Boolean).join(', ')}`)
   return said.credits
 }
 

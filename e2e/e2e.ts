@@ -58,7 +58,8 @@
 //       both profiles, each by asking the host for the folder its label gives, the stamp in the
 //       Profiles folder, and the buyer's connection (the seller's ended); finding writes nothing;
 //   14. addresses: no answer either AI received holds one of its own person's addresses;
-//   15. balances: what each folder's credits came to.
+//   15. balances: what each folder's credits came to, each read with that folder's key, since the
+//       host answers a balance to nobody else.
 // Then, passed or failed, what the end-to-end test started stops, and the run exits 0 or 1. What it
 // did is in what it prints.
 
@@ -69,7 +70,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 
-import { type Body, b64u, encodeEntry, encodeInbox, entry, hex, proofsOf, readAll, readFolder, readInbox, verificationCheck, write } from '@foundationforest/folders'
+import { type Body, type Key, b64u, encodeEntry, encodeInbox, entry, hex, proofsOf, readAll, readFolder, readInbox, verificationCheck, write } from '@foundationforest/folders'
 import { lockCount, openLocked } from '@foundationforest/folders/locked'
 import { PERSONAL, loadMarkets } from '@foundationforest/markets'
 import { type PayAddresses, accessKey, checkBytes, mainKey, newSeed, openingHalf, payAddresses, pointOf, seedNumber, stampNumberOf, unpackSignature } from '@foundationforest/keys'
@@ -91,7 +92,7 @@ import {
   toBytes32,
 } from '@foundationforest/proofs'
 
-import { BUY_TYPE, DIRECTORY_PATH, PAYMENT_HEADER, type Pending, buy, finish, serviceOf, spendInto } from '../host/client/client.ts'
+import { BUY_TYPE, DIRECTORY_PATH, PAYMENT_HEADER, type Pending, balanceAt, buy, finish, serviceOf, spendInto } from '../host/client/client.ts'
 import { type Numbers, badgeOf, settle, shown as rounded } from '../index/src/rank.ts'
 import { App } from '../mcp/test/app.ts'
 import { aiApp, logIn } from '../mcp/test/setup.ts'
@@ -232,16 +233,21 @@ type Person = {
   connection?: string
 }
 
+/** Each folder's own key, by the folder's address, as the person's device holds it: what reads the folder's balance (`held`). */
+const folderKeys = new Map<string, Key>()
+const kept = (key: Key) => (folderKeys.set(key.address, key), key)
+
 async function person(role: Person['role']): Promise<Person> {
   const seed = newSeed()
   const label = `${MARKET.name}/${SIDES[role]}`
+  kept(await mainKey(seed, ''))
   return {
     role,
     label,
     seed,
-    address: (await mainKey(seed, label)).address,
+    address: kept(await mainKey(seed, label)).address,
     pay: await payAddresses(seed, label),
-    personal: (await mainKey(seed, PERSONAL)).address,
+    personal: kept(await mainKey(seed, PERSONAL)).address,
     stampNumber: stampNumberOf(seedNumber(seed), VERIFIER_NAME),
   }
 }
@@ -303,13 +309,21 @@ async function collectGift(p: Person) {
   const credits = await finish(p.gift!.pending, new Uint8Array(await res.arrayBuffer()))
   assert.equal(credits.length, CREDITS)
   const wallet = (await mainKey(p.seed, '')).address
-  assert.equal(await spendInto(services!.host, wallet, credits), CREDITS, 'all of them in the wallet')
+  assert.equal(await spendInto(services!.host, wallet, credits), CREDITS, 'all of them taken')
+  assert.equal(await balance(wallet), CREDITS, 'and in the wallet, read with the Profiles folder’s main key')
   say(`${p.role}: ${CREDITS} credits collected with the gift's ticket, finished, and in the wallet, the Profiles folder ${wallet}'s balance`)
 }
 
-/** A folder's balance at the host, in millionths of a credit. */
+/** A folder's balance at the host, read with the folder's own key, as credits. */
+async function balance(folder: string): Promise<number> {
+  const key = folderKeys.get(folder)
+  assert.ok(key, `the run holds the key of ${folder}`)
+  return balanceAt(services!.host, key)
+}
+
+/** A folder's balance at the host, read with the folder's own key, in millionths of a credit. */
 async function held(folder: string): Promise<number> {
-  return Math.round((await json(`${services!.host}/credits/balance/${folder}`)).body.credits * CREDIT)
+  return Math.round((await balance(folder)) * CREDIT)
 }
 
 /** What an entry or an inbox entry of `bytes` costs at the host, in millionths: a kilobyte at least, at the rate its directory gives for the disk. */
@@ -392,6 +406,7 @@ async function logInAs(p: Person) {
   assert.equal(lockCount(conn.view.current.get('connection')!.entry.body as { private: string }), 2, 'its connection entry locked to two keys: its own and the mcp’s')
   assert.equal(conn.access.length, 1, 'one access entry')
   assert.deepEqual([conn.access[0]!.body.label, (await accessKey(b64u.decode(conn.access[0]!.body.key as string))).address], [p.label, p.key], 'for this profile and this key')
+  kept(conn.key)
   p.connection = conn.address
   say(`${p.role}: its AI logged in, and acts in ${p.label} with the access key ${p.key}: ${SWITCHES.join(', ')}, its note locked to the main key; its connection folder ${conn.address}, funded from the wallet with one credit`)
 }
@@ -711,12 +726,12 @@ async function main() {
   }
   say(`no answer holds the person's own addresses: ${seller.ai!.answers.length} answers to the seller's AI, ${buyer.ai!.answers.length} to the buyer's`)
 
-  // 15. Balances.
-  const left = async (folder: string) => (await json(`${s.host}/credits/balance/${folder}`)).body.credits as number
+  // 15. Balances, each read with its folder's key: the connection folder's kept at the login, since
+  // its note is gone once the connection ends.
   say(
-    `balances: the seller's folder ${await left(seller.address)} credits, the buyer's ${await left(buyer.address)}, their personal profiles' ${await left(seller.personal)} and ${await left(buyer.personal)}; ` +
-      `the Profiles folders ${await left((await mainKey(seller.seed, '')).address)} and ${await left((await mainKey(buyer.seed, '')).address)}; ` +
-      `the connection folders ${await left(seller.connection!)} and ${await left(buyer.connection!)}`,
+    `balances: the seller's folder ${await balance(seller.address)} credits, the buyer's ${await balance(buyer.address)}, their personal profiles' ${await balance(seller.personal)} and ${await balance(buyer.personal)}; ` +
+      `the Profiles folders ${await balance((await mainKey(seller.seed, '')).address)} and ${await balance((await mainKey(buyer.seed, '')).address)}; ` +
+      `the connection folders ${await balance(seller.connection!)} and ${await balance(buyer.connection!)}`,
   )
 }
 

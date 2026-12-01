@@ -294,8 +294,9 @@ the seed by its notes, adds a profile or ends one, and on a new device finds the
 seed, asking the host for the folder each label of the markets' labels list gives, and the stamps
 from the Profiles folder. Its wallet, the Profiles folder's balance, takes gifts and buys, and funds
 a folder (`fund`): a buy paid from it by the Profiles folder's main key, spent into that folder at
-once. Balances are open to anyone, so the wallet falling just as a new folder's balance rises ties
-each folder it funds, each of the person's profiles and their connection folders, to the wallet.
+once. A host answers a balance only to its folder's keys, so only the host sees the wallet fall
+just as a new folder's balance rises, which ties each folder it funds, each of the person's profiles
+and their connection folders, to the wallet.
 
 ## Its API
 

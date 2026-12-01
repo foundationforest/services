@@ -90,7 +90,8 @@ and the run passes only if every step does.
 14. **Addresses:** no answer either AI got holds one of its own person's addresses (profiles, the
     personal profile's among them, pay addresses, Profiles folder, connection folder); each reads
     the other's, as it must.
-15. **Balances:** what each folder's credits came to, the wallets' and personal profiles' included.
+15. **Balances:** what each folder's credits came to, the wallets' and personal profiles' included,
+    each read with that folder's key, as the host answers a balance to nobody else.
 
 Then, passed or failed, the services stop, and the run exits 0 or 1.
 
@@ -146,9 +147,10 @@ balances it found; its services stop with the run, so their pages are gone.
 ## Promises
 
 - **No key, phrase or keyed URL (a web address with a key inside) in this directory,** and none in a
-  run: the end-to-end test takes no setting. What it prints holds only public things: addresses,
+  run: the end-to-end test takes no setting. What it prints holds only public things (addresses,
   counts, labels, the index's numbers, a buy's reference, a refusal's text, and its own page
-  addresses on loopback; never a seed, a key's secret, a credit or a login.
+  addresses on loopback) and the run's own folders' balances; never a seed, a key's secret, a
+  credit or a login.
 - **It does what a person's device and their AI would,** with stand-ins only for Didit, the face
   model and the Forest app's connect page, and with the standard's own pieces, the reference app,
   the MCP SDK's client and the credits client. Nothing in it reaches around a service.

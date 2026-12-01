@@ -8,9 +8,9 @@
 //   for a profile;
 // - keeps the wallet, the Profiles folder's balance at each host, where gifts and buys land, and
 //   funds a folder from it (`fund`): a buy paid from the wallet with the Profiles folder's main key,
-//   its credits spent into that folder at once. The credits say nothing about who paid for them, but
-//   a balance is open to anyone, so the wallet falling as the new folder's balance rises ties that
-//   folder to the wallet;
+//   its credits spent into that folder at once. The credits say nothing about who paid for them, and
+//   the host answers a balance only to its folder's keys, so only the host sees the wallet fall as
+//   the new folder's balance rises, which ties that folder to the wallet;
 // - makes a profile: its profile entry with its market and role, or its label alone for a label with
 //   no slash, the personal profile's, its hosts, its main key's public
 //   encryption key (so it takes inbox entries), both pay addresses, a verification made on the

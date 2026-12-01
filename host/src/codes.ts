@@ -8,8 +8,8 @@
 export const CODES = [
   // The host API's: a line that fails in a way none of the standard's codes names.
   'invalid',
-  // The front's: a buy (credits/seller.ts), a spend and a balance (credits.ts), and any credit route
-  // (host.ts).
+  // The front's: a buy (credits/seller.ts), a spend and a balance read (credits.ts), and any credit
+  // route (host.ts).
   'not_a_buy',
   'too_many',
   'bad_payment',
@@ -19,7 +19,7 @@ export const CODES = [
   'spent',
   'method',
   'too_big',
-  // The front's morning email (email.ts).
+  // The front's morning email (email.ts); `not_signed` a balance read's too (credits.ts).
   'not_signed',
   'not_here',
   'too_soon',
