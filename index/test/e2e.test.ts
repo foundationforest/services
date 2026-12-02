@@ -1,5 +1,5 @@
 // End to end, on loopback, over real HTTP: this repo's host; two market profiles with real
-// verifications from a stand-in verifier key the index lists, and the student's personal profile;
+// verifications from a stand-in verifier key the index lists, and the student's People profile;
 // an offer and a review; the index reading the host on its own schedule, serving its two lists, the
 // student proving its reports and copying its trust onto its market profile, and the index counting
 // the review and serving the rating. Then `rebuild`: every table dropped but when each proof was
@@ -39,8 +39,8 @@ test('a review between two checked profiles, read from a host, counted once its 
   const by = verifier()
   const tutor = await profile('lessons/tutor', [by])
   const student = await profile('lessons/student', [by])
-  const personal = await profile('personal', [by], student.seed)
-  for (const p of [tutor, student, personal]) await publishProfile(host.url, p)
+  const people = await profile('people', [by], student.seed)
+  for (const p of [tutor, student, people]) await publishProfile(host.url, p)
   const offer = `${tutor.key.address}/listing/maths`
   await post(host.url, [at(tutor, 'listing/maths', { description: 'Maths for secondary school, online.', subjects: ['maths'], levels: ['secondary'], mode: ['online'], price: { amount: '25', currency: 'USD', per: 'hour' } })])
   await post(host.url, [at(student, 'review/maths', { subject: tutor.key.address, score: '8.5', text: 'Patient and clear.', listing: offer })])
@@ -66,7 +66,7 @@ test('a review between two checked profiles, read from a host, counted once its 
   // between passes.
   type Served = { proofDays: number; readSeconds: number; leaves: unknown[] }
   const reports = await until<Served>('its reports list', '/v1/lists/reports', () => true)
-  await publishProfile(host.url, { ...personal, proofs: [...personal.proofs, await reportsProofOf(i, student.seed)] as never })
+  await publishProfile(host.url, { ...people, proofs: [...people.proofs, await reportsProofOf(i, student.seed)] as never })
   const trust = await until<Served>("the student's leaf in its trust list", '/v1/lists/trust', (t) => t.leaves.length === 1)
   assert.deepEqual([reports.proofDays, reports.readSeconds, trust.proofDays, trust.readSeconds], [30, 1, 20, 1], 'each list its own window, and the seconds between passes')
   await publishProfile(host.url, { ...student, proofs: [...student.proofs, await trustProofOf(i, student.seed, 'lessons/student')] as never })

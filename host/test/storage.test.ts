@@ -37,7 +37,7 @@ const putBoth = async (url: string) => [...(await upload([url], photo, 'image/jp
 
 const bobOpening = await openingHalf(bob.secret)
 const aliceProfile: Body = { ...profileBody('calculus'), openKey: aliceOpening.openKey }
-const bobProfile: Body = { ...profileBody('chemistry'), role: 'buyer', openKey: bobOpening.openKey }
+const bobProfile: Body = { ...profileBody('chemistry'), label: 'lessons/buyer', openKey: bobOpening.openKey }
 /** Alice's offer naming her photo. */
 const photoOffer = entry(alice, 'listing/photo', { ...offerBody('5'), files: [fileOf(photo, 'image/jpeg')] }, T0)
 const withClip = (about: string): Body => ({ ...offerBody(about), files: [fileOf(clip, 'video/mp4')] })

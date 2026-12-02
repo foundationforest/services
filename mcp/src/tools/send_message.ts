@@ -25,6 +25,7 @@ import { inboxPayment } from '../../../host/client/client.ts'
 import { type Own, bodyAt, folderAt, how, ownFolder, ownProfile, profileEntryOf, why } from '../act.ts'
 import { pathOf } from '../entries.ts'
 import { refuse } from '../forest.ts'
+import { halvesOf, labelIn } from '../label.ts'
 import { appLinks } from '../links.ts'
 import type { Args, Ctx, Param } from '../params.ts'
 
@@ -43,8 +44,7 @@ export const annotations = { readOnlyHint: false, destructiveHint: true, openWor
 
 /** The person's profile to send as, when no label is given: the other side of the recipient's market. */
 async function senderFor(ctx: Ctx, to: string, theirs: Body): Promise<Own> {
-  const market = typeof theirs.market === 'string' ? theirs.market : undefined
-  const role = typeof theirs.role === 'string' ? theirs.role : undefined
+  const { market, role } = halvesOf(labelIn(theirs)) ?? {}
   const file = market ? ctx.markets.market(market) : undefined
   if (!market || !role || !file) return refuse(`${to} is in no market this copy knows, so the profile to send as is not clear: give label`)
   const roles = file.roles.map((r) => r.role)

@@ -28,8 +28,7 @@ export const HOSTS = ['https://host.example']
 
 /** A profile entry's body. `subjects`, a field a market adds, tells one version from another. */
 export const profileBody = (subject: string, more: Body = {}): Body => ({
-  market: 'lessons',
-  role: 'seller',
+  label: 'lessons/seller',
   hosts: HOSTS,
   subjects: [subject],
   ...more,

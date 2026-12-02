@@ -39,10 +39,14 @@ access key the profile entry lists with `write`, so this index sees what any rea
 
 | Path | What | A delete |
 |---|---|---|
-| `profile` | The profile entry: market and role, or label, hosts, public encryption key, pay addresses, access keys, proofs | |
+| `profile` | The profile entry: label, hosts, public encryption key, access keys, proofs | |
 | `listing/<id>` | A listing | Keeps its last body, and that body's time, for good, marked deleted, so a review naming it still finds it; one deleted before this index read it keeps the last version a host still serves |
 | `review/<id>` | A review | Removes it |
 | `vouch/<id>`, `report/<id>` | A vouch, a report | Removes it |
+
+Any other path, a connection's among them, is not read. A profile entry states its label in
+`label`; one written before that, with `market` and `role` and no `label`, is read as
+`<market>/<role>` (`src/label.ts`, which goes at launch: the repo's README, At launch).
 
 A locked entry, which only the keys it was locked to open, is left alone; one dated more than ten
 minutes ahead of the index's clock is held back until it is not, as every reader's view holds it
@@ -125,7 +129,7 @@ circle and a village or a section a small one; else the nearest's.
 ### Which profiles count
 
 Each person has a market profile for each market and role they deal in, label `<market>/<role>`,
-and one personal profile, label `personal`, in no market, where people vouch for and report each
+and People, their one profile in no market, label `people`, where people vouch for and report each
 other ([the markets' Profiles and labels](https://github.com/foundationforest/markets/blob/main/build/README.md#profiles-and-labels)).
 A profile counts when its profile entry has one of these two labels and carries a verification
 that:
@@ -133,8 +137,8 @@ that:
 1. has a verification's shape (the standard's `verificationCheck`, for this profile's address);
 2. names a verifier key `lists/verifiers.json` lists,
 3. with the verifier name the list gives it;
-4. is for the profile's own label: its `market` and `role`, a market in the directory and one of its
-   roles; or its `label`, `personal`, with no market and no role;
+4. is for the profile's own label, the one its profile entry states in `label`: `<market>/<role>`,
+   a market in the directory and one of its roles, or `people`;
 5. checks (the proofs package's `checkVerification`), checked once and its answer kept;
 6. was first seen here no later than the key's `until`, when the list gives one.
 
@@ -167,15 +171,15 @@ A listing's words for search (`src/read.ts`) are its text answers as written and
 answers as the markets read them, such as Spanish for `es`; never its places, dates, numbers,
 prices, photos or links, whose text is coordinates, a time zone's name, codes and amounts.
 
-Feedback is what people say about a profile, in three kinds
-([the markets' Reviews, vouches and reports](https://github.com/foundationforest/markets/blob/main/build/README.md#reviews-vouches-and-reports)):
+Feedback is what people say about a profile; this index reads three kinds
+([the markets' Reviews, reports, connections and vouches](https://github.com/foundationforest/markets/blob/main/build/README.md#reviews-reports-connections-and-vouches)):
 a review says how a deal went and gives a score, only from a market profile; a vouch says "I know
-this person is real and honest", only from a personal profile; a report says "this person is fake or
+this person is real and honest", only from a People profile; a report says "this person is fake or
 a scam", from either. Each names the profile it is about as its `subject`, and may add text. One
 counts when, in order:
 
 1. its writer counts here;
-2. it fits its writer's profile by `checkEntry`, its market and role's or the personal profile's:
+2. it fits its writer's profile by `checkEntry`, its market and role's or People's:
    `subject` an address, `score` "1" to "10" with at most one decimal, `text`, `listing` a listing's
    full address `<profile>/listing/<id>` whose profile is an address (a vouch and a report hold only
    `subject` and `text`), and the fields the market adds to its reviews, a photo among them naming
@@ -183,8 +187,8 @@ counts when, in order:
 3. a review gives a score;
 4. it is about another profile, not its writer;
 5. it is about a profile of the same kind: a review or a report by a market profile, about one of
-   its own market, so each market is rated on its own; a vouch or a report by a personal profile,
-   about a personal profile;
+   its own market, so each market is rated on its own; a vouch or a report by a People profile,
+   about a People profile;
 6. its subject counts here;
 7. it is the writer's latest of its kind about that profile, by its entry's time: one review per
    writer, subject and listing (or no listing); one vouch and one report per writer and subject;
@@ -202,7 +206,7 @@ someone reports they cheated; and you'd listen less to a neighbour who once swor
 index works the same way, with numbers. The one thing a town gets for free, knowing each neighbour is
 one real person, comes here from verifications.
 
-**Two actions,** each about a person, from their personal profile:
+**Two actions,** each about a person, from their People profile:
 
 - **a vouch:** "I know this person is real and honest";
 - **a report:** "this person is fake or a scam". A market profile can report another profile of its
@@ -242,30 +246,30 @@ Examples where every voice is 0.5:
 so this index cannot add up the reports on all of them itself. It adds those it can see, and the person proves the
 rest:
 
-- **On their personal profile:** this index adds each at once, at its writer's share of its voice
+- **On their People profile:** this index adds each at once, at its writer's share of its voice
   in the newest trust list (below), never from the rounds in progress.
 - **On their market profiles:** this index publishes the reports list, each reported market
   profile with what its reports weigh, and the person's device proves, from the seed, what the list
   holds on every profile of theirs, walking every market label, and shows that total on their
-  personal profile: a reports proof
+  People profile: a reports proof
   ([the standard's reports proof](https://github.com/foundationforest/standard/blob/main/proofs/README.md#the-reports-proof)).
   It counts there when it names this index, the signing it was made on is the reports list's newest
   or one signed within 30 days, it walks exactly the labels that signing stood for, and it checks.
 
-A person's reports are those on their personal profile and their reports proof's total, in
-hundredths, over 100. A personal profile with no counted reports proof has no numbers: it is
+A person's reports are those on their People profile and their reports proof's total, in
+hundredths, over 100. A People profile with no counted reports proof has no numbers: it is
 Outdated, its voice is 0, and it is left out of other people's Judgment.
 
 **What a market profile shows.** This index publishes the trust list, each person with numbers and
 their trust, voice and New, and the person's device copies theirs onto a market profile with a trust
 proof, which names neither profile
 ([the standard's trust proof](https://github.com/foundationforest/standard/blob/main/proofs/README.md#the-trust-proof)).
-It counts there when it names this index, copies from the label `personal`, the signing it was made
+It counts there when it names this index, copies from the label `people`, the signing it was made
 on is the trust list's newest or one signed within 30 days, and it checks. The market profile shows
 that trust, with New beside it while it says New, and its voice once New is gone. With no counted
 trust proof, it is Outdated: no trust, voice 0.
 
-**A shown voice,** what a person's word weighs in a list or a rating: a personal profile's, its
+**A shown voice,** what a person's word weighs in a list or a rating: a People profile's, its
 voice in this index's newest trust list; a market profile's, the voice its counted trust proof
 copied; 0 for anyone else.
 
@@ -296,7 +300,7 @@ copies from pointing at them in the list.
 **Why anyone who works a pass out again gets the same numbers.** A pass (`src/pass.ts`) reads the
 hosts; decides which profiles count; judges each review, vouch and report; checks each market
 profile's trust proof against the signings so far; takes each shown voice; weighs each report; signs
-the reports list when it changed; checks each personal profile's reports proof; works out every
+the reports list when it changed; checks each People profile's reports proof; works out every
 person's numbers in rounds; signs the trust list when it changed; rates each market; and signs what
 each profile shows when it moved. Each step reads only the steps before it, so a pass is one
 function of the entries as viewed at its clock, the signings kept, the clock, `config/` and the
@@ -328,7 +332,7 @@ What each counted profile shows is signed with the index's key, as canonical JSO
 folders' `canonical`) of
 
     {"index":"<this index>","profile":"<a market profile>","badge":75,"ratings":{"value":"9.2" or null,"count":14},"trust":50 or null,"new":true,"voice":40,"time":<ms>}
-    {"index":"<this index>","profile":"<a personal profile>","badge":75,"trust":50 or null,"new":true,"voice":40,"judgment":100 or null,"vouches":"1.25","reports":"0.40" or null,"time":<ms>}
+    {"index":"<this index>","profile":"<a People profile>","badge":75,"trust":50 or null,"new":true,"voice":40,"judgment":100 or null,"vouches":"1.25","reports":"0.40" or null,"time":<ms>}
 
 signed over its UTF-8 bytes with EdDSA-Poseidon (the standard's keys' `signBytes`), and served on
 the profile's page as `statement` and `signature` (64 bytes, base64url). Canonical JSON's numbers
@@ -354,7 +358,7 @@ the device, and this index never learns which profiles are one person's:
 - **Each signing** is the proofs package's `buildList` root, signed over `signedBytes(root, time)`,
   the canonical text of `{ root, time }`, time in ms. A reports list's signing stands for the labels
   a proof on it must walk: every label in the markets' `labels.json` at `MARKETS`, every label there
-  has ever been, but `personal`, whose reports this index adds itself. A list is signed again when
+  has ever been, but `people`, whose reports this index adds itself. A list is signed again when
   its leaves or its labels change, and at the first pass even with no leaf, so the first person can
   prove.
 - **One root can be signed more than once,** when the labels change and no leaf does, or when a list
@@ -366,10 +370,10 @@ the device, and this index never learns which profiles are one person's:
 ### The proofs on a profile entry
 
 A profile's page lists each proof on its profile entry with what this index made of it, `counts` or
-why not: a verification (Which profiles count), a reports proof on a personal profile, with its
+why not: a verification (Which profiles count), a reports proof on a People profile, with its
 `total`, and a trust proof on a market profile, with the `numbers` it copied. Of several that count,
 the one made on the newest signing is used. A proof against another index's lists, a reports proof on
-a market profile, and a trust proof on a personal profile count for nothing here. Each check's
+a market profile, and a trust proof on a People profile count for nothing here. Each check's
 answer is kept, so a proof is checked once.
 
 ### Its key, and where it keeps things
@@ -452,10 +456,10 @@ page carries schema.org JSON-LD.
   request's shows under its market's label for that role: "Budget €60". A listing's page shows each
   price; a result its first.
 - **A profile's trust** shows on its own page: beside its rating on a market profile, in its place
-  on a personal profile, with New beside it while it is New, and Outdated in place of a number when
+  on a People profile, with New beside it while it is New, and Outdated in place of a number when
   it is Outdated; never a date, and never a count of reports beside it. Its other numbers, and
   what each means, are in its page's fold What these mean, open on a laptop: a market profile's
-  rating, trust, voice once New is gone, and badge; a personal profile's trust, voice, badge,
+  rating, trust, voice once New is gone, and badge; a People profile's trust, voice, badge,
   Judgment, vouches and reports.
 
 GET and HEAD only, open to any origin (`access-control-allow-origin: *`), `cache-control: public,
@@ -467,7 +471,7 @@ max-age=30, stale-while-revalidate=300`. Every field, for programs: [`skill.md`]
 | `/about`, twin `/about.json` | `{ index, lists, credit }`: its address and its lists, as `/` gives them, and the credit for the names of places, GeoNames'; drawn as what this index is, links to its JSON, `skill.md` and source, then what it reads, its address and the credit |
 | `/markets/<name>` | `{ index, market, listings: { <role>: [<result>] }, role, query, total, results, place, currencies }`: the market's file verbatim, its `preview` and `status` among it, and every listing this index lists, by role, in Top rated's order; and the page's view of one side, `role`, the query's or else the market's first: search's filters below, but `market`, as `query` gives them, `total` how many of that side's listings they find, `results` a page of them in their order, `place` as search gives it, and `currencies`, those that side's listings price in, most used first. Drawn as its icon on its color, its name, Beta beside it when beta, its summary and what beta means, its description in a fold behind a quiet link, More about this market; its sides as tabs, each with how many listings it lists, each keeping the words and the place; Where and its filters, one GET form to this page, a fold for Where, for each choice and number field that side is asked (a choice as chips, Any first, or as a picker past 12 values; a number as a range in its unit; spots as one number), for the price, "Up to" an amount, per hour or total where that side's price may be per hour, picked as the market opens it, in a currency, that side's most used first, and for the rating, Any, 8 or 9 or more; how many and the order; its results; Show more |
 | `/search` | `{ index, total, results: [<result>], query, markets, place, found }`, with any of `q` (each word a word's start in the listing, all of them), `market`, `role`; a place: `where`, words for it, the first place its place file finds (Its place names), or `near=lat,lon` with `near.name`, the name to show for it, which the place file gives when it is left out; `km`, how far the searcher would go (10 unless given: a listing whose place's circle touches that one, the distance between the two points at most `km` plus its `radiusKm`); `minRating`, `minReviews` (raters), with `market` a filter per choice and number field of that market's listings, each matched by the markets package's `match`, all of them together (a choice as `<field>=<value>`, a listing whose field holds that value, among its answers for one with several; a number as `<field>.min` and `<field>.max`, in its unit, a listing whose number or range overlaps them, a missing end limiting nothing; spots as `spots=<n>`, room for that many by the listing's own spots: an offer's at least that, a request's at most that, a full one, "0", left out; a listing that leaves the field out left out); a price filter, on once it gives an amount or with `sort=price`: `price.currency` with `price.per`, `price.min` and `price.max` (a listing with a price in that currency, per hour with `price.per=hour` or for the whole deal when it is left out, whose amount is in bounds: prices compare only within one currency and one per); `sort`, `rating` (Top rated, the default), `near` (Nearest, with a place) or `price` (Cheapest, with a price filter); `limit` (20, at most 100) and `offset`. `query` is each of these as given, `markets` every market's name, `place` the place results are near, `{ near, name, km }`, `name` null when none is named, or null with no place, and `found` how many results each market holds. A page's form sends back the name it showed: `where` with the same words as `near.name` is no new place, and an emptied box clears it. Drawn as Where, a fold with its box and how far, 2, 5, 10, 25 or 50 km, reading "Anywhere" or "Camden, London · 10 km"; a chip per market with results, to its page with the words and the place kept; how many and the order, only those that apply; the results; Show more, each link carrying the place as `near`, `near.name` and `km` and never `where` |
-| `/profiles/<address>` | `{ index, address, kind, profile, checks, badge, ratings, trust, new, voice, personal, statement, signature, listings, reviews, vouches, reports, proofs, message }`: `kind` is `market` or `personal`, by its label, or null; `personal`, a counted personal profile's own `{ judgment, vouches, reports, vouchedFor: [{ profile, kept }] }`. A market profile's is drawn for a buyer: its animal, its market and role, its badges, its rating and how many reviews count, its trust, the first `message` link as Message and the rest as links, its listings as its market shows them, and the reviews it received, each with its score, its entry's month in UTC, its text, and its writer's animal and short name. A personal profile's: its animal, Personal profile, its badges, its trust, Message, who vouches for it with each one's voice, and whom it vouches for with how much each kept. Its numbers in the fold What these mean, the rest, its vouches and reports among it, in a second fold. One that does not count has no rating, badge 0, trust null, voice 0, and no `statement` or `signature`. Each listing, review, vouch and report gives its entry's `time` (ms since 1970) and says whether it counts and, when not, `why`, and gives the other profile's `market`, `role` and `checks`, its writer's on one received and its subject's on one given, as this index holds them (`null`, `null` and none for one with no profile entry here); each review, vouch and report its `weight`, a review's and a vouch's its writer's voice, from 0 to 1, a review's split among its writer's reviews of that profile, a report's its writer's share; each proof what this index made of it; `message`, a link to message it from each app in `lists/apps.json` |
+| `/profiles/<address>` | `{ index, address, kind, profile, checks, badge, ratings, trust, new, voice, people, statement, signature, listings, reviews, vouches, reports, proofs, message }`: `kind` is `market` or `people`, by its label, or null; `people`, a counted People profile's own `{ judgment, vouches, reports, vouchedFor: [{ profile, kept }] }`. A market profile's is drawn for a buyer: its animal, its market and role, its badges, its rating and how many reviews count, its trust, the first `message` link as Message and the rest as links, its listings as its market shows them, and the reviews it received, each with its score, its entry's month in UTC, its text, and its writer's animal and short name. A People profile's: its animal, People, its badges, its trust, Message, who vouches for it with each one's voice, and whom it vouches for with how much each kept. Its numbers in the fold What these mean, the rest, its vouches and reports among it, in a second fold. One that does not count has no rating, badge 0, trust null, voice 0, and no `statement` or `signature`. Each listing, review, vouch and report gives its entry's `time` (ms since 1970) and says whether it counts and, when not, `why`, and gives the other profile's `market`, `role` and `checks`, its writer's on one received and its subject's on one given, as this index holds them (`null`, `null` and none for one with no profile entry here); each review, vouch and report its `weight`, a review's and a vouch's its writer's voice, from 0 to 1, a review's split among its writer's reviews of that profile, a report's its writer's share; each proof what this index made of it; `message`, a link to message it from each app in `lists/apps.json` |
 | `/profiles/<address>/listing/<id>` | `{ index, profile, market, role, listing, checks, badge, ratings, trust, new, voice, fields, pieces, units, labels, captions, reviews, message }`: one listing, at its address under `/profiles`; `listing` as its profile's page gives it, `fields` the fields its market asks its role's listings, in the order the markets package's `ask` gives them, `title` and `description` first, then the `preview`'s, and `contact` last, `pieces` each one's piece, `units` each number field's unit, `labels` how each choice value it holds reads, `captions` the name the place file gives each of its places' centres, by field, null where it gives none, `reviews` the reviews its profile received that count, `{ count, latest }`, the two newest as its profile's page gives them, and `message` each app's link to message the profile about this listing (its `about`). Drawn the same with photos or without, photos adding the top: on a phone full width, swiped, each with "1 / 3"; on a laptop one at a time, with round arrows to each photo's anchor. Then its market and role, its `title` as its heading, or with none its description's first line, each price, who posted it (their animal, short name, rating with how many reviews, badges, linking to their page), its fields but photo ones, each label above its value, each place with a link to its point at openstreetmap.org, its `contact` as written, the rest of its description (all of it under a `title`), its two latest reviews and a link to all, and a line linking its JSON. On a phone a bar at the foot holds its price and Message; on a laptop the right column stays in view. Its page's title is its first price and its `title`, or with none its first line; a listing not listed has its page too, saying why |
 | `/v1/lists/reports` | `{ index, root, time, signature, labels, proofDays, readSeconds, leaves: [{ profile, reports }] }`: its newest signing, the root as 32 bytes in hex, `labels` every label a proof on it walks, each once, `proofDays` how many days old a signing a proof on it may name and still count when it is not the newest (`reportsProofDays`), `readSeconds` the seconds between passes (`READ_SECONDS`), and every leaf by address, its one number in hundredths; 404 before the first signing |
 | `/v1/lists/trust` | `{ index, root, time, signature, proofDays, readSeconds, leaves: [{ profile, trust, voice, new }] }`: the same, its `proofDays` the trust list's (`trustProofDays`), each leaf's three numbers in the order the list holds them. No URL serves one leaf and its path: asking for one would tell the index, and whoever logs its requests, which profile is the caller's |
@@ -500,8 +504,8 @@ holds its own.
   `roundTo` 5, what trust, voice and Judgment show to; `newUntil` 5, the vouches a person is New
   under; `reportUnit` 100, the reports list's hundredths; `marketWeight` 1, search's market average;
   `tolerance` 1e-9 and `maxRounds` 1000, when the rounds stop.
-- **Proofs:** only its own lists' signings: a reports proof on a personal profile, and a trust proof
-  copied from `personal` onto a market profile.
+- **Proofs:** only its own lists' signings: a reports proof on a People profile, and a trust proof
+  copied from `people` onto a market profile.
 - **Apps** (`lists/apps.json`): each by name, with its `message` link to message a profile, `{address}`
   the profile's address, and its `about` link to message it about one listing, `{listing}` the
   listing's full address, `<profile address>/listing/<id>`, the shape a review's `listing` has. A
@@ -585,8 +589,8 @@ contrast, the apps' links, and the index end to end over HTTP, rebuilds and an o
   reports proofs leaves their vouchers' Judgment as it was. Their market profiles go Outdated, and a
   voucher can take the vouch back.
 - **A voucher with no fresh proof stops counting** until they come back: their voice is 0 while
-  their personal profile is Outdated.
-- **A market profile needs its person's personal profile,** a reports proof on it and a trust proof:
+  their People profile is Outdated.
+- **A market profile needs its person's People profile,** a reports proof on it and a trust proof:
   without them it is Outdated, and its reviews and reports weigh nothing.
 - **Few profiles protect less:** in a small list, the trust a person copies, or their reports total,
   can point at their one leaf.
@@ -677,7 +681,7 @@ vouches from 50.0 to 49.7, still shown 50; 1,000 weigh 0.0004 each, which the re
 
 **What if I stop refreshing my proofs?**
 A reports proof counts for 30 days after the signing it was made on, unless that is still the
-newest. After that your personal profile is Outdated: no trust, voice 0, so your vouches and reports
+newest. After that your People profile is Outdated: no trust, voice 0, so your vouches and reports
 weigh nothing and you are left out of your vouchers' Judgment. A trust proof counts the same way on
 the trust list, so your market profiles go Outdated too, and your reviews stop counting. A new
 proof brings everything back at the next pass.
@@ -688,7 +692,7 @@ their own and the halving changes nothing, within `tolerance`; it is there so a 
 the vouches are.
 
 **Can one of my other profiles rate, vouch for or report me?**
-A vouch comes only from a personal profile, and a seed has one, so no. A review or a report counts
+A vouch comes only from a People profile, and a seed has one, so no. A review or a report counts
 between two profiles of one market, so two of your market profiles in one market, in its two roles,
 could; nothing here can link two profiles of one seed, so this index cannot catch it. A rater's
 reviews of one profile, across all its listings, count as one score, so many listings don't

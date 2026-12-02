@@ -153,13 +153,13 @@ describe('the socket', () => {
     }
   })
 
-  test('a host takes a profile entry with a label instead of a market and role, the personal profile’s, and serves it as written', async () => {
+  test('a host takes People’s profile entry, its label one word, people, and serves it as written', async () => {
     const h = await startPlug({ now: () => T0 })
     try {
-      const personal = await mainKey(SEED, 'personal')
-      const body = { label: 'personal', hosts: HOSTS, openKey: aliceOpening.openKey }
-      assert.deepEqual(await errors(h, [entry(personal, 'profile', body, T0), entry(personal, 'vouch/a', { subject: bob.address, text: 'Real.' }, T0)]), ['ok', 'ok'])
-      assert.deepEqual((await readFolder([h.url], personal.address, T0)).current.get('profile')!.entry.body, body)
+      const people = await mainKey(SEED, 'people')
+      const body = { label: 'people', hosts: HOSTS, openKey: aliceOpening.openKey }
+      assert.deepEqual(await errors(h, [entry(people, 'profile', body, T0), entry(people, 'vouch/a', { subject: bob.address, text: 'Real.' }, T0)]), ['ok', 'ok'])
+      assert.deepEqual((await readFolder([h.url], people.address, T0)).current.get('profile')!.entry.body, body)
     } finally {
       await h.close()
     }

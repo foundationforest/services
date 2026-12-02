@@ -182,8 +182,9 @@ already sees what arrives, through Resend's API.
 
 1. The app sends an email address, a time zone and the profiles to count, each signed by its main
    key over `forest email\n<origin>\n<profile>\n<email address>` (`client/email.ts`), so nobody
-   gets counts for profiles that are not theirs. Each is a folder here whose profile entry names a
-   market and a role, which name it in the email. The host emails a 6-digit code, and answers an id.
+   gets counts for profiles that are not theirs. Each is a folder here whose profile entry's label
+   is a market and a role, `<market>/<role>`, which name it in the email. The host emails a 6-digit
+   code, and answers an id.
 2. The app sends the id and the code. A code works for 15 minutes, and five wrong ones delete it.
 
 The id is the app's, and in every stop link: with it the app changes the profiles and the time zone,
@@ -245,7 +246,7 @@ Unsubscribe (RFC 8058).
 | `POST /credits/buy` | A buy's bytes, as `application/private-token-generic-batch-request`, with `Forest-Payment`, a ticket or a balance; answers its blind signatures | `not_a_buy`, `too_many` (over `MAX_BUY`), `bad_payment`, `not_paid` (402, with what to pay) |
 | `POST /credits/spend` | `{ folder, credits }`, 1 to 100 credits in base64url, all into that folder or none; answers `{ added }`, how many it added | `bad_request`, `credit` (402: one does not hold, or twice), `spent` (409) |
 | `POST /credits/balance` | `{ folder, key, time, sig }`, signed by one of the folder's keys ([Who reads a balance](#credits)); answers `{ folder, credits }`, the balance, up to six decimals | `bad_request`, `not_signed` (403: not a key that may pay a buy from it, not signed here, or its time over ten minutes from the host's clock) |
-| `POST /email` | `{ email, timeZone, profiles: [{ profile, sig }] }`: emails a code to the email address; answers `{ id }` | `bad_request`, `not_signed` (a profile's main key did not sign it for this email address here), `not_here` (no folder here with a market and a role), `too_soon` (429: past the limits on codes), `not_sent` (502: Resend did not take it) |
+| `POST /email` | `{ email, timeZone, profiles: [{ profile, sig }] }`: emails a code to the email address; answers `{ id }` | `bad_request`, `not_signed` (a profile's main key did not sign it for this email address here), `not_here` (no folder here whose label is a market and a role), `too_soon` (429: past the limits on codes), `not_sent` (502: Resend did not take it) |
 | `POST /email/confirm` | `{ id, code }`: turns it on; answers `{ id }` | `bad_request`, `code` (wrong, or expired) |
 | `POST /email/<id>` | `{ timeZone, profiles }`, listed as for `POST /email`: changes them, with no code; answers `{ id }` | `unknown` (404), `bad_request`, `not_signed`, `not_here` |
 | `GET /email/stop/<id>` | A page with one Stop button | |

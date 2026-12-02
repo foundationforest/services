@@ -273,7 +273,7 @@ export class Email {
 
   /**
    * The profiles a list names, each `{ profile, sig }`, signed by its main key for `email` here,
-   * each a folder here whose profile entry names a market and a role; else the refusal.
+   * each a folder here whose profile entry's label names a market and a role; else the refusal.
    */
   #signed(email: string, list: unknown): string[] | Answer {
     if (!Array.isArray(list) || list.length < 1 || list.length > emailChoice.maxProfiles) return refuse('bad_request', 400, `from 1 to ${emailChoice.maxProfiles} profiles`)
@@ -295,10 +295,11 @@ export class Email {
     return profiles
   }
 
-  /** A profile in words, from its profile entry here, as the index writes a label: "Tutoring tutor"; null without a market and a role. */
+  /** A profile in words, from its profile entry's label here, `<market>/<role>`, as the index writes one: "Tutoring tutor"; null for any other label, or none. */
   #nameOf(profile: string): string | null {
-    const { market, role } = (this.#host.view(profile).current.get(PROFILE_PATH)?.entry.body ?? {}) as { market?: unknown; role?: unknown }
-    return typeof market === 'string' && typeof role === 'string' ? `${inWords(market)} ${role.replaceAll('-', ' ')}` : null
+    const { label } = (this.#host.view(profile).current.get(PROFILE_PATH)?.entry.body ?? {}) as { label?: unknown }
+    const [market, role, ...more] = typeof label === 'string' ? label.split('/') : []
+    return market && role && more.length === 0 ? `${inWords(market)} ${role.replaceAll('-', ' ')}` : null
   }
 
   /** Takes `profiles` away from every email address but `id`'s; one left with none is deleted. */

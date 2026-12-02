@@ -83,15 +83,14 @@ async function world(): Promise<World> {
 
 type Profile = { key: Key; body: Body }
 
-/** A profile here, with a credit to write with: its profile entry names its market and role, and its public encryption key. */
+/** A profile here, with a credit to write with: its profile entry states its label and its public encryption key. */
 async function profile(w: World, seed: Uint8Array, label: string): Promise<Profile> {
   const key = await mainKey(seed, label)
   const { url } = w.running
   const b = await buy(url, await keyOf(url), 1)
   const got = await collect(url, b.bytes, `ticket ${gift.ticket(url, b.reference, 1)}`)
   assert.equal((await spend(url, key.address, await b.finish(got.body))).status, 200)
-  const [market, role] = label.split('/')
-  const body: Body = { market: market!, role: role!, hosts: [url], openKey: (await openingHalf(key.secret)).openKey }
+  const body: Body = { label, hosts: [url], openKey: (await openingHalf(key.secret)).openKey }
   await entries(w, [entry(key, 'profile', body, w.clock.now())])
   return { key, body }
 }

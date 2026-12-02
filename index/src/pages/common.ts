@@ -19,9 +19,9 @@ import { html, Raw, type Site, urls } from './template.ts'
 
 /**
  * What a profile shows: its badge, the value of its badges, 0 to 100; its ratings, from 1 to 10 to
- * one decimal, with how many raters scored it, none on a personal profile; and its trust, New and
+ * one decimal, with how many raters scored it, none on a People profile; and its trust, New and
  * voice, 0 to 100 as the trust list rounds them: a market profile's as its trust proof copied them,
- * a personal profile's its own. `trust` is null when it is Outdated, with no proof this index counts.
+ * a People profile's its own. `trust` is null when it is Outdated, with no proof this index counts.
  * A profile that does not count shows badge 0, no rating, trust null and voice 0.
  */
 export type Shown = { badge: number; ratings: { value: number | null; count: number }; trust: number | null; new: boolean; voice: number }
@@ -117,18 +117,18 @@ export function shownOf(held: Partial<ShownColumns> | undefined): Shown {
   return { badge: held.badge, ratings: { value: held.value ?? null, count: held.count ?? 0 }, trust: held.trust ?? null, new: held.new === 1, voice: held.voice ?? 0 }
 }
 
-/** A personal profile's own numbers: Judgment, 0 to 100, null when it is Outdated; its vouches' total weight; its reports' total, null when it is Outdated. */
-export type PersonalNumbers = { judgment: number | null; vouches: number; reports: number | null }
+/** A People profile's own numbers: Judgment, 0 to 100, null when it is Outdated; its vouches' total weight; its reports' total, null when it is Outdated. */
+export type PeopleNumbers = { judgment: number | null; vouches: number; reports: number | null }
 
-/** What a profile shows, as the shown table holds it, with its statement and signature, and a personal profile's own numbers; a profile that does not count has none of them. */
-export function shownFor(store: Store, address: string): Shown & { statement?: string; signature?: string; personal?: PersonalNumbers } {
+/** What a profile shows, as the shown table holds it, with its statement and signature, and a People profile's own numbers; a profile that does not count has none of them. */
+export function shownFor(store: Store, address: string): Shown & { statement?: string; signature?: string; people?: PeopleNumbers } {
   const held = store.db.prepare('select badge, value, count, trust, new, voice, judgment, vouches, reports, statement, signature from shown where profile = ?').get(address) as
     | (ShownColumns & { judgment: number | null; vouches: number | null; reports: number | null; statement: string; signature: string })
     | undefined
   return {
     ...shownOf(held),
     ...(held && { statement: held.statement, signature: held.signature }),
-    ...(held && held.vouches !== null && { personal: { judgment: held.judgment, vouches: held.vouches, reports: held.reports } }),
+    ...(held && held.vouches !== null && { people: { judgment: held.judgment, vouches: held.vouches, reports: held.reports } }),
   }
 }
 
@@ -247,8 +247,8 @@ export function badgeHtml(checks: Check[], big = false): Raw {
   })}</span>`
 }
 
-/** A profile's name as the app writes it: its market in words, then its role, "Clothing seller"; "Personal profile" for the one outside any market. */
-export const nameText = (market: string | null, role: string | null, personal = false) => (market ? `${inWords(market)}${role ? ` ${role}` : ''}` : personal ? 'Personal profile' : 'A profile')
+/** A profile's name as the app writes it: its market in words, then its role, "Clothing seller"; "People" for the one outside any market. */
+export const nameText = (market: string | null, role: string | null, isPeople = false) => (market ? `${inWords(market)}${role ? ` ${role}` : ''}` : isPeople ? 'People' : 'A profile')
 
 /** A rating's star and value, "★ 9.2". */
 export const starHtml = (value: number | string) => html`<span class="rate">${icon('star', 'fill')}${typeof value === 'number' ? value.toFixed(1) : value}</span>`
@@ -431,24 +431,24 @@ const OUTDATED = 'Outdated: no proof of its trust this index counts, so its word
 /**
  * The fold "What these mean": a profile's numbers, each with one plain line, what README.md, How
  * trust works, says in plain words. A market profile's rating, its trust with New, its voice once New
- * is gone, and its badge; a personal profile's trust with New, voice, badge, Judgment, vouches and
+ * is gone, and its badge; a People profile's trust with New, voice, badge, Judgment, vouches and
  * reports. Drawn closed; from 900px the stylesheet shows it open (`wide`).
  */
-export function numbersHtml(s: Shown & { personal?: PersonalNumbers }, personal: boolean): Raw {
+export function numbersHtml(s: Shown & { people?: PeopleNumbers }, isPeople: boolean): Raw {
   const num = (value: string, words: Raw | string) => html`<div class="num"><span class="d">${value}</span><p class="s">${words}</p></div>`
   const n = s.ratings.count
-  const rating = personal
+  const rating = isPeople
     ? ''
     : s.ratings.value === null
       ? num('–', 'No rating: no one with a voice here has rated it.')
       : num(s.ratings.value.toFixed(1), `The average of ${n} ${n === 1 ? "person's" : "people's"} reviews, from 1 to 10, each weighed by its writer's voice.`)
   const trust =
     s.trust === null
-      ? num('–', html`${trustHtml(s)} ${personal ? 'It shows no reports proof this index counts, so it has no trust here and its voice is 0.' : 'It shows no trust proof this index counts, so its reviews and reports weigh nothing.'}`)
+      ? num('–', html`${trustHtml(s)} ${isPeople ? 'It shows no reports proof this index counts, so it has no trust here and its voice is 0.' : 'It shows no trust proof this index counts, so its reviews and reports weigh nothing.'}`)
       : num(String(s.trust), html`${trustHtml(s)}: 0 to 100. It starts at 50; vouches raise it, reports lower it.`)
-  const voice = !personal && s.new ? '' : num(String(s.voice), "Voice, 0 to 100: what this person's word weighs, their badge times their trust times their Judgment.")
+  const voice = !isPeople && s.new ? '' : num(String(s.voice), "Voice, 0 to 100: what this person's word weighs, their badge times their trust times their Judgment.")
   const badge = num(String(s.badge), 'Badge, 0 to 100: how sure this index is, from its badges, that it is one real person.')
-  const p = s.personal
+  const p = s.people
   const own = p
     ? html`${num(p.judgment === null ? '–' : String(p.judgment), 'Judgment, 0 to 100: how well the people this person vouches for kept their trust against their reports.')}
 ${num(p.vouches.toFixed(2), 'Vouches: the voices of the people who vouch for this person, added up.')}

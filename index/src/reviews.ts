@@ -2,18 +2,18 @@
 // review/<id>, vouch/<id> or report/<id>, with the fields the markets manual names: a review's
 // subject, score ("1" to "10"), text, listing (the listing's full address) and its market's own; a
 // vouch's and a report's subject and text. The markets say where each fits: a review only in a
-// market profile, a vouch only in a personal profile, a report in either. One counts when, in this
+// market profile, a vouch only in a People profile, a report in either. One counts when, in this
 // order:
 //
 //   1. its writer counts here (filter.ts);
 //   2. it fits its writer's profile for its kind (the markets package's `checkEntry`, for a market
-//      profile's market and role or for the personal profile), and its subject, and the profile
+//      profile's market and role or for People), and its subject, and the profile
 //      its listing names, are addresses (the standard's check);
 //   3. a review gives a score;
 //   4. it is about another profile, not its writer;
 //   5. it is about a profile of the same kind: a review or a report by a market profile about a
 //      profile of its own market, so each market is rated on its own; a vouch or a report by a
-//      personal profile about a personal profile;
+//      People profile about a People profile;
 //   6. the profile it is about counts here;
 //   7. it is the latest of its kind by its writer about that profile, by its entry's time: for a
 //      review, the latest of that profile and that listing (or of no listing), one per writer,
@@ -26,16 +26,19 @@
 // (read.ts), so the review's listing still finds it.
 
 import { publicKeyFromAddress } from '@foundationforest/folders'
-import { type Kind, type Markets, PERSONAL } from '@foundationforest/markets'
+import { type Markets, PEOPLE } from '@foundationforest/markets'
 
-/** The kinds of entry about a profile, each naming it as its subject: review/<id>, vouch/<id>, report/<id>. */
-export type About = Exclude<Kind, 'listing'>
+/**
+ * The kinds of entry about a profile this index reads, each naming it as its subject: review/<id>,
+ * vouch/<id>, report/<id>. A connection, which the markets also name, is not read here (read.ts).
+ */
+export type About = 'review' | 'vouch' | 'report'
 /** Each kind's plural, as its words say it and its table is named. */
 export const MANY: { [kind in About]: string } = { review: 'reviews', vouch: 'vouches', report: 'reports' }
 
 export type Written = { address: string; writer: string; body: { [key: string]: unknown }; time: number }
-/** A profile as a writer or a subject: whether it counts, its market and role, and whether its label is the personal profile's. */
-export type Author = { counted: boolean; market: string | null; role: string | null; personal: boolean }
+/** A profile as a writer or a subject: whether it counts, its market and role, and whether its label is People's. */
+export type Author = { counted: boolean; market: string | null; role: string | null; people: boolean }
 export type Judged = { counted: boolean; why?: string }
 
 /** Why an entry of `kind` does not count, in words. */
@@ -44,7 +47,7 @@ export const whyOf = (kind: About) => ({
   score: 'it gives no score',
   itself: `it is a ${kind} of its own writer`,
   market: 'the profile it is about is not in the same market',
-  personal: 'the profile it is about is not a personal profile',
+  people: 'the profile it is about is not a People profile',
   subject: 'the profile it is about does not count here',
   later: kind === 'review' ? 'a later review by the same writer, of the same profile and listing, counts instead' : `a later ${kind} by the same writer, of the same profile, counts instead`,
   other: `a later ${kind === 'vouch' ? 'report' : 'vouch'} by the same writer, of the same profile, counts instead`,
@@ -55,14 +58,14 @@ export const WHY = whyOf('review')
 
 /**
  * Why a review, vouch or report by `writer` does not fit, or null: its market's check, with the
- * role of the profile it is about when that profile is in the same market, or the personal
- * profile's; then the standard's, that its subject is an address, and so is the profile its listing
+ * role of the profile it is about when that profile is in the same market, or People's; then the
+ * standard's, that its subject is an address, and so is the profile its listing
  * names.
  */
 function misfit(kind: About, body: { [key: string]: unknown }, writer: Author, subject: Author | undefined, markets: Markets): string | null {
   const listing = typeof body.listing === 'string' ? body.listing.split('/')[0] : undefined
   let fits: string | null
-  if (writer.personal) fits = markets.checkEntry(PERSONAL, kind, body)
+  if (writer.people) fits = markets.checkEntry(PEOPLE, kind, body)
   else {
     const market = writer.market!
     const about = subject?.market === market && markets.market(market)?.roles.some((r) => r.role === subject.role) ? subject.role! : undefined
@@ -91,8 +94,8 @@ export function judge(kind: About, written: Written[], profiles: Map<string, Aut
     if (!not && kind === 'review' && r.body.score === undefined) not = why.score
     if (!not && r.body.subject === r.writer) not = why.itself
     // Only a subject with a profile entry here has a kind to compare; one without does not count here.
-    if (!not && subject && writer!.personal && !subject.personal) not = why.personal
-    if (!not && subject && !writer!.personal && subject.market !== writer!.market) not = why.market
+    if (!not && subject && writer!.people && !subject.people) not = why.people
+    if (!not && subject && !writer!.people && subject.market !== writer!.market) not = why.market
     if (!not && !subject?.counted) not = why.subject
     if (not) {
       out.set(r.address, { counted: false, why: not })

@@ -28,6 +28,11 @@ During a call it sees the connection, the access key and address of each profile
 what it reads and writes there. The AI sees none of them: it names a profile by its label ("write
 this offer as tutoring/tutor").
 
+A profile's label is the one its profile entry states in `label`, a market profile's split into its
+market and role where a tool needs them. One written before that, with `market` and `role` and no
+`label`, the shape the directories' reviewers' test profiles hold, is read as `<market>/<role>`
+(`src/label.ts`, which goes at launch: the repo's README, At launch).
+
 ### The tools
 
 Eight. Each name starts with a verb, each has a title, and each sets all three of the MCP
@@ -39,11 +44,11 @@ the person connects anything; six act for the person and need one.
 |---|---|---|---|---|---|
 | `list_markets` | yes | no | no | `name`, or nothing | With no name, every market in the directory, as the directory gives it: its summary, description, status (`live` or `beta`), number and icon, its roles and what each lists (offers or requests). With a name, that market as the markets package's `ask` says it ([the markets manual](https://github.com/foundationforest/markets/blob/main/build/README.md)): `market` (the file's name, summary, description, status, icon, number and roles, and `preview`, the fields a listing's preview shows first, after its title and description); `fields`, for each kind (`listing`, `review`, `vouch`, `report`), each field's rules once, those that are the same for every role asked it, with the `roles` it is for (a field can be for some roles only) and its piece, `several`, `when`, a number's `unit`, a price's `hourly` (it may be per hour) and `each` (it is for one spot), a choice's `choices`, each value with how it reads, and `takes`, how an answer is written; `roles`, for each role, the fields its listings ask and those a review about it asks, in order, each with its `label`, `question`, `hint` and `start`, where its input opens, and beside them each rule that role holds otherwise, such as `several` on a field several only from some roles, and its `takes`; and `vouch` and `report`, the same. A choice that takes a shared list gives the list's name, `list`, in place of its values, and its `takes` says how they are written: languages by their ISO 639-1 codes, countries by their ISO 3166-1 alpha-2 codes, which any AI knows, so a market's answer stays a few KB |
 | `search` | yes | no | yes | `filters`, or `address`, or `guide: true` | The index's search, its `filters` (each a text value) passed on as they are, its description opening with what it finds and naming those the foundation's index takes on a place and on a market's fields; or a profile's page at the index; or its guide. Answers `{ word, page, answer }`, below |
-| `list_my_profiles` | yes | no | no | `label`, or nothing | With no label, the personal profile and each profile this login acts in whose market the directory still lists (the rest are left out, as the app forgets them): its label, its link in the app, what its access key `can` do as its profile entry lists it now (nothing once it has ended), its listings (`id`, `title` and the link to it in the app), `inSearch` (whether the index counts the profile), and its rating, trust and review count as the index shows them. With a label, that profile in full: its listings with their fields, and the reviews, vouches and reports it received (under `strangersWrote`) and wrote, as the index shows them, each one it wrote with its `path` |
+| `list_my_profiles` | yes | no | no | `label`, or nothing | With no label, People and each profile this login acts in whose market the directory still lists (the rest are left out, as the app forgets them): its label, its link in the app, what its access key `can` do as its profile entry lists it now (nothing once it has ended), its listings (`id`, `title` and the link to it in the app), `inSearch` (whether the index counts the profile), and its rating, trust and review count as the index shows them. With a label, that profile in full: its listings with their fields, and the reviews, vouches and reports it received (under `strangersWrote`) and wrote, as the index shows them, each one it wrote with its `path` |
 | `read_messages` | yes | no | no | `label`, `with`, or nothing | Only messages from senders the index shows a check for, as the Forest app shows them, and the person's own. With nothing, every profile's conversations, newest first: for each, the person's profile it is with (`label`), the other side (its address, and its market, role and checks as the index shows them, or the label of another of the person's profiles), its newest message, how many there are, and the link to the conversation in the app. With `label` and `with` (an address), that one conversation, the newest 100 messages. With the index out of reach, every message, its sender's checks `unknown` |
 | `send_message` | no | yes | yes | `to`, `text`, `listing`, `label` | A message `{ text, listing? }`, the app's shape, signed by the access key and locked to the recipient's public encryption keys, from the person's profile `label` or, with none, their profile on the other side of the recipient's market (the same role in a market with one role); with none, refused with that profile's link, where the app makes it |
 | `post_listing` | no | yes | yes | `label`, `id`, `fields` | `listing/<id>`, a new id when `id` is left out, checked against the market with `checkEntry`, written to the profile's hosts. Answers the link to it in the app, and the market's key fields, its preview, that it leaves empty |
-| `write_review` | no | yes | yes | `label`, `kind`, `subject`, `fields` | A `review`, `vouch` or `report` about another profile, checked the same way: a review only from a market profile, a vouch only from the personal profile, a report from either |
+| `write_review` | no | yes | yes | `label`, `kind`, `subject`, `fields` | A `review`, `vouch` or `report` about another profile, checked the same way: a review only from a market profile, a vouch only from People, a report from either |
 | `delete_entry` | no | yes | yes | `label`, `path` | Deletes one of the person's listings, reviews, vouches or reports |
 
 **Why those marks.** Read only is a tool that changes nothing. Destructive is one whose change cannot
@@ -100,9 +105,9 @@ profiles".
   person their own listing. No login, or one gone or out of reach, is no refusal: `unmarked` says why.
 - **`list_my_profiles`** reads each profile's folder from its hosts for its listings (the person's own
   words, so with no `strangersWrote` around them) and asks the index for its page: `inSearch` is
-  true when the page holds the index's signed statement, which only a profile it counts has. The
-  personal profile, label `personal` with no market and no role, is listed; a profile whose market
-  left the directory is left out of the list; asked for by label, it is read all the same.
+  true when the page holds the index's signed statement, which only a profile it counts has.
+  People, label `people`, is listed; a profile whose market left the directory is left out of the
+  list; asked for by label, it is read all the same.
 - **`read_messages`** lists the profile's inbox at each of its hosts, every page, each inbox entry
   once, in order of arrival (an inbox entry carries no time), and opens the newest 100 with the
   access key, each signature checked as the standard says (`openInbox`) and each sender's profile
@@ -123,36 +128,36 @@ profiles".
   page for it), is left out and not counted. The person's own words, and their other profiles',
   always show. When the index gives no answer, every message shows, its sender's `checks` `unknown`,
   with why. The index is asked about every sender at once.
-- **`send_message`'s sender.** With a `label`, that profile. With none, the recipient's profile entry
-  names its market and role, and the sender is the person's profile in that market in another role
-  (in a market with one role, the same role); none, or more than one, is refused (with that
-  profile's link, `<app>/#/<market>/<role>`, where the app makes it, or asking for a `label`). `listing` is
-  the recipient's, its full address, or `listing/<id>` for one of the sending profile's own, which
-  this copy fills in as `<address>/listing/<id>` (a reply to a request with an offer); any other is
-  refused. It checks first that the sender's profile entry lists the key with `message` and it has
-  not ended, since only the recipient's app would see it does not count. The recipient's `hosts`
-  each take their price, by its bytes, from the profile's balance there, with a payment signed by
-  the access key.
+- **`send_message`'s sender.** With a `label`, that profile. With none, the label the recipient's
+  profile entry states names its market and role, and the sender is the person's profile in that
+  market in another role (in a market with one role, the same role); none, or more than one, is
+  refused (with that profile's link, `<app>/#/<market>/<role>`, where the app makes it, or asking for
+  a `label`). `listing` is the recipient's, its full address, or `listing/<id>` for one of the sending
+  profile's own, which this copy fills in as `<address>/listing/<id>` (a reply to a request with an
+  offer); any other is refused. It checks first that the sender's profile entry lists the key with
+  `message` and it has not ended, since only the recipient's app would see it does not count. The
+  recipient's `hosts` each take their price, by its bytes, from the profile's balance there, with a
+  payment signed by the access key.
 - **`send_message`, its copy:** once a host took the message, a copy in the sending profile's own
   folder, as the Forest app keeps one: at `sent/<id>`, 16 random bytes in hex, `{ to, time, body }`,
   locked to every key that may read the folder (`lockKeysOf`) and written as any entry, so the
   person's app shows the AI's side of a thread. When no host took it, as for a key listed without
   `write`, the message went all the same and the answer says so in `note`.
-- **`post_listing`** checks `fields` against the profile entry's `market` before anything is signed,
-  with the markets package's `checkEntry`, the index's own check, so a listing refused here would
-  not be listed: each field one the market names for the role, or `contact`, held only where its
-  `when` matches, written as its piece is, a choice among its values. A body that does not fit is
-  refused with `checkEntry`'s own words, naming the field. With the id of a listing that exists,
-  it updates it: fields left out stay, a field sent as `null` is removed. A listing's photos, its
-  `files` list and each photo field the market names for the role, are always carried over from
-  what is there by this copy, which takes no photo field from the AI (it is refused, with the
-  link to the listing in the app); a new listing has none. The answer is `{ posted, link }`;
-  `empty`, the market's key fields, its preview in its order (`previewOf`), that the listing leaves
-  empty, each one the market asks the role and only where its `when` holds, so a listing is never
-  told it lacks a field it may not hold; `beta` for a market that is beta (it works at the person's
-  own risk and may change); and `notInSearch` when the index does not count the profile.
+- **`post_listing`** checks `fields` against the market its profile entry's label names before
+  anything is signed, with the markets package's `checkEntry`, the index's own check, so a listing
+  refused here would not be listed: each field one the market names for the role, or `contact`, held
+  only where its `when` matches, written as its piece is, a choice among its values. A body that does
+  not fit is refused with `checkEntry`'s own words, naming the field. With the id of a listing that
+  exists, it updates it: fields left out stay, a field sent as `null` is removed. A listing's photos,
+  its `files` list and each photo field the market names for the role, are always carried over from
+  what is there by this copy, which takes no photo field from the AI (it is refused, with the link to
+  the listing in the app); a new listing has none. The answer is `{ posted, link }`; `empty`, the
+  market's key fields, its preview in its order (`previewOf`), that the listing leaves empty, each one
+  the market asks the role and only where its `when` holds, so a listing is never told it lacks a
+  field it may not hold; `beta` for a market that is beta (it works at the person's own risk and may
+  change); and `notInSearch` when the index does not count the profile.
 - **`write_review`** writes the body `{ ...fields, subject }` at `<kind>/<id>`, checked with
-  `checkEntry` against the profile's market and role, or against the personal profile, whose
+  `checkEntry` against the profile's market and role, or against People, whose
   vouches and reports the markets name: `subject` an address, never one of the person's own
   profiles, and for a review the `listing` it names a full address. The index counts one vouch or
   report per writer and profile, the later of the two, and a
@@ -196,8 +201,8 @@ exactly:
 | Which profiles the AI uses | `<app>/ai-apps` |
 | Anything else: email, passkeys | `<app>/you` |
 
-A profile's `<market>/<role>` is its label, and the personal profile's is `personal`, its link
-`<app>/#/personal`; each part is made of characters a link takes as they are. The instructions carry these with the app's origin filled in, and the tools give the ones they
+A profile's `<market>/<role>` is its label, and People's is `people`, its link
+`<app>/#/people`; each part is made of characters a link takes as they are. The instructions carry these with the app's origin filled in, and the tools give the ones they
 know the parts of: a profile's (`list_my_profiles`, and `send_message`'s refusal when the person has
 none), a listing's (`list_my_profiles`, `post_listing`, `search`'s `mine`), a conversation's
 (`read_messages`, `send_message`). Other people's
@@ -287,8 +292,8 @@ folder of the person's for each AI app, and a pointer to it, which the AI app's 
 [`test/app.ts`](test/app.ts), the reference app, is what the person's app does around this copy, in
 plain code with the standard's libraries; the tests and the end-to-end test run it. It keeps the
 person's Profiles folder (the empty label's, its `stamp/<id>` entries locked to its own public
-encryption key, and nothing for a profile), makes a profile with its market, role, hosts, public
-encryption key, both pay addresses and a verification for each stamp, does the connect page's work,
+encryption key, and nothing for a profile), makes a profile with its label, hosts, public
+encryption key and a verification for each stamp, does the connect page's work,
 the connection folder's first write paid as the device chooses (`pay`), finds each connection from
 the seed by its notes, adds a profile or ends one, and on a new device finds the profiles from the
 seed, asking the host for the folder each label of the markets' labels list gives, and the stamps

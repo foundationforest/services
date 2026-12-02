@@ -11,10 +11,9 @@
 //   its credits spent into that folder at once. The credits say nothing about who paid for them, and
 //   the host answers a balance only to its folder's keys, so only the host sees the wallet fall as
 //   the new folder's balance rises, which ties that folder to the wallet;
-// - makes a profile: its profile entry with its market and role, or its label alone for a label with
-//   no slash, the personal profile's, its hosts, its main key's public
-//   encryption key (so it takes inbox entries), both pay addresses, a verification made on the
-//   device for each stamp it keeps, and any more proofs; and shows a proof made later on it;
+// - makes a profile: its profile entry with its label, its hosts, its main key's public encryption
+//   key (so it takes inbox entries), a verification made on the device for each stamp it keeps, and
+//   any more proofs; and shows a proof made later on it;
 // - at the connect page, on the person's yes: makes the AI app's connection folder, named by a key
 //   made at random, its first write paid as the device chooses (`pay`): its profile entry, which
 //   holds only its hosts, and its `connection` entry, the AI app's name and a random secret. Then,
@@ -32,7 +31,7 @@
 //   does; and deletes its entry in the connection its note names, and its note, each found by
 //   opening them;
 // - on a new device, finds the person's profiles from the seed alone: for each label of the markets'
-//   labels list, `personal` among them, the seed gives that profile's address, and a host that holds
+//   labels list, `people` among them, the seed gives that profile's address, and a host that holds
 //   its profile entry says it is one; then their stamps, by opening the Profiles folder's. Finding
 //   writes nothing. A `label/<id>` entry an app wrote there before is never read.
 //
@@ -43,7 +42,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { CAN, type Body, type SignedEntry, type View, b64u, entry, hex, liveContent, nextTime, readFolder, write } from '@foundationforest/folders'
 import { isLocked, lock, openLocked } from '@foundationforest/folders/locked'
-import { type AccessKey, accessKey, mainKey, newAccessKey, openingHalf, payAddresses } from '@foundationforest/keys'
+import { type AccessKey, accessKey, mainKey, newAccessKey, openingHalf } from '@foundationforest/keys'
 import { type SignedStamp, proofBytes, proveVerification, stampToJson } from '@foundationforest/proofs'
 import { balancePayment, bought, serviceAt, spendInto } from '../../host/client/client.ts'
 
@@ -86,7 +85,7 @@ async function wrote(hosts: string[], entries: Parameters<typeof write>[1]): Pro
 export class App {
   private readonly seed: Uint8Array
   private readonly hosts: string[]
-  /** The markets' labels list, every label there has ever been, `personal` among them: the labels it looks for the person's profiles under. */
+  /** The markets' labels list, every label there has ever been, `people` among them: the labels it looks for the person's profiles under. */
   private readonly labels: string[]
   /** What pays for a connection folder's first write, at its hosts, before it, where a host charges: the device's choice; the main way is `fund` from the wallet. */
   private readonly pay: ((folder: string) => Promise<unknown>) | undefined
@@ -140,13 +139,11 @@ export class App {
   }
 
   /**
-   * A new profile, `<market>/<role>` or `personal`: its profile entry with its market and role, or
-   * its label, and its hosts, its public encryption key, both pay addresses, a verification for each
-   * stamp this device keeps, then `proofs`. It writes its own folder alone, nothing in the Profiles
-   * folder. Gives back its address.
+   * A new profile, `<market>/<role>` or `people`: its profile entry with its label, its hosts, its
+   * public encryption key, a verification for each stamp this device keeps, then `proofs`. It writes
+   * its own folder alone, nothing in the Profiles folder. Gives back its address.
    */
   async addProfile(label: string, more: { proofs?: Body[] } = {}): Promise<string> {
-    const [market, role] = label.split('/')
     const main = await mainKey(this.seed, label)
     const verifications: Body[] = []
     for (const stamp of this.stamps) {
@@ -155,10 +152,9 @@ export class App {
     }
     const proofs = [...verifications, ...(more.proofs ?? [])]
     const body: Body = {
-      ...(role === undefined ? { label } : { market: market!, role }),
+      label,
       hosts: this.hosts,
       openKey: (await openingHalf(main.secret)).openKey,
-      pay: { ...(await payAddresses(this.seed, label)) },
       ...(proofs.length > 0 && { proofs }),
     }
     await wrote(this.hosts, [entry(main, 'profile', body, Date.now())])

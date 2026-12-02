@@ -1,6 +1,6 @@
 // Which reviews, vouches and reports count, and why the others do not: a review from another market,
-// and one whose writer shows no trust proof, among them; a vouch only between personal profiles, a
-// report between personal profiles or in one market; of one writer's vouch and report about one
+// and one whose writer shows no trust proof, among them; a vouch only between People profiles, a
+// report between People profiles or in one market; of one writer's vouch and report about one
 // profile, the later; a deleted listing keeps its body, so a review's listing still finds it.
 
 import assert from 'node:assert/strict'
@@ -82,10 +82,10 @@ test('reviews: who counts, the latest per writer, subject and listing, and why t
 })
 
 test('vouches and reports: who counts, the latest per writer and subject, the later of a vouch and a report, and why the rest do not', async () => {
-  const ana = await profile('personal', [by])
-  const ben = await profile('personal', [by])
-  const cy = await profile('personal', [by])
-  const stranger = await profile('personal')
+  const ana = await profile('people', [by])
+  const ben = await profile('people', [by])
+  const cy = await profile('people', [by])
+  const stranger = await profile('people')
   const tutor = await profile('lessons/tutor', [by])
   const student = await profile('lessons/student', [by])
   const coach = await profile('matches/player', [by])
@@ -129,18 +129,18 @@ test('vouches and reports: who counts, the latest per writer and subject, the la
   assert.equal(await said(ana, 'report/scam'), 'counts')
   assert.equal(await said(cy, 'report/early'), reportWhy.other)
   assert.equal(await said(cy, 'vouch/late'), 'counts')
-  assert.equal(await said(cy, 'vouch/odd'), 'a vouch in a personal profile has no field score')
+  assert.equal(await said(cy, 'vouch/odd'), 'a vouch in People has no field score')
   assert.equal(await said(stranger, 'vouch/ben'), vouchWhy.writer)
-  assert.match((await said(tutor, 'vouch/ben'))!, /^a vouch fits only in a personal profile/)
-  assert.equal(await said(ana, 'vouch/student'), vouchWhy.personal)
-  assert.equal(await said(ana, 'report/tutor'), reportWhy.personal)
+  assert.match((await said(tutor, 'vouch/ben'))!, /^a vouch fits only in People/)
+  assert.equal(await said(ana, 'vouch/student'), vouchWhy.people)
+  assert.equal(await said(ana, 'report/tutor'), reportWhy.people)
   assert.equal(await said(ben, 'vouch/me'), 'it is a vouch of its own writer')
   assert.equal(await said(student, 'report/tutor'), 'counts')
   assert.equal(await said(coach, 'report/tutor'), reportWhy.market)
   assert.equal(await said(tutor, 'report/ana'), reportWhy.market)
   // No one shows a proof yet, so no voice: each counted vouch and report weighs 0.
   for (const r of [await given(cy, 'vouch/late'), await given(ana, 'report/scam')]) assert.equal(r.weight, 0)
-  assert.equal((await page(ben)).personal!.vouches, 0)
+  assert.equal((await page(ben)).people!.vouches, 0)
 
   // ana takes her report down: her vouch counts again.
   await post(host.url, [at(ana, 'report/scam', null)])

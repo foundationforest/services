@@ -22,7 +22,7 @@ import { join } from 'node:path'
 export const FILE = 'index.sqlite'
 
 /** The shape of the tables below. The files written before it had none, so SQLite's 0. */
-export const SHAPE = 2
+export const SHAPE = 3
 
 /** Tables a rebuild keeps. */
 const KEPT = ['seen', 'signed', 'listed']
@@ -51,7 +51,8 @@ create table if not exists hosts (url text primary key, cursor integer not null)
 create table if not exists entries (id text primary key, profile text not null, path text not null, time integer not null, text text not null);
 create index if not exists entries_profile on entries (profile);
 create index if not exists entries_time on entries (time);
--- Each profile with a current profile entry, and what this index found of it on the last pass.
+-- Each profile with a current profile entry, and what this index found of it on the last pass: its
+-- label, and a market profile's market and role, the label's halves (read.ts).
 create table if not exists profiles (
   address text primary key,
   body text not null,
@@ -98,7 +99,7 @@ create index if not exists reports_subject on reports (subject);
 create index if not exists reports_writer on reports (writer);
 -- A proof check's answer, by a hash of everything the check took.
 create table if not exists checked (hash text primary key, ok integer not null);
--- Each person's numbers, unrounded, on the last pass: each counted personal profile with a counted
+-- Each person's numbers, unrounded, on the last pass: each counted People profile with a counted
 -- reports proof.
 create table if not exists people (
   profile text primary key,

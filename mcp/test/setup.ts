@@ -27,7 +27,7 @@ import { type OAuthClientProvider, UnauthorizedError } from '@modelcontextprotoc
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js'
 import { type Body, entry, write } from '@foundationforest/folders'
-import { type MainKey, mainKey, newSeed, openingHalf, payAddresses } from '@foundationforest/keys'
+import { type MainKey, mainKey, newSeed, openingHalf } from '@foundationforest/keys'
 import { Host } from '../../host/src/plug.ts'
 import { type Served, serve } from '../src/server.ts'
 import { App, type Choice } from './app.ts'
@@ -35,7 +35,7 @@ import { App, type Choice } from './app.ts'
 /**
  * A markets checkout of the tests' own, as the markets package reads one: each market in
  * test/markets/, directory.json written from them in name order as the markets' check writes it,
- * with the pinned checkout's personal profile, labels.json, personal and then each market's labels,
+ * with the pinned checkout's People, labels.json, people and then each market's labels,
  * and the pinned checkout's build/lists.json, the shared lists a choice may take. Every copy a test
  * starts reads it, as `marketsDir`.
  */
@@ -51,9 +51,9 @@ export const MARKETS = (() => {
       copyFileSync(new URL(file, own), join(dir, 'markets', file))
       return JSON.parse(readFileSync(new URL(file, own), 'utf8')) as { name: string; summary: string; description?: string; status: string; icon?: string; number: number; roles: unknown[] }
     })
-  const { personal } = JSON.parse(readFileSync(new URL('../../markets/directory.json', import.meta.url), 'utf8')) as { personal: { name: string } }
-  writeFileSync(join(dir, 'directory.json'), JSON.stringify({ personal, markets: markets.map(({ name, summary, description, status, icon, number, roles }) => ({ name, summary, description, status, ...(icon && { icon }), number, roles })) }))
-  const labels = [personal.name, ...markets.flatMap((m) => (m.roles as Array<{ role: string }>).map((r) => `${m.name}/${r.role}`))]
+  const { people } = JSON.parse(readFileSync(new URL('../../markets/directory.json', import.meta.url), 'utf8')) as { people: { name: string } }
+  writeFileSync(join(dir, 'directory.json'), JSON.stringify({ people, markets: markets.map(({ name, summary, description, status, icon, number, roles }) => ({ name, summary, description, status, ...(icon && { icon }), number, roles })) }))
+  const labels = [people.name, ...markets.flatMap((m) => (m.roles as Array<{ role: string }>).map((r) => `${m.name}/${r.role}`))]
   writeFileSync(join(dir, 'labels.json'), JSON.stringify(labels))
   return dir
 })()
@@ -113,7 +113,7 @@ async function standIn(stranger: string, listing: string): Promise<{ url: string
     [`/profiles/${stranger}.json`]: {
       index: 'stand-in',
       address: stranger,
-      profile: { market: 'lessons', role: 'tutor', hosts: ['https://host.example'], ...machine },
+      profile: { label: 'lessons/tutor', hosts: ['https://host.example'], ...machine },
       checks,
       ...shown,
       statement: '{"stand-in":true}',
@@ -270,9 +270,7 @@ export async function world(options: { noApp?: boolean } = {}): Promise<World> {
   const tutor = await mainKey(strangerSeed, 'lessons/tutor')
   const opening = await openingHalf(tutor.secret)
   const now = Date.now()
-  // Only its Solana pay address: a profile's pay may list any of the chains.
-  const pay = { solana: (await payAddresses(strangerSeed, 'lessons/tutor')).solana }
-  const profile = { market: 'lessons', role: 'tutor', hosts, openKey: opening.openKey, pay }
+  const profile = { label: 'lessons/tutor', hosts, openKey: opening.openKey }
   const subjects = ['physics', 'chemistry', 'biology']
   const listed = subjects.map((s) => entry(tutor, `listing/${s}`, lesson(`${s[0]!.toUpperCase()}${s.slice(1)}, from the stranger.`), now))
   await write(hosts, [entry(tutor, 'profile', profile, now), ...listed])

@@ -1,6 +1,6 @@
 // `/profiles/<address>`: a profile this index holds a profile entry for, a market profile or a
-// personal profile. Its profile entry; each proof on it with what this index made of it; the checks
-// it counts for; what it shows (its badge, ratings, trust, New and voice; a personal profile's
+// People profile. Its profile entry; each proof on it with what this index made of it; the checks
+// it counts for; what it shows (its badge, ratings, trust, New and voice; a People profile's
 // Judgment, with the people it vouches for, vouches and reports too) and the statement that signs
 // it; its listings, listed or not and why, each with its page and its photos; the reviews, vouches
 // and reports it received and gave, each with whether it counts and why not, and its weight, and
@@ -11,14 +11,15 @@
 // market's color, its name and badges, its rating and how many reviews count, its trust, and the
 // button to message it; then a fold saying what its numbers mean, with its own; its listings, as its
 // market shows them (a grid or a list, common.ts, layoutOf), and the reviews it received, each with
-// its writer's animal and short name; and one fold with everything else this index read. A personal
+// its writer's animal and short name; and one fold with everything else this index read. A People
 // profile's draws its trust in place of a rating, then who vouches for it and whom it vouches for in
 // place of listings and reviews. A profile whose market has left the directory says so. On a laptop,
 // the head and the folds on the left, the lists on the right.
 
 import { type Check, labelOf } from '../filter.ts'
+import { halvesOf, labelIn } from '../label.ts'
 import { parse } from '../store.ts'
-import { aggregateOf, animalHtml, badgeHtml, firstHost, goneHtml, inWords, isGone, layoutOf, type Listing, listingOf, messageOf, nameText, numbersHtml, type PersonalNumbers, personOf, ratedHtml, resultsHtml, reviewHtml, type Shown, shownFor, trustHtml, wordOf } from './common.ts'
+import { aggregateOf, animalHtml, badgeHtml, firstHost, goneHtml, inWords, isGone, layoutOf, type Listing, listingOf, messageOf, nameText, numbersHtml, type PeopleNumbers, personOf, ratedHtml, resultsHtml, reviewHtml, type Shown, shownFor, trustHtml, wordOf } from './common.ts'
 import { icon } from './icons.ts'
 import { html, type Page, type Raw, short, urls } from './template.ts'
 
@@ -43,8 +44,8 @@ type Both<T> = { received: T[]; given: T[] }
 export type ProfilePage = {
   index: string
   address: string
-  /** Which kind of profile its label makes, when it is one this index counts: market, personal, or null. */
-  kind: 'market' | 'personal' | null
+  /** Which kind of profile its label makes, when it is one this index counts: market, people, or null. */
+  kind: 'market' | 'people' | null
   profile: { [key: string]: unknown }
   checks: Check[]
   /** Each listing with its entry's time, its page and its photos; a deleted one with its last body and that body's time. */
@@ -54,8 +55,8 @@ export type ProfilePage = {
   reports: Both<SaidEntry>
   proofs: Array<{ circuit: unknown; result: string; [key: string]: unknown }>
 } & Shown & {
-  /** A counted personal profile's own numbers: Judgment, vouches' total weight and reports' total, and each person it vouches for with how much of their trust they kept against their reports, from 0 to 1, null when their numbers are not known. */
-  personal?: PersonalNumbers & { vouchedFor: Array<{ profile: string; kept: number | null }> }
+  /** A counted People profile's own numbers: Judgment, vouches' total weight and reports' total, and each person it vouches for with how much of their trust they kept against their reports, from 0 to 1, null when their numbers are not known. */
+  people?: PeopleNumbers & { vouchedFor: Array<{ profile: string; kept: number | null }> }
   statement?: string
   signature?: string
   /** Where to message it: one link per app this index lists. */
@@ -141,7 +142,7 @@ export const profile: Page<ProfilePage> = {
     const entryBody = parse<{ [key: string]: unknown }>(found.body)
     const host = firstHost(entryBody)
     const labelled = labelOf(found, markets)
-    const { personal, ...shown } = shownFor(store, found.address)
+    const { people, ...shown } = shownFor(store, found.address)
     const vouchedFor = () =>
       store.db
         .prepare('select v.subject as profile, p.kept from vouches v left join people p on p.profile = v.subject where v.writer = ? and v.counted = 1 order by v.subject')
@@ -153,7 +154,7 @@ export const profile: Page<ProfilePage> = {
       profile: entryBody,
       checks: parse(found.checks),
       ...shown,
-      ...(personal && { personal: { ...personal, vouchedFor: vouchedFor() } }),
+      ...(people && { people: { ...people, vouchedFor: vouchedFor() } }),
       listings: listings.map((l) => {
         const { address, body, url, photos } = listingOf(base, l.address, parse(l.body), host)
         return { address, body, time: l.time, listed: l.listed === 1, ...(l.why !== null && !l.listed && { why: l.why }), url, photos }
@@ -165,36 +166,35 @@ export const profile: Page<ProfilePage> = {
       message: messageOf(lists.apps, found.address),
     }
   },
-  title: (o) => `Forest index: ${o.kind === 'personal' ? 'personal profile' : [o.profile.market, o.profile.role].filter((x) => typeof x === 'string').join(' ')} ${short(o.address)}`,
+  title: (o) => `Forest index: ${o.kind === 'people' ? 'People' : Object.values(halvesOf(labelIn(o.profile)) ?? {}).join(' ')} ${short(o.address)}`,
   // A review shows its entry's own time as its month, in UTC, the one zone a page with no script can
   // give every reader; the time is its writer's word, as the JSON says. Its writer is drawn by its
   // animal, on its market's color as the JSON gives it beside the review, and its short name.
   body(o, base, site) {
     const subjectOf = (r: { body: { [key: string]: unknown } }) => (typeof r.body.subject === 'string' ? r.body.subject : '')
-    const market = typeof o.profile.market === 'string' ? o.profile.market : null
-    const role = typeof o.profile.role === 'string' ? o.profile.role : null
-    const personal = o.kind === 'personal'
+    const { market = null, role = null } = halvesOf(labelIn(o.profile)) ?? {}
+    const isPeople = o.kind === 'people'
     const word = wordOf(site, market, role)
     const counted = o.reviews.received.filter((r) => r.counted).length
     const [first, ...more] = o.message
     const listings = o.listings.map((l) => ({ market, role, listing: l }))
     const who = (address: string, after: Raw | string) =>
       html`<a class="li" href="${urls(base).profile(address)}">${animalHtml(site, address, null, null, 'xs')}<span class="grow">${short(address)}</span><span class="s">${after}</span></a>`
-    const rated = personal ? trustHtml(o) : html`${ratedHtml(o, counted)}${o.checks.length ? html` <span class="s">·</span> ${trustHtml(o)}` : ''}`
-    const lists = personal
+    const rated = isPeople ? trustHtml(o) : html`${ratedHtml(o, counted)}${o.checks.length ? html` <span class="s">·</span> ${trustHtml(o)}` : ''}`
+    const lists = isPeople
       ? html`<h2>Vouches</h2>
 ${o.vouches.received.some((v) => v.counted) ? html`<div class="box">${o.vouches.received.filter((v) => v.counted).map((v) => who(v.writer, `voice ${v.weight.toFixed(2)}`))}</div>` : html`<p class="s">None yet.</p>`}
 <h2>Vouches for</h2>
-${o.personal?.vouchedFor.length ? html`<div class="box">${o.personal.vouchedFor.map((v) => who(v.profile, v.kept === null ? 'numbers not known' : `kept ${v.kept.toFixed(2)}`))}</div>` : html`<p class="s">No one yet.</p>`}`
+${o.people?.vouchedFor.length ? html`<div class="box">${o.people.vouchedFor.map((v) => who(v.profile, v.kept === null ? 'numbers not known' : `kept ${v.kept.toFixed(2)}`))}</div>` : html`<p class="s">No one yet.</p>`}`
       : html`<h2>${word ? inWords(word) : 'Listings'}</h2>
 ${listings.length ? resultsHtml(site, listings, { layout: layoutOf(site, market) }) : html`<p class="s">None yet.</p>`}
 <h2 id="reviews">Reviews</h2>
 ${o.reviews.received.length ? html`<div class="box reviews">${o.reviews.received.map((r) => reviewHtml(site, r, { address: r.reviewer, short: short(r.reviewer), url: urls(base).profile(r.reviewer) }))}</div>` : html`<p class="s">None yet.</p>`}`
     const proofWords = (p: ProfilePage['proofs'][number]) =>
       html`${String(p.circuit)} proof${p.verifier ? ` from ${p.verifier}` : ''}${p.index ? html`, index <code>${String(p.index)}</code>` : ''}${typeof p.total === 'number' ? `, total ${p.total}` : ''}${Array.isArray(p.numbers) ? `, copying ${p.numbers.join(', ')}` : ''}`
-    return html`<div class="phead"><div class="me">${animalHtml(site, o.address, market, role, 'lg')}<div><h1>${nameText(market, role, personal)}${badgeHtml(o.checks, true)}</h1><span class="s">${short(o.address)}</span><span class="rated">${rated}</span></div></div>
+    return html`<div class="phead"><div class="me">${animalHtml(site, o.address, market, role, 'lg')}<div><h1>${nameText(market, role, isPeople)}${badgeHtml(o.checks, true)}</h1><span class="s">${short(o.address)}</span><span class="rated">${rated}</span></div></div>
 ${isGone(site, market) ? goneHtml(market) : ''}${first ? html`<a class="btn go wide" href="${first.url}">${icon('paper-plane-tilt', 'bold')}Message</a>${more.length ? html`<div class="s">${more.map((m, i) => html`${i ? ' · ' : ''}<a class="link" href="${m.url}">Message in the ${m.name}</a>`)}</div>` : ''}` : ''}</div>
-${numbersHtml(o, personal)}
+${numbersHtml(o, isPeople)}
 <div class="lists">${lists}</div>
 <details class="fold all"><summary>${icon('file-code')}<span class="grow">Everything this index read about this profile</span>${icon('caret-down')}</summary><div class="fbody"><p>Its address: <code>${o.address}</code></p>
 <h3>Reviews received</h3>

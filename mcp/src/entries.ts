@@ -1,7 +1,7 @@
 // The public entries the tools write in a profile's folder: a listing, a review, a vouch or a report,
 // each at `<kind>/<id>`, checked with the markets package's checkEntry, the index's own check, against
-// the profile's market and role, or against the personal profile (label `personal`, no market and no
-// role), before anything is signed, so a body refused here would not be listed. The
+// the market and role its profile entry's label names, or against People (label `people`, no market
+// and no role), before anything is signed, so a body refused here would not be listed. The
 // subject of a review, vouch or report, and the profile a review's listing names, are checked to be
 // addresses, which the markets manual leaves to the standard; a subject among the connection's own
 // profiles is refused, as the Forest app refuses it, since nothing public links two profiles of one
@@ -9,9 +9,10 @@
 
 import { randomBytes } from 'node:crypto'
 import { type Body, FolderError, checkPath, hex, publicKeyFromAddress } from '@foundationforest/folders'
-import { type Market, PERSONAL } from '@foundationforest/markets'
+import { type Market, PEOPLE } from '@foundationforest/markets'
 import { folderAt, profileEntryOf, type Own } from './act.ts'
 import { refuse } from './forest.ts'
+import { halvesOf, labelIn } from './label.ts'
 import { marketFile } from './markets.ts'
 import type { Ctx } from './params.ts'
 
@@ -28,23 +29,23 @@ export function pathOf(path: string): string {
   return path
 }
 
-/** Whether a profile entry is the personal profile's: its label personal, with no market and no role. */
-export const isPersonal = (profile: Body) => profile.label === PERSONAL && profile.market === undefined && profile.role === undefined
+/** Whether a profile entry is People's: its label people. */
+export const isPeople = (profile: Body) => labelIn(profile) === PEOPLE
 
-/** Where an entry in the person's profile is checked: its market and role, or the personal profile. */
-export type Place = { market: Market; role: string } | { personal: true }
+/** Where an entry in the person's profile is checked: its market and role, or People. */
+export type Place = { market: Market; role: string } | { people: true }
 
-/** Where the profile entry says an entry is checked: the personal profile, or the market it names, as the directory holds it, and its role. */
+/** Where the profile entry's label says an entry is checked: People, or the market it names, as the directory holds it, and its role. */
 export function placeOf(ctx: Ctx, me: Own, profile: Body): Place {
-  if (isPersonal(profile)) return { personal: true }
-  if (typeof profile.market !== 'string') refuse(`${me.label}'s profile entry names no market, so an entry has no kind to fit`)
-  return { market: marketFile(ctx.markets, profile.market), role: typeof profile.role === 'string' ? profile.role : '' }
+  if (isPeople(profile)) return { people: true }
+  const halves = halvesOf(labelIn(profile)) ?? refuse(`${me.label}'s profile entry names no market, so an entry has no kind to fit`)
+  return { market: marketFile(ctx.markets, halves.market), role: halves.role }
 }
 
-/** The market the profile entry names, for a listing: refused, in the markets' words, for the personal profile. */
+/** The market the profile entry names, for a listing: refused, in the markets' words, for People. */
 export function marketOf(ctx: Ctx, me: Own, profile: Body): { market: Market; role: string } {
   const place = placeOf(ctx, me, profile)
-  return 'personal' in place ? refuse(ctx.markets.checkEntry(PERSONAL, 'listing', {})!) : place
+  return 'people' in place ? refuse(ctx.markets.checkEntry(PEOPLE, 'listing', {})!) : place
 }
 
 /**
@@ -57,14 +58,15 @@ async function aboutRole(ctx: Ctx, market: Market, body: Body): Promise<string |
   if (!Object.keys(body).some((name) => fields[name]?.roles) || !publicKeyFromAddress(body.subject)) return undefined
   const theirs = await folderAt(ctx, body.subject as string)
   const profile = theirs && profileEntryOf(theirs)
-  return profile?.market === market.name && market.roles.some((r) => r.role === profile.role) ? (profile.role as string) : undefined
+  const halves = profile ? halvesOf(labelIn(profile)) : null
+  return halves?.market === market.name && market.roles.some((r) => r.role === halves.role) ? halves.role : undefined
 }
 
 /** Why `body` does not fit as a `kind` entry in the profile at `place`, or nothing: refused with the first reason. */
 export async function checkPublic(ctx: Ctx, place: Place, kind: string, body: Body): Promise<void> {
   const fits =
-    'personal' in place
-      ? ctx.markets.checkEntry(PERSONAL, kind, body)
+    'people' in place
+      ? ctx.markets.checkEntry(PEOPLE, kind, body)
       : ctx.markets.checkEntry(place.market.name, place.role, kind, body, kind === 'review' ? await aboutRole(ctx, place.market, body) : undefined)
   const why =
     fits ??
