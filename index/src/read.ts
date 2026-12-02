@@ -12,10 +12,13 @@
 //   listing/<id> a listing, and its words for search: its text and choice answers (textOf); a
 //                delete keeps its last body here for good, marked deleted, so a review that names
 //                it still finds it
-//   review/<id>  a review; a delete removes it
-//   vouch/<id>   a vouch; a delete removes it
-//   report/<id>  a report; a delete removes it
+//   review/<id>      a review; a delete removes it
+//   connection/<id>  a connection; a delete removes it
+//   vouch/<id>       a vouch, which counts for nothing here but is shown; a delete removes it
+//   report/<id>      a report; a delete removes it
 //
+// Each of these four keeps its entry's id, so what this index remembers of a version names that
+// version (store.ts, fresh).
 // A locked entry is left alone at any path: only the keys it was locked to open it. Other paths are
 // not this index's.
 
@@ -28,8 +31,9 @@ import type { Store } from './store.ts'
 
 const LISTING = /^listing\/[^/]+$/
 const REVIEW = /^review\/[^/]+$/
-/** Vouches and reports, each kind into its own table, as reviews are. */
+/** Connections, vouches and reports, each kind into its own table, as reviews are. */
 const SAID = [
+  { path: /^connection\/[^/]+$/, table: 'connections' },
   { path: /^vouch\/[^/]+$/, table: 'vouches' },
   { path: /^report\/[^/]+$/, table: 'reports' },
 ]
@@ -106,7 +110,7 @@ const live = (c: Checked | undefined) => (c && c.entry.body !== null && !isLocke
 
 /**
  * Each folder viewed again from every entry held for it, at `now`, into profiles, listings, reviews,
- * vouches and reports, each listing's words read by `markets`.
+ * connections, vouches and reports, each listing's words read by `markets`.
  */
 export function viewAgain(store: Store, markets: Markets, profiles: Iterable<string>, now: number): void {
   const { db } = store
@@ -123,14 +127,14 @@ export function viewAgain(store: Store, markets: Markets, profiles: Iterable<str
   const dropText = db.prepare('delete from listings_text where address = ?')
   const addText = db.prepare('insert into listings_text (address, text) values (?, ?)')
   const reviewsOf = db.prepare('select address from reviews where reviewer = ?')
-  const upsertReview = db.prepare(`insert into reviews (address, reviewer, subject, body, time) values (?, ?, ?, ?, ?)
-    on conflict (address) do update set subject = excluded.subject, body = excluded.body, time = excluded.time`)
+  const upsertReview = db.prepare(`insert into reviews (address, id, reviewer, subject, body, time) values (?, ?, ?, ?, ?, ?)
+    on conflict (address) do update set id = excluded.id, subject = excluded.subject, body = excluded.body, time = excluded.time`)
   const dropReview = db.prepare('delete from reviews where address = ?')
   const said = SAID.map((k) => ({
     ...k,
     of: db.prepare(`select address from ${k.table} where writer = ?`),
-    upsert: db.prepare(`insert into ${k.table} (address, writer, subject, body, time) values (?, ?, ?, ?, ?)
-      on conflict (address) do update set subject = excluded.subject, body = excluded.body, time = excluded.time`),
+    upsert: db.prepare(`insert into ${k.table} (address, id, writer, subject, body, time) values (?, ?, ?, ?, ?, ?)
+      on conflict (address) do update set id = excluded.id, subject = excluded.subject, body = excluded.body, time = excluded.time`),
     drop: db.prepare(`delete from ${k.table} where address = ?`),
   }))
 
@@ -164,13 +168,13 @@ export function viewAgain(store: Store, markets: Markets, profiles: Iterable<str
         } else if (REVIEW.test(path)) {
           reviews.add(address)
           const subject = (it.entry.body as { subject?: unknown }).subject
-          upsertReview.run(address, profile, typeof subject === 'string' ? subject : null, JSON.stringify(it.entry.body), it.entry.time)
+          upsertReview.run(address, it.id, profile, typeof subject === 'string' ? subject : null, JSON.stringify(it.entry.body), it.entry.time)
         } else {
           const kind = said.find((k) => k.path.test(path))
           if (!kind) continue
           saidHere.add(address)
           const subject = (it.entry.body as { subject?: unknown }).subject
-          kind.upsert.run(address, profile, typeof subject === 'string' ? subject : null, JSON.stringify(it.entry.body), it.entry.time)
+          kind.upsert.run(address, it.id, profile, typeof subject === 'string' ? subject : null, JSON.stringify(it.entry.body), it.entry.time)
         }
       }
       for (const r of listingsOf.all(profile)) if (!listings.has(r.address as string)) deleteListing.run(r.address as string)

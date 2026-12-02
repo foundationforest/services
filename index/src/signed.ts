@@ -1,10 +1,10 @@
 // What this index signs: its two lists, in the standard's shape (proofs/, The lists an index
 // publishes), and the proofs people make on them.
 //
-//   - The reports list: one leaf for each counted market profile with counted reports, its one
-//     number what they add up to, in whole numbers of 1/reportUnit of a report. A signing stands for
-//     the labels a reports proof on it must walk: every label the markets have ever had, but
-//     people, whose reports this index adds itself (pass.ts).
+//   - The reports list: one leaf for each address with counted reports, whether or not its profile
+//     counts here, its one number what they add up to, in whole numbers of 1/reportUnit of a
+//     report. A signing stands for the labels a reports proof on it must walk: every label the
+//     markets have ever had, but people, about which no report counts (pass.ts).
 //   - The trust list: one leaf for each person with numbers, their trust, their voice, each 0 to 100
 //     rounded, and New, 1 or 0, in that order.
 //   - Each built with the proofs package's `buildList`, its root signed with the index's key over

@@ -1,9 +1,9 @@
 // A review, vouch or report by one of the person's profiles about another profile, at
 // <kind>/<id> in its folder, signed with its access key, checked against its market, or against
-// People, as a listing is (entries.ts). The index counts one vouch and one report per writer and profile, the latest, and a
-// review's latest per profile and listing, so when the profile's folder already holds an entry of
-// that kind about that subject (for a review, about that listing too), this writes at its path and
-// updates it; else at a new random id. A folder then holds no dead copies.
+// People, as a listing is (entries.ts). The index counts one review per writer, profile and listing,
+// and one report per writer and profile, the latest, so when the profile's folder already holds an
+// entry of that kind about that subject (for a review, about that listing too), this writes at its
+// path and updates it; else at a new random id. A folder then holds no dead copies.
 
 import { type Body, isLocked } from '@foundationforest/folders'
 import { ownFolder, ownProfile, publish } from '../act.ts'

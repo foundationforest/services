@@ -117,18 +117,18 @@ export function shownOf(held: Partial<ShownColumns> | undefined): Shown {
   return { badge: held.badge, ratings: { value: held.value ?? null, count: held.count ?? 0 }, trust: held.trust ?? null, new: held.new === 1, voice: held.voice ?? 0 }
 }
 
-/** A People profile's own numbers: Judgment, 0 to 100, null when it is Outdated; its vouches' total weight; its reports' total, null when it is Outdated. */
-export type PeopleNumbers = { judgment: number | null; vouches: number; reports: number | null }
+/** A People profile's own numbers: Judgment, 0 to 100, null when it is Outdated; its connections' total weight; its reports' total, null when it is Outdated. */
+export type PeopleNumbers = { judgment: number | null; connections: number; reports: number | null }
 
 /** What a profile shows, as the shown table holds it, with its statement and signature, and a People profile's own numbers; a profile that does not count has none of them. */
 export function shownFor(store: Store, address: string): Shown & { statement?: string; signature?: string; people?: PeopleNumbers } {
-  const held = store.db.prepare('select badge, value, count, trust, new, voice, judgment, vouches, reports, statement, signature from shown where profile = ?').get(address) as
-    | (ShownColumns & { judgment: number | null; vouches: number | null; reports: number | null; statement: string; signature: string })
+  const held = store.db.prepare('select badge, value, count, trust, new, voice, judgment, connections, reports, statement, signature from shown where profile = ?').get(address) as
+    | (ShownColumns & { judgment: number | null; connections: number | null; reports: number | null; statement: string; signature: string })
     | undefined
   return {
     ...shownOf(held),
     ...(held && { statement: held.statement, signature: held.signature }),
-    ...(held && held.vouches !== null && { people: { judgment: held.judgment, vouches: held.vouches, reports: held.reports } }),
+    ...(held && held.connections !== null && { people: { judgment: held.judgment, connections: held.connections, reports: held.reports } }),
   }
 }
 
@@ -425,14 +425,14 @@ export function trustHtml(s: Pick<Shown, 'trust' | 'new'>): Raw {
   return html`<span class="s">Trust ${s.trust}</span>${s.new ? html` <span class="flag" title="${NEW}">New</span>` : ''}`
 }
 
-const NEW = 'New: few people have vouched for this person yet.'
-const OUTDATED = 'Outdated: no proof of its trust this index counts, so its word weighs nothing.'
+const NEW = 'New: few people are connected to this person yet.'
+const OUTDATED = 'Outdated: no fresh proof of its trust this index counts.'
 
 /**
  * The fold "What these mean": a profile's numbers, each with one plain line, what README.md, How
  * trust works, says in plain words. A market profile's rating, its trust with New, its voice once New
- * is gone, and its badge; a People profile's trust with New, voice, badge, Judgment, vouches and
- * reports. Drawn closed; from 900px the stylesheet shows it open (`wide`).
+ * is gone, and its badge; a People profile's trust with New, voice, badge, Judgment, connections
+ * and reports. Drawn closed; from 900px the stylesheet shows it open (`wide`).
  */
 export function numbersHtml(s: Shown & { people?: PeopleNumbers }, isPeople: boolean): Raw {
   const num = (value: string, words: Raw | string) => html`<div class="num"><span class="d">${value}</span><p class="s">${words}</p></div>`
@@ -444,14 +444,14 @@ export function numbersHtml(s: Shown & { people?: PeopleNumbers }, isPeople: boo
       : num(s.ratings.value.toFixed(1), `The average of ${n} ${n === 1 ? "person's" : "people's"} reviews, from 1 to 10, each weighed by its writer's voice.`)
   const trust =
     s.trust === null
-      ? num('–', html`${trustHtml(s)} ${isPeople ? 'It shows no reports proof this index counts, so it has no trust here and its voice is 0.' : 'It shows no trust proof this index counts, so its reviews and reports weigh nothing.'}`)
-      : num(String(s.trust), html`${trustHtml(s)}: 0 to 100. It starts at 50; vouches raise it, reports lower it.`)
+      ? num('–', html`${trustHtml(s)} ${isPeople ? 'It shows no reports proof this index counts, so it has no trust here and its voice is 0.' : 'It shows no trust proof this index counts, so it has no trust here. What it wrote before weighs the last voice it showed; what it writes now waits until it shows one.'}`)
+      : num(String(s.trust), html`${trustHtml(s)}: 0 to 100. It starts at 50; connections raise it, reports lower it.`)
   const voice = !isPeople && s.new ? '' : num(String(s.voice), "Voice, 0 to 100: what this person's word weighs, their badge times their trust times their Judgment.")
   const badge = num(String(s.badge), 'Badge, 0 to 100: how sure this index is, from its badges, that it is one real person.')
   const p = s.people
   const own = p
-    ? html`${num(p.judgment === null ? '–' : String(p.judgment), 'Judgment, 0 to 100: how well the people this person vouches for kept their trust against their reports.')}
-${num(p.vouches.toFixed(2), 'Vouches: the voices of the people who vouch for this person, added up.')}
+    ? html`${num(p.judgment === null ? '–' : String(p.judgment), 'Judgment, 0 to 100: how well the people this person is connected to kept their trust against their reports.')}
+${num(p.connections.toFixed(2), 'Connections: the voices of the people this person is connected to, added up.')}
 ${num(p.reports === null ? '–' : p.reports.toFixed(2), 'Reports: what the reports on all of this person\'s profiles weigh, added up.')}`
     : ''
   return html`<details class="fold wide mean"><summary>${icon('info')}<span class="grow">What these mean</span>${icon('caret-down')}</summary><div class="fbody">${rating}

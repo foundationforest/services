@@ -1,6 +1,7 @@
 // `/about`, twin `/about.json`: this index's address, the lists it reads by, and the credit for the
 // names of places on these pages, GeoNames' (../places.ts). Drawn as what this index is, in three
-// short paragraphs; links to its JSON, its two signed lists, its file for AI agents and its source;
+// short paragraphs; links to its JSON, its two signed lists, what it remembers, its file for AI
+// agents and its source;
 // then, quietly, what it reads, its address, the key that signs what each profile shows and its
 // lists, and the credit.
 
@@ -33,10 +34,10 @@ export const about: Page<About> = {
   title: () => 'Forest index: about',
   body(o, base) {
     return html`<h1>About this index</h1>
-<div class="prose"><p>It reads every listing, review, vouch and report on the hosts it lists, and ranks them with open rules. It runs no ads, and nobody can pay to be higher.</p>
-<p>A profile counts once it's verified as one real person. People vouch for and report each other, and a review weighs its writer's voice. It hides nothing: what it doesn't count, it shows with why.</p>
+<div class="prose"><p>It reads every listing, review, report and connection on the hosts it lists, and ranks them with open rules. It runs no ads, and nobody can pay to be higher.</p>
+<p>A profile counts once it's verified as one real person. Trust comes from the people someone is connected to; a review or a report counts only with a handshake, which shows the two dealt, and weighs its writer's voice. It hides nothing: what it doesn't count, it shows with why.</p>
 <p>Anyone can run another index with its own lists and rules, starting from this code.</p></div>
-<div class="box">${linkHtml(`${base}/index.json`, 'file-code', 'Everything as JSON')}${linkHtml(`${base}/v1/lists/reports`, 'file-code', 'Its reports list, signed')}${linkHtml(`${base}/v1/lists/trust`, 'file-code', 'Its trust list, signed')}${linkHtml(urls(base).skill, 'sparkle', 'For AI: skill.md')}${linkHtml(SOURCE, 'github-logo', 'Source code')}</div>
+<div class="box">${linkHtml(`${base}/index.json`, 'file-code', 'Everything as JSON')}${linkHtml(`${base}/v1/lists/reports`, 'file-code', 'Its reports list, signed')}${linkHtml(`${base}/v1/lists/trust`, 'file-code', 'Its trust list, signed')}${linkHtml(`${base}/v1/remembered`, 'file-code', 'What it remembers')}${linkHtml(urls(base).skill, 'sparkle', 'For AI: skill.md')}${linkHtml(SOURCE, 'github-logo', 'Source code')}</div>
 <h2>What it reads</h2>
 <div class="box"><div class="fact"><span class="s">Hosts, each read in full</span>${o.lists.hosts.length ? o.lists.hosts.map((h) => html`<code>${h}</code>`) : html`<span>None</span>`}</div>
 <div class="fact"><span class="s">Verifier keys it counts</span>${o.lists.keys.length ? o.lists.keys.map((k) => html`<span>The ${k.label} of ${k.verifier}, confidence ${k.confidence}${k.until ? `, until ${k.until}` : ''}: <code>${k.key}</code></span>`) : html`<span>None yet, so no profile counts here yet.</span>`}</div>
