@@ -159,11 +159,11 @@ profiles".
 - **`write_review`** writes the body `{ ...fields, subject }` at `<kind>/<id>`, checked with
   `checkEntry` against the profile's market and role, or against People, whose
   vouches and reports the markets name: `subject` an address, never one of the person's own
-  profiles, and for a review the `listing` it names a full address. The index counts one vouch or
-  report per writer and profile, the later of the two, and a
-  review's latest per profile and listing, so when the profile's folder already holds an entry of
-  that kind about that subject (for a review, that listing too) this writes at its path, which
-  updates it, and the folder holds no dead copies; otherwise at a new id, 8 random bytes in hex.
+  profiles, and for a review the `listing` it names a full address. The index counts one review
+  per writer, profile and listing, and one report per writer and profile, the latest, so when the
+  profile's folder already holds an entry of that kind about that subject (for a review, that
+  listing too) this writes at its path, which updates it, and the folder holds no dead copies;
+  otherwise at a new id, 8 random bytes in hex.
 - **`delete_entry`** takes `listing/<id>`, `review/<id>`, `vouch/<id>` or `report/<id>`, one that
   holds an entry now. Nothing else is written or deleted by any tool: not `profile`, which no access
   key writes, nor the person's notes at `key/…`, nor any other path, and no locked entry.
@@ -423,6 +423,10 @@ keeps working, and logs in again the first time it acts.
   with no check left out, and cannot reach older ones: `read_messages` has no paging.
 - **The AI writes only listings, reviews, vouches and reports,** and reads only the listings of the
   person's folders and their messages: no profile entry, no notes, no locked entry, no other path.
+- **A review or a report the AI writes carries no handshake,** which needs the person's main key,
+  so the foundation's index does not count it; written over the app's, it drops its handshake.
+- **The foundation's index counts no vouch,** and the AI writes no connection, which it counts
+  instead.
 - **The AI cannot send a photo, a proof or a location,** or add photos to a listing: the person does,
   in the Forest app, at the link it hands them.
 - **A key listed without `write` keeps no copy of what it sends.**

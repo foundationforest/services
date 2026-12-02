@@ -14,7 +14,9 @@ main way is `npm run e2e`, with no chain and no secret.
   signs with its main key, writes straight to the host, funds each folder from its wallet, and makes
   the AI's connection, and shows a proof made later on a profile. What it has no method for,
   `e2e.ts` does with the standard's pieces: asking the stamp with its gift, collecting the gift's
-  credits, and making the reports proofs and the trust proofs.
+  credits, making the reports proofs and the trust proofs, tapping the other side for a handshake,
+  writing a review and a report again with it, and writing the connections between People
+  profiles.
 - **Each AI** is the MCP SDK's own client, through the MCP server's test helpers (`aiApp`, `logIn`,
   in [`mcp/test/setup.ts`](../mcp/test/setup.ts)). It logs in as an AI app does and calls the tools
   as a chat does. It holds no key and is told no address of its own person's.
@@ -63,29 +65,36 @@ and the run passes only if every step does.
    naming the listing.
 8. **The index** counts both market profiles under the face key, badge 75, and the listing listed,
    and signs its reports list and trust list with no leaf. Neither market profile shows a trust
-   proof yet, so each is Outdated, and the review, its writer's voice 0, does not count, saying
+   proof yet, so each is Outdated. The review carries no handshake, so it does not count, saying
    why. Each statement is signed and checked. No message appears in its JSON.
 9. **Trust:** each device builds the reports list from what the index serves, checks its root and
    signature, and proves, from the seed, the reports on its profiles under every market label onto
    its People profile (the standard's reports proof, six slices of four labels): total 0. Once the
    trust list holds both People profiles, each device copies its trust, voice and New onto its
    market profile with a trust proof, naming neither profile. Each market profile then shows trust
-   50 and New, voice 40, and the review counts: the seller rated 10 by one.
-10. **A vouch:** from the seed alone, the seller's app adds its People profile to the connection;
-    with no new login, `list_my_profiles` shows both, and the AI vouches for the buyer's People
-    profile with `write_review` as `people`, signed by its access key. The buyer's trust goes from
-    50 to 60, the index's own numbers worked out again here.
-11. **A report:** the seller's AI reports the buyer's market profile. The reports list holds it at
-    once, at the seller's market profile's voice, 40 hundredths, and the buyer's trust stays at 60
-    until the buyer's device shows a new reports proof, total 40; then it falls to 35, and the
-    seller's Judgment, since the seller vouched for the buyer, from 100 to 60.
-12. **Ended:** the app deletes the connection entry and ends each key, which its profile entry lists
-    with `until`, with its note and its access entry deleted; the MCP server answers the AI 401;
-    what the keys wrote still counts on the host and the index, and a new write by them is refused
-    (`unlisted`).
+   50 and New, voice 40.
+   **The handshake:** each device taps the other's market profile, a message signed by its main key
+   whose body is only `{ "handshake": true }`, left in the other's inbox and paid from its own
+   folder, and reads the other's tap from its own inbox. The buyer's device writes the review again,
+   at its path, with both taps, by its main key, and it counts: the seller rated 10 by one.
+10. **Connected:** from the seed alone, the seller's app adds its People profile to its AI's
+    connection; with no new login, `list_my_profiles` shows both, and the AI vouches for the buyer's
+    People profile with `write_review` as `people`, signed by its access key. The vouch is written,
+    and counts for nothing, saying why. Each device then writes a connection about the other's
+    People profile, by its main key, and both trusts go from 50 to 60, the index's own numbers
+    worked out again here.
+11. **A report:** the seller's AI reports the buyer's market profile, with no handshake, which counts
+    for nothing, saying why. The seller's device writes it again with the same two taps. The reports
+    list holds it at the seller's market profile's voice, 40 hundredths, and the buyer's trust stays
+    at 60 until the buyer's device shows a new reports proof, total 40; then it falls to 35, and the
+    seller's Judgment, since the two are connected, from 100 to 60.
+12. **Ended:** the app deletes its AI's connection entry and ends each key, which its profile entry
+    lists with `until`, with its note and its access entry deleted; the MCP server answers the AI
+    401; what the keys wrote is still on the host and the listing still counts at the index, and a
+    new write by them is refused (`unlisted`).
 13. **A new device,** for each person: from the seed alone, with the markets' labels list, it finds
     both profiles, People included, each by asking the host for the folder its label
-    gives; the stamp, from the Profiles folder; and the buyer's connection, the seller's having
+    gives; the stamp, from the Profiles folder; and the buyer's AI's connection, the seller's having
     ended. Finding writes nothing: the host's feed takes nothing new.
 14. **Addresses:** no answer either AI got holds one of its own person's addresses (profiles, the
     People profile's among them, Profiles folder, connection folder); each reads
@@ -168,8 +177,8 @@ balances it found; its services stop with the run, so their pages are gone.
 
 ## FAQ
 
-**Why is the seller's trust 61, and the buyer's 50?**
-A newcomer's trust is 50, whatever its checks: the buyer, whom no one rated. The buyer's review is
-also its word about the seller, a vouch weighing 0.75 times 0.5, which lifts the seller to 61.
-The end-to-end test works this out with the index's own ranking and numbers, and checks the index
-shows it.
+**Why does nothing the AIs write about the other person count, until a device writes it again?**
+The index counts a review or a report only with a handshake, two taps each signed by a main key,
+which no AI holds; it counts connections, not vouches, and the MCP server writes no connection. So
+each device taps and connects with the standard's pieces, as a person's app would, and the run
+checks that the index says why the AIs' own do not count.

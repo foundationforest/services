@@ -19,34 +19,34 @@ test("the badge: the chance at least one check holds; a face check's 0.75, with 
   assert.ok(near(badgeOf([0.75, 0.95]), 0.9875))
 })
 
-test('trust: 50 with no vouch and no report; vouches 0.5 give 60; vouches 2.5 give 77.8, shown 80, still New', () => {
+test('trust: 50 with no connection and no report; connections 0.5 give 60; connections 2.5 give 77.8, shown 80, still New', () => {
   assert.equal(trustOf(0, 0, numbers), 0.5)
   assert.equal(shown(trustOf(0, 0, numbers), numbers), 50)
   assert.equal(tenthOf(trustOf(0.5, 0, numbers)), 60)
   const t = trustOf(2.5, 0, numbers)
   assert.equal(tenthOf(t), 77.8)
   assert.equal(shown(t, numbers), 80)
-  assert.ok(2.5 < numbers.newUntil, 'New until vouches reach 5')
+  assert.ok(2.5 < numbers.newUntil, 'New until connections reach 5')
 })
 
-test('trust: reports 1 and no vouch give 20; vouches 2.5 and reports 1.5 give 38.9, shown 40', () => {
+test('trust: reports 1 and no connection give 20; connections 2.5 and reports 1.5 give 38.9, shown 40', () => {
   assert.equal(tenthOf(trustOf(0, 1, numbers)), 20)
   const t = trustOf(2.5, 1.5, numbers)
   assert.equal(tenthOf(t), 38.9)
   assert.equal(shown(t, numbers), 40)
 })
 
-test('kept: vouches 3 and reports 2.16 give trust 34.8 and kept 0.4355; whoever vouched only for them has Judgment 45.9', () => {
+test('kept: connections 3 and reports 2.16 give trust 34.8 and kept 0.4355; whoever is connected only to them has Judgment 45.9', () => {
   const t = trustOf(3, 2.16, numbers)
   assert.equal(tenthOf(t), 34.8)
   const kept = keptOf(3, 2.16, numbers)
   assert.equal(Math.round(kept * 1e4) / 1e4, 0.4355)
   assert.ok(near(kept, t / ((1 + 3) / (2 + 3))), 'their trust over what it would be with no reports')
-  assert.equal(keptOf(7, 0, numbers), 1, 'no reports: all of it, whatever the vouches')
+  assert.equal(keptOf(7, 0, numbers), 1, 'no reports: all of it, whatever the connections')
   assert.equal(tenthOf(judgmentOf([kept], numbers)), 45.9)
 })
 
-test('Judgment: 100 with no vouch given; for 4 never reported, 100; for 1 who kept half, 50; for 5, one who kept 0, 62.5', () => {
+test('Judgment: 100 with no connection; for 4 never reported, 100; for 1 who kept half, 50; for 5, one who kept 0, 62.5', () => {
   assert.equal(judgmentOf([], numbers), 1)
   assert.equal(judgmentOf([1, 1, 1, 1], numbers), 1)
   assert.equal(judgmentOf([0.5], numbers), 0.5)
@@ -83,62 +83,65 @@ test("reports share their writer's shown voice: voice 40 and one report weighs 0
   assert.equal(inUnits(0.005, numbers), 1, 'halves up')
 })
 
-const person = (address: string, more: Partial<Person> = {}): Person => ({ address, badge: 0.75, reports: 0, vouchedBy: [], vouchedFor: [], ...more })
+const person = (address: string, more: Partial<Person> = {}): Person => ({ address, badge: 0.75, reports: 0, connected: [], ...more })
 
 test('settle: a newcomer has trust 50, Judgment 100 and voice badge times a half, and is New', () => {
   const { settled } = settle([person('a')], numbers)
-  assert.deepEqual(settled.get('a'), { trust: 0.5, judgment: 1, voice: 0.375, vouches: 0, kept: 1, isNew: true })
+  assert.deepEqual(settled.get('a'), { trust: 0.5, judgment: 1, voice: 0.375, connections: 0, kept: 1, isNew: true })
 })
 
-test('settle: a vouch moves trust, and a report on the person vouched for lowers the voucher’s Judgment, until it settles', () => {
-  const vouched = settle([person('a', { vouchedFor: ['b'] }), person('b', { vouchedBy: ['a'] })], numbers).settled
-  assert.equal(tenthOf(vouched.get('b')!.trust), 57.9)
-  assert.equal(shown(vouched.get('b')!.trust, numbers), 60)
-  assert.equal(vouched.get('a')!.judgment, 1)
+test('settle: a connection moves both trusts, and a report on one lowers the other’s Judgment, until it settles', () => {
+  const pair = settle([person('a', { connected: ['b'] }), person('b', { connected: ['a'] })], numbers).settled
+  for (const x of ['a', 'b']) {
+    assert.equal(tenthOf(pair.get(x)!.trust), 59.1)
+    assert.equal(shown(pair.get(x)!.trust, numbers), 60)
+    assert.equal(pair.get(x)!.judgment, 1)
+  }
 
-  // b is reported, 0.4 by weight: their trust falls, and with it a's Judgment, so a's voice, so b's
-  // vouches; settled, b at 35.8 and a's Judgment at 61.1.
-  const { settled } = settle([person('a', { vouchedFor: ['b'] }), person('b', { vouchedBy: ['a'], reports: 0.4 })], numbers)
+  // b is reported, 0.4 by weight: b's trust falls, and with it a's Judgment, so a's voice, so b's
+  // connections; b's voice falls too, so a's connections. Settled, b at 36.4 and a's Judgment at 61.4.
+  const { settled } = settle([person('a', { connected: ['b'] }), person('b', { connected: ['a'], reports: 0.4 })], numbers)
   const a = settled.get('a')!
   const b = settled.get('b')!
-  assert.ok(near(b.vouches, a.voice, 1e-8), "b's vouches are a's voice")
-  assert.ok(near(a.voice, 0.75 * 0.5 * a.judgment, 1e-8))
-  assert.ok(near(b.trust, trustOf(b.vouches, 0.4, numbers), 1e-8))
-  assert.ok(near(a.judgment, judgmentOf([keptOf(b.vouches, 0.4, numbers)], numbers), 1e-8))
-  assert.equal(tenthOf(b.trust), 35.8)
+  assert.ok(near(b.connections, a.voice, 1e-8), "b's connections are a's voice")
+  assert.ok(near(a.connections, b.voice, 1e-8), "and a's are b's")
+  assert.ok(near(a.voice, 0.75 * a.trust * a.judgment, 1e-8))
+  assert.ok(near(b.trust, trustOf(b.connections, 0.4, numbers), 1e-8))
+  assert.ok(near(a.judgment, judgmentOf([keptOf(b.connections, 0.4, numbers)], numbers), 1e-8))
+  assert.equal(b.judgment, 1, 'no one b is connected to is reported')
+  assert.equal(tenthOf(b.trust), 36.4)
   assert.equal(shown(b.trust, numbers), 35)
-  assert.equal(tenthOf(a.judgment), 61.1)
+  assert.equal(tenthOf(a.judgment), 61.4)
   assert.equal(shown(a.judgment, numbers), 60)
 })
 
-test('settle: a vouch from or for anyone without numbers, or of oneself, is left out', () => {
-  const { settled } = settle([person('a', { vouchedBy: ['nobody', 'a'], vouchedFor: ['nobody', 'a'] })], numbers)
-  assert.deepEqual(settled.get('a'), { trust: 0.5, judgment: 1, voice: 0.375, vouches: 0, kept: 1, isNew: true })
+test('settle: a connection with anyone without numbers, or with oneself, is left out', () => {
+  const { settled } = settle([person('a', { connected: ['nobody', 'a'] })], numbers)
+  assert.deepEqual(settled.get('a'), { trust: 0.5, judgment: 1, voice: 0.375, connections: 0, kept: 1, isNew: true })
 })
 
-test('settle: the result is the same, to the bit, whatever order the people and their vouches come in', () => {
+test('settle: the result is the same, to the bit, whatever order the people and their connections come in', () => {
   const ring = Array.from({ length: 12 }, (_, i) => `p${String(i).padStart(2, '0')}`)
   const people = ring.map((a, i) =>
     person(a, {
       badge: i % 3 ? 0.75 : 0.9875,
       reports: i % 4 === 0 ? 0.35 : 0,
-      vouchedBy: ring.filter((_, j) => j !== i && (i + j) % 3 !== 0),
-      vouchedFor: ring.filter((_, j) => j !== i && (i + j) % 3 !== 0),
+      connected: ring.filter((_, j) => j !== i && (i + j) % 3 !== 0),
     }),
   )
   const once = settle(people, numbers).settled
-  const shuffled = [...people].reverse().map((p) => ({ ...p, vouchedBy: [...p.vouchedBy].reverse(), vouchedFor: [...p.vouchedFor].reverse() }))
+  const shuffled = [...people].reverse().map((p) => ({ ...p, connected: [...p.connected].reverse() }))
   const again = settle(shuffled, numbers).settled
   for (const a of ring) assert.deepEqual(again.get(a), once.get(a))
 })
 
-test('settle: ten face checks all vouching for each other leave New and settle near 87; New ends once vouches reach 5', () => {
+test('settle: ten face checks all connected to each other leave New and settle near 87; New ends once connections reach 5', () => {
   const ten = Array.from({ length: 10 }, (_, i) => `f${i}`)
-  const { settled } = settle(ten.map((a) => person(a, { vouchedBy: ten, vouchedFor: ten })), numbers)
+  const { settled } = settle(ten.map((a) => person(a, { connected: ten })), numbers)
   const one = settled.get('f0')!
   assert.equal(shown(one.trust, numbers), 85)
-  assert.ok(one.vouches >= 5 && !one.isNew)
-  assert.ok(near(one.vouches, 9 * one.voice, 1e-8))
+  assert.ok(one.connections >= 5 && !one.isNew)
+  assert.ok(near(one.connections, 9 * one.voice, 1e-8))
 })
 
 test('ratings: reviews of 10 from voice 0.2 and 6 from voice 0.6 make 7.0; a writer whose voice is 0 counts for nothing', () => {

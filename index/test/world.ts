@@ -2,7 +2,8 @@
 // index's place file built from a small world in GeoNames' formats (geonames.ts), a stand-in
 // verifier whose key the test's lists name, people with seeds, profiles with real verifications made
 // from the verification circuit's committed proving files, reports proofs and trust proofs made from
-// the index's own lists with theirs, entries signed with their main keys, and the index itself, with
+// the index's own lists with theirs, entries and handshakes' taps signed with their main keys, and
+// the index itself, with
 // lists written to a directory of its own and markets of its own: test/markets/, so no test depends
 // on what a market in the pinned checkout holds.
 
@@ -12,8 +13,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { mainKey, type MainKey, pointOf, seedNumber, stampNumberOf } from '@foundationforest/keys'
-import { b64u, entry, hex, type SignedEntry, write } from '@foundationforest/folders'
-import { PEOPLE } from '@foundationforest/markets'
+import { b64u, entry, hex, type SignedEntry, type SignedMessage, signMessage, write } from '@foundationforest/folders'
+import { PEOPLE, TAP_BODY } from '@foundationforest/markets'
 import { REPORTS_WIDTH, TRUST_WIDTH, buildList, proofBytes, proveReports, proveTrust, proveVerification, signStamp, toBytes32, verifierKeyOf } from '@foundationforest/proofs'
 
 import { Host } from '../../host/src/plug.ts'
@@ -126,6 +127,15 @@ export async function publishProfile(hostUrl: string, p: Profile, more: { [key: 
 
 export const at = (p: Profile, path: string, body: { [key: string]: unknown } | null) => entry(p.key, path, body as never, later())
 
+/** A tap: one message from `from` to `to`, signed by `from`'s main key, saying only that it is a handshake (the markets' Handshakes). */
+export const tap = (from: Profile, to: Profile | string, time = later()): SignedMessage => signMessage(from.key, typeof to === 'string' ? to : to.key.address, { ...TAP_BODY }, time)
+
+/** A handshake between two profiles, as a review or a report carries it: a tap each way, a minute apart, `a`'s first. */
+export function handshake(a: Profile, b: Profile): SignedMessage[] {
+  const time = later()
+  return [tap(a, b, time), tap(b, a, time + 60_000)]
+}
+
 export type Lists = {
   hosts: string[]
   keys?: Array<{ key: string; verifier: string; label: string; confidence: number; until?: string }>
@@ -218,4 +228,19 @@ export async function trustProofOf(i: Index, seed: Uint8Array, label: string): P
   const list = rebuilt(body, (l: { trust: number; voice: number; new: number }) => [l.trust, l.voice, l.new], TRUST_WIDTH)
   const t = await proveTrust({ seed, label: PEOPLE, list, profileLabel: label, artifacts: TRUST_FILES })
   return { circuit: 'trust', index: body.index, root: body.root, time: body.time, signature: body.signature, label: PEOPLE, numbers: t.numbers.map(Number), proof: b64u.encode(proofBytes(t.proof)) }
+}
+
+/**
+ * Each market profile's person shown fresh at `i`: their People profile, verified by `by`, with a
+ * reports proof on the index's reports list, then each market profile with a trust proof copied from
+ * it beside its own proofs; a pass after each. Each person a newcomer, unless the index holds more.
+ */
+export async function freshen(i: Index, hostUrl: string, by: Verifier, ...ps: Profile[]): Promise<void> {
+  for (const p of ps) {
+    const people = await profile(PEOPLE, [by], p.seed)
+    await publishProfile(hostUrl, { ...people, proofs: [...people.proofs, await reportsProofOf(i, p.seed)] as never })
+  }
+  await i.pass()
+  for (const p of ps) await publishProfile(hostUrl, { ...p, proofs: [...p.proofs, await trustProofOf(i, p.seed, p.label)] as never })
+  await i.pass()
 }

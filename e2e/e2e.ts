@@ -5,8 +5,9 @@
 // markets' labels list, makes each profile with its verification, and
 // at the connect page makes the AI's connection folder, with an access key for the profile ticked,
 // and hands the MCP server the pointer to it. What it has no method for, the device does here with
-// the standard's pieces: the stamp and its gift asked for, the credits, the reports proofs and the
-// trust proofs. Each
+// the standard's pieces: the stamp and its gift asked for, the credits, the reports proofs, the
+// trust proofs, the taps of a handshake, a review and a report written again with it, and the
+// connections. Each
 // person's AI is the MCP SDK's own client (mcp/test/setup.ts), logging in through the end-to-end
 // test's connect page and calling the MCP server's tools, which read the connection and act in the
 // person's folder with that access key. Against the end-to-end test's own verifier, host, index and
@@ -41,22 +42,26 @@
 //       buyer's reads the reply;
 //    7. the review: the buyer's AI reviews the seller, naming the listing;
 //    8. the end-to-end test's index counts it all: both market profiles, the listing, its two lists
-//       signed with no leaf; and each market profile Outdated, with no trust proof, so the review
-//       does not count yet;
+//       signed with no leaf; and each market profile Outdated, with no trust proof; the review,
+//       carrying no handshake, which no AI can make, does not count, saying why;
 //    9. trust: each device proves its reports from the reports list onto its People profile, then,
 //       once the trust list holds it, copies its numbers onto its market profile with a trust proof:
-//       each market profile shows trust 50 and New, and the review counts;
-//   10. a vouch: the seller's app adds its People profile to its AI's connection, and with no new
-//       login, the AI vouches for the buyer's People profile: the buyer's trust moves;
-//   11. a report: the seller's AI reports the buyer's market profile; the reports list holds it at
-//       once, and the buyer's trust moves only once the buyer's device shows a new reports proof,
+//       each market profile shows trust 50 and New. Then the handshake: each device taps the other's
+//       market profile, a message by its main key left in the other's inbox, and reads the other's
+//       tap from its own; the buyer's device writes the review again with both taps, and it counts;
+//   10. connected: the seller's app adds its People profile to its AI's connection, and with no new
+//       login, the AI vouches for the buyer's People profile, which counts for nothing, saying why;
+//       each device writes a connection about the other's People profile, and both trusts move;
+//   11. a report: the seller's AI reports the buyer's market profile, with no handshake, which
+//       counts for nothing; the seller's device writes it again with the same taps; the reports list
+//       holds it, and the buyer's trust moves only once the buyer's device shows a new reports proof,
 //       and then the seller's Judgment falls with it;
-//   12. ended: the seller's app ends the connection; the MCP server refuses the AI's next call, 401;
-//       what the keys wrote still counts on the host and the index, and a new write by either is
-//       refused;
+//   12. ended: the seller's app ends its AI's connection; the MCP server refuses the AI's next call,
+//       401; what the keys wrote is still on the host and the listing still counts at the index, and
+//       a new write by either is refused;
 //   13. a new device, for each person: from the seed alone, with the markets' labels list, it finds
 //       both profiles, each by asking the host for the folder its label gives, the stamp in the
-//       Profiles folder, and the buyer's connection (the seller's ended); finding writes nothing;
+//       Profiles folder, and the buyer's AI's connection (the seller's ended); finding writes nothing;
 //   14. addresses: no answer either AI received holds one of its own person's addresses;
 //   15. balances: what each folder's credits came to, each read with that folder's key, since the
 //       host answers a balance to nobody else.
@@ -70,9 +75,9 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 
-import { type Body, type Key, b64u, encodeEntry, encodeInbox, entry, hex, proofsOf, readAll, readFolder, readInbox, verificationCheck, write } from '@foundationforest/folders'
-import { lockCount, openLocked } from '@foundationforest/folders/locked'
-import { PEOPLE, loadMarkets } from '@foundationforest/markets'
+import { type Body, type Key, type SignedMessage, b64u, encodeEntry, encodeInbox, entry, hex, leave, proofsOf, readAll, readFolder, readInbox, signMessage, verificationCheck, write } from '@foundationforest/folders'
+import { inboxEntryOf, lockCount, openInbox, openLocked } from '@foundationforest/folders/locked'
+import { HANDSHAKE, PEOPLE, TAP_BODY, loadMarkets } from '@foundationforest/markets'
 import { accessKey, checkBytes, mainKey, newSeed, openingHalf, pointOf, seedNumber, stampNumberOf, unpackSignature } from '@foundationforest/keys'
 import {
   REPORTS_WIDTH,
@@ -92,8 +97,9 @@ import {
   toBytes32,
 } from '@foundationforest/proofs'
 
-import { BUY_TYPE, DIRECTORY_PATH, PAYMENT_HEADER, type Pending, balanceAt, buy, finish, serviceOf, spendInto } from '../host/client/client.ts'
+import { BUY_TYPE, DIRECTORY_PATH, PAYMENT_HEADER, type Pending, balanceAt, buy, finish, inboxPayment, serviceOf, spendInto } from '../host/client/client.ts'
 import { type Numbers, badgeOf, settle, shown as rounded } from '../index/src/rank.ts'
+import { whyOf } from '../index/src/reviews.ts'
 import { App } from '../mcp/test/app.ts'
 import { aiApp, logIn } from '../mcp/test/setup.ts'
 import { FACE_CONFIDENCE, type Running, VERIFIER_NAME, checkDeployed, named, readServices, startServices } from './services.ts'
@@ -531,14 +537,14 @@ async function main() {
 
   // 8. The end-to-end test's index counts it all: both market profiles under the face key, the
   // listing listed, and its two lists signed at its first pass with no leaf. Neither market profile
-  // shows a trust proof yet, so each is Outdated, and the review, whose writer's voice is 0, does not
-  // count yet.
+  // shows a trust proof yet, so each is Outdated. The review carries no handshake, which only the
+  // two people's devices can make, so it does not count, saying why.
   const index = s.index
   const profilePage = (address: string) => json(`${index.url}/profiles/${address}.json`)
-  type Shown = { kind: string; badge: number; ratings: { value: number | null; count: number }; trust: number | null; new: boolean; voice: number; statement: string; signature: string; people?: { judgment: number | null; vouches: number; reports: number | null } }
+  type Shown = { kind: string; badge: number; ratings: { value: number | null; count: number }; trust: number | null; new: boolean; voice: number; statement: string; signature: string; people?: { judgment: number | null; connections: number; reports: number | null } }
   const shownOf = (v: Shown) => ({ trust: v.trust, new: v.new, voice: v.voice, ratings: v.ratings })
   const reviewAt = `${buyer.address}/${written.path}`
-  const outdated = await waitFor('the index to count both market profiles, the listing, and the review as not counting yet', INDEX_WAIT, async () => {
+  const outdated = await waitFor('the index to count both market profiles, the listing, and the review as not counting', INDEX_WAIT, async () => {
     const [t, b] = await Promise.all([profilePage(seller.address), profilePage(buyer.address)])
     if (t.status !== 200 || b.status !== 200) return null
     for (const v of [t.body, b.body]) if (!v.checks.some((c: { key: string }) => c.key === s.verifier.keys.face)) return null
@@ -552,9 +558,9 @@ async function main() {
     const signature = unpackSignature(b64u.decode(v.signature))
     assert.ok(signature && checkBytes(index.address, new TextEncoder().encode(v.statement), signature), 'what each profile shows, signed by the index')
   }
-  assert.deepEqual([outdated.review.counted, outdated.review.why], [false, 'its writer shows no trust proof this index counts, so its voice is 0'], 'the review does not count yet')
+  assert.deepEqual([outdated.review.counted, outdated.review.why], [false, whyOf('review').handshake], 'the review does not count: no handshake')
   assert.equal(JSON.stringify(outdated).includes(text) || JSON.stringify(outdated).includes(replyText), false, 'no message is anywhere in the index')
-  say(`the index counts both market profiles under the face key, badge ${face}, and the listing; each Outdated, with no trust proof, so the buyer's review does not count yet: ${outdated.review.why}`)
+  say(`the index counts both market profiles under the face key, badge ${face}, and the listing; each Outdated, with no trust proof; the buyer's AI's review does not count: ${outdated.review.why}`)
 
   // 9. Trust. Each device proves its reports from the reports list onto its People profile,
   // walking every label the list stands for, then copies its People profile's numbers from the
@@ -594,7 +600,7 @@ async function main() {
     say(`${p.role}: a reports proof on its People profile, ${r.slices} slices walking every market label, total ${r.total}, against the reports list signed at ${r.time}`)
   }
   // A newcomer, by the index's own numbers: trust 50, voice badge times a half, New.
-  const newcomer = settle([{ address: 'a', badge: badgeOf([FACE_CONFIDENCE]), reports: 0, vouchedBy: [], vouchedFor: [] }], SCORING).settled.get('a')!
+  const newcomer = settle([{ address: 'a', badge: badgeOf([FACE_CONFIDENCE]), reports: 0, connected: [] }], SCORING).settled.get('a')!
   const leaf = [rounded(newcomer.trust, SCORING), rounded(newcomer.voice, SCORING), 1]
   await waitFor('both People profiles in the trust list', INDEX_WAIT, async () => {
     const t = (await json(`${index.url}/v1/lists/trust`)).body as TrustList
@@ -606,38 +612,87 @@ async function main() {
     say(`${p.role}: a trust proof on its market profile, copying ${numbers.join(', ')} from its People profile, which it names nowhere`)
   }
   const voice = leaf[1]!
-  const trusted = await waitFor('each market profile to show 50 and New, and the review to count', INDEX_WAIT, async () => {
+  const trusted = await waitFor('each market profile to show 50 and New', INDEX_WAIT, async () => {
     const [t, b] = await Promise.all([profilePage(seller.address), profilePage(buyer.address)])
-    const counted = t.body?.reviews?.received.find((r: { address: string }) => r.address === reviewAt)?.counted
-    return t.body?.trust === leaf[0] && b.body?.trust === leaf[0] && counted ? { seller: t.body as Shown, buyer: b.body as Shown } : null
+    return t.body?.trust === leaf[0] && b.body?.trust === leaf[0] ? { seller: t.body as Shown, buyer: b.body as Shown } : null
   })
-  assert.deepEqual(shownOf(trusted.seller), { trust: 50, new: true, voice, ratings: { value: 10, count: 1 } }, 'the seller: 50 and New, rated 10 by one')
-  assert.deepEqual(shownOf(trusted.buyer), { trust: 50, new: true, voice, ratings: { value: null, count: 0 } }, 'the buyer: 50 and New')
-  say(`the index shows each market profile at trust 50, New, voice ${voice}, and the review counts: the seller rated 10 by one, at the buyer's voice`)
+  for (const v of [trusted.seller, trusted.buyer]) assert.deepEqual(shownOf(v), { trust: 50, new: true, voice, ratings: { value: null, count: 0 } }, '50 and New, and no rating: the review carries no handshake')
+  say(`the index shows each market profile at trust 50, New, voice ${voice}; the AI's review still carries no handshake`)
 
-  // 10. A vouch: the seller's app, finding the connection from the seed alone, adds its People
+  // The handshake. Each device taps the other's market profile: a message signed by its main key,
+  // its body only { handshake: true }, locked to the other and left in their inbox, paid from its
+  // own folder. Each reads the other's tap from its own inbox, opened with its encryption key, which
+  // checks the signature. The buyer's device then writes the review again, at its path, with both
+  // taps, by its main key; the index counts it once it reads it.
+  const tapTo = async (from: Person, to: Person): Promise<SignedMessage> => {
+    const main = await mainKey(from.seed, from.label)
+    const tap = signMessage(main, to.address, { ...TAP_BODY }, Date.now())
+    const [o] = await leave([s.host], [await inboxEntryOf(tap, await profileEntry(to.address))], { payment: inboxPayment(main) })
+    assert.ok(o!.status === 200 && o!.results.every((r) => r.ok), `${to.role}'s inbox takes the tap: ${JSON.stringify(o)}`)
+    return tap
+  }
+  const tapFrom = async (p: Person, from: Person): Promise<SignedMessage> => {
+    const identity = (await openingHalf((await mainKey(p.seed, p.label)).secret)).identity
+    for (const { entry: left } of (await readInbox(s.host, p.address)).entries) {
+      const { message } = await openInbox(left, identity).catch(() => ({ message: null }))
+      if (message?.from === from.address && JSON.stringify(message.body) === JSON.stringify(TAP_BODY)) return message
+    }
+    return assert.fail(`no tap from the ${from.role} in the ${p.role}'s inbox`)
+  }
+  const sent = { buyer: await tapTo(buyer, seller), seller: await tapTo(seller, buyer) }
+  const shook = { buyer: [sent.buyer, await tapFrom(buyer, seller)], seller: [sent.seller, await tapFrom(seller, buyer)] }
+  assert.deepEqual(shook.buyer.map((t) => t.sig).sort(), shook.seller.map((t) => t.sig).sort(), 'each holds the same two taps')
+  const again = async (p: Person, path: string, body: Body) => {
+    const [o] = await write([s.host], [entry(await mainKey(p.seed, p.label), path, body, Date.now())])
+    assert.ok(o!.status === 200 && o!.results.every((r) => r.ok), `the host takes the ${p.role}'s ${path}: ${JSON.stringify(o)}`)
+  }
+  await again(buyer, written.path, { ...review, [HANDSHAKE]: shook.buyer })
+  const rated = await waitFor('the review, with its handshake, to count', INDEX_WAIT, async () => {
+    const t = await profilePage(seller.address)
+    return t.body?.reviews?.received.find((r: { address: string }) => r.address === reviewAt)?.counted ? (t.body as Shown) : null
+  })
+  assert.deepEqual(shownOf(rated), { trust: 50, new: true, voice, ratings: { value: 10, count: 1 } }, 'the seller: rated 10 by one')
+  say(`the handshake: each device tapped the other's market profile through its inbox and read the other's tap; the buyer's device wrote the review again with both, and it counts: the seller rated 10 by one, at the buyer's voice`)
+
+  // 10. Connected. The seller's app, finding its AI's connection from the seed alone, adds its People
   // profile to it, with every switch: one access key more, its note, its access entry. With no new
-  // login, the seller's AI acts as both, and vouches for the buyer's People profile as People.
+  // login, the seller's AI acts as both, and vouches for the buyer's People profile as People: the
+  // vouch is written, and counts for nothing, saying why. Then each device writes a connection about
+  // the other's People profile, by its main key, and once both hold one, both trusts move.
   await new App({ seed: seller.seed, hosts: [s.host], labels: MARKETS.labels }).addToConnection(seller.connection!, PEOPLE)
   assert.deepEqual((await seller.ai!.call('list_my_profiles')).profiles.map((x: { label: string; can: string[] }) => ({ label: x.label, can: x.can })), [PEOPLE, seller.label].sort().map((label) => ({ label, can: SWITCHES })), 'with no new login, both, by their labels')
   const peopleKey = (await seller.app!.keys(PEOPLE)).at(-1)!.key
   const vouch = await seller.ai!.call('write_review', { label: PEOPLE, kind: 'vouch', subject: buyer.people, fields: { text: 'I know them: real and honest. A test vouch.' } })
   assert.equal((await readFolder([s.host], seller.people, Date.now())).current.get(vouch.path)?.entry.key, peopleKey, 'on the host, signed by People’s access key')
-  const personOf = (address: string, badge: number, reports: number, vouchedBy: string[], vouchedFor: string[]) => ({ address, badge, reports, vouchedBy, vouchedFor })
-  const vouched = settle([personOf('seller', badgeOf([FACE_CONFIDENCE]), 0, [], ['buyer']), personOf('buyer', badgeOf([FACE_CONFIDENCE]), 0, ['seller'], [])], SCORING).settled
-  const movedTo = rounded(vouched.get('buyer')!.trust, SCORING)
-  const moved = await waitFor('the vouch to move the buyer’s trust', INDEX_WAIT, async () => {
-    const b = await profilePage(buyer.people)
-    return b.body?.trust === movedTo ? (b.body as Shown) : null
+  const vouchAt = `${seller.people}/${vouch.path}`
+  const vouchWhy = await waitFor('the index to read the vouch', INDEX_WAIT, async () => (await profilePage(buyer.people)).body?.vouches?.received.find((v: { address: string }) => v.address === vouchAt)?.why)
+  assert.equal(vouchWhy, whyOf('vouch').vouch)
+  for (const [p, other] of [[seller, buyer], [buyer, seller]] as const) {
+    const main = await mainKey(p.seed, PEOPLE)
+    const [o] = await write([s.host], [entry(main, `connection/${hex.encode(crypto.getRandomValues(new Uint8Array(8)))}`, { subject: other.people }, Date.now())])
+    assert.ok(o!.status === 200 && o!.results.every((r) => r.ok), `the host takes the ${p.role}'s connection: ${JSON.stringify(o)}`)
+  }
+  const personOf = (address: string, reports: number, connected: string[]) => ({ address, badge: badgeOf([FACE_CONFIDENCE]), reports, connected })
+  const connected = settle([personOf('seller', 0, ['buyer']), personOf('buyer', 0, ['seller'])], SCORING).settled
+  const movedTo = rounded(connected.get('buyer')!.trust, SCORING)
+  const moved = await waitFor('the connection to move both trusts', INDEX_WAIT, async () => {
+    const [b, t] = await Promise.all([profilePage(buyer.people), profilePage(seller.people)])
+    return b.body?.trust === movedTo && t.body?.trust === movedTo ? (b.body as Shown) : null
   })
-  assert.ok(Math.abs(moved.people!.vouches - vouched.get('buyer')!.vouches) < 1e-9, "its vouches, the seller's voice")
-  say(`a vouch: the seller's app added its People profile to its AI's connection, from the seed alone; with no new login, the AI vouched for the buyer as People, signed by its access key ${peopleKey}; the buyer's trust ${leaf[0]} to ${movedTo}`)
+  assert.ok(Math.abs(moved.people!.connections - connected.get('buyer')!.connections) < 1e-9, "the buyer's connections, the seller's voice")
+  say(`connected: the seller's app added its People profile to its AI's connection, from the seed alone; with no new login, the AI vouched for the buyer as People, signed by its access key ${peopleKey}, which counts for nothing: ${vouchWhy}; each device wrote a connection about the other's People profile, and both trusts went ${leaf[0]} to ${movedTo}`)
 
-  // 11. A report in the market: the seller's AI reports the buyer's market profile. The reports list
-  // holds it at once, at the seller's market profile's copied voice; the buyer's numbers move only
-  // once the buyer's device shows a new reports proof, and then the seller's Judgment falls, since
-  // the seller vouched for them.
-  await seller.ai!.call('write_review', { label: seller.label, kind: 'report', subject: buyer.address, fields: { text: 'Never paid. A test report.' } })
+  // 11. A report in the market: the seller's AI reports the buyer's market profile, with no
+  // handshake, so it counts for nothing, saying why. The seller's device writes it again, at its path,
+  // with the same two taps the review carries. The reports list holds it, at the last voice the
+  // seller's market profile showed; the buyer's numbers move only once the buyer's device shows a new
+  // reports proof, and then the seller's Judgment falls, since the two are connected.
+  const reportText = { text: 'Never paid. A test report.' }
+  const reported = await seller.ai!.call('write_review', { label: seller.label, kind: 'report', subject: buyer.address, fields: reportText })
+  const reportAt = `${seller.address}/${reported.path}`
+  const reportWhy = await waitFor('the index to read the report', INDEX_WAIT, async () => (await profilePage(buyer.address)).body?.reports?.received.find((r: { address: string }) => r.address === reportAt)?.why)
+  assert.equal(reportWhy, whyOf('report').handshake)
+  await again(seller, reported.path, { subject: buyer.address, ...reportText, [HANDSHAKE]: shook.seller })
   await waitFor('the report in the reports list', INDEX_WAIT, async () => {
     const r = (await json(`${index.url}/v1/lists/reports`)).body as ReportsList
     return r.leaves.some((l) => l.profile === buyer.address && l.reports === voice)
@@ -645,18 +700,19 @@ async function main() {
   assert.equal((await profilePage(buyer.people)).body.trust, movedTo, 'not yet in the buyer’s numbers')
   const proved = await showReports(buyer)
   assert.equal(proved.total, voice, 'the buyer’s reports proof: the seller’s report, at its voice')
-  const reported = settle([personOf('seller', badgeOf([FACE_CONFIDENCE]), 0, [], ['buyer']), personOf('buyer', badgeOf([FACE_CONFIDENCE]), voice / SCORING.reportUnit, ['seller'], [])], SCORING).settled
-  const [fellTo, judgment] = [rounded(reported.get('buyer')!.trust, SCORING), rounded(reported.get('seller')!.judgment, SCORING)]
+  const fell = settle([personOf('seller', 0, ['buyer']), personOf('buyer', voice / SCORING.reportUnit, ['seller'])], SCORING).settled
+  const [fellTo, judgment] = [rounded(fell.get('buyer')!.trust, SCORING), rounded(fell.get('seller')!.judgment, SCORING)]
   await waitFor('the buyer’s trust to fall, and the seller’s Judgment with it', INDEX_WAIT, async () => {
     const [b, t] = await Promise.all([profilePage(buyer.people), profilePage(seller.people)])
     return b.body?.trust === fellTo && t.body?.people?.judgment === judgment ? true : null
   })
-  say(`a report: the seller's AI reported the buyer's market profile; the reports list held it at once, ${voice} hundredths, and once the buyer's device showed a new reports proof, total ${proved.total}, the buyer's trust fell ${movedTo} to ${fellTo}, and the seller's Judgment 100 to ${judgment}`)
+  say(`a report: the seller's AI reported the buyer's market profile, which counts for nothing: ${reportWhy}; the seller's device wrote it again with the same taps, and the reports list held it, ${voice} hundredths; once the buyer's device showed a new reports proof, total ${proved.total}, the buyer's trust fell ${movedTo} to ${fellTo}, and the seller's Judgment 100 to ${judgment}`)
 
-  // 12. Ended: the seller's app ends the connection: its connection entry deleted, then each key it
-  // holds ended, listed in its profile entry with until, with its note and its access entry deleted.
-  // The MCP server answers the AI's next call 401, so it must log in again. What the keys wrote
-  // still counts, on the host and at the index; a new entry either signs is refused. The device
+  // 12. Ended: the seller's app ends its AI's connection: its connection entry deleted, then each key
+  // it holds ended, listed in its profile entry with until, with its note and its access entry
+  // deleted. The MCP server answers the AI's next call 401, so it must log in again. What the keys
+  // wrote is still on the host, and the listing still counts at the index; a new entry either signs
+  // is refused. The device
   // holds the keys for that, opened from the connection's access entries before it ends, as it can.
   const access = (await seller.app!.connections()).find((c) => c.address === seller.connection)!.access
   const keys = await Promise.all(access.map(async (a) => ({ label: a.body.label as string, address: a.body.address as string, key: await accessKey(b64u.decode(a.body.key as string)) })))
@@ -682,7 +738,7 @@ async function main() {
   )
   assert.ok(!(next instanceof Refused), `the AI's next call is refused before any tool, so it must log in again: ${next.message}`)
   assert.equal((await readFolder([s.host], seller.address, Date.now())).current.get('listing/offer')?.entry.key, seller.key, 'the listing its key wrote still counts')
-  assert.equal((await readFolder([s.host], seller.people, Date.now())).current.get(vouch.path)?.entry.key, peopleKey, 'and so does the vouch')
+  assert.equal((await readFolder([s.host], seller.people, Date.now())).current.get(vouch.path)?.entry.key, peopleKey, 'and the vouch is still there, as its key wrote it')
   for (const k of keys) {
     const [o] = await write([s.host], [entry({ profile: k.address, key: k.key }, 'notes/after', { text: 'After the key ended. A test entry.' }, Date.now())])
     assert.equal(o!.results[0]?.error, 'unlisted', `the host refuses a new entry by ${k.label}'s ended key`)
@@ -692,7 +748,7 @@ async function main() {
     const listed = (t.body?.profile?.keys as Body[] | undefined)?.find((k) => k.key === seller.key)
     return listed?.until !== undefined && t.body.listings.some((l: { address: string; listed: boolean }) => l.address === listingAddress && l.listed) ? true : null
   })
-  say(`ended: the seller's app ended its AI's connection; the MCP server answered its next call 401 (${why.split('error_description=')[1]}); the listing and the vouch its keys wrote still count, on the host and at the index, and the host refused a new entry by either key`)
+  say(`ended: the seller's app ended its AI's connection; the MCP server answered its next call 401 (${why.split('error_description=')[1]}); the listing and the vouch its keys wrote are still on the host, the listing still counts at the index, and the host refused a new entry by either key`)
 
   // 13. A new device, for each person: from the seed alone, with the markets' labels list, it finds
   // both profiles, each by asking the host for the folder its label gives, the stamp in the Profiles
@@ -713,7 +769,7 @@ async function main() {
 
   // 14. No answer either AI received holds one of its own person's addresses: each profile's, the
   // People profile's included, the Profiles folder's, and their connection folder's. An AI acting for
-  // one person reads the other's addresses, as it must to message, review, vouch for and report them.
+  // one person reads the other's addresses, as it must to message, review and report them.
   for (const [p, labels] of [[seller, [seller.label, PEOPLE]], [buyer, [buyer.label, PEOPLE]]] as const) {
     const own = (await addressesOf(p, [...labels])).map((a) => a.toLowerCase())
     const answers = p.ai!.answers.map((a) => a.toLowerCase())

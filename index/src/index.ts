@@ -50,9 +50,9 @@ export type Index = {
 }
 
 /**
- * `npm run rebuild`: drops every table but when each proof was first seen and the signings of its
- * lists (store.ts), reads the hosts again in one pass, works everything out, and closes, so the
- * process ends; the next start serves what it read.
+ * `npm run rebuild`: drops every table but when each proof was first seen, the signings of its
+ * lists and what it remembers (store.ts), reads the hosts again in one pass, works everything out,
+ * and closes, so the process ends; the next start serves what it read.
  */
 export async function rebuild(o: Omit<Options, 'readSeconds' | 'port'>): Promise<void> {
   mkdirSync(o.dataDir, { recursive: true })
@@ -76,7 +76,7 @@ export async function startIndex(o: Options): Promise<Index> {
   const { key, made } = await loadOrMakeKey(o.dataDir)
   if (made) log(`no seed in ${o.dataDir}, so a new one was made and kept there`)
   const store = openStore(o.dataDir)
-  if (store.rebuilt) log('the stored data had an older shape, so it was rebuilt, keeping when each proof was first seen and its lists\' signings; the first pass reads the hosts again')
+  if (store.rebuilt) log('the stored data had an older shape, so it was rebuilt, keeping when each proof was first seen, its lists\' signings and what it remembers; the first pass reads the hosts again')
   const ctx = { store, lists, markets, key, log }
   const places = placesAt(o.placesFile ?? null)
   const pages = web({ store, lists, markets, self: key.address, places, readSeconds: o.readSeconds }, o.publicUrl.replace(/\/+$/, ''), ROOT)

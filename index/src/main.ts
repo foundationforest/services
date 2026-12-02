@@ -1,9 +1,10 @@
 // The index, from its settings (README.md, Settings):
 //
 //   node src/main.ts            reads every READ_SECONDS and serves the pages
-//   node src/main.ts rebuild    drops everything but when each proof was first seen and the
-//                               signings of its lists (store.ts), reads the hosts again, works
-//                               everything out, and exits; the next start serves what it read
+//   node src/main.ts rebuild    drops everything but when each proof was first seen, the
+//                               signings of its lists and what it remembers (store.ts), reads the
+//                               hosts again, works everything out, and exits; the next start serves
+//                               what it read
 
 import { join } from 'node:path'
 

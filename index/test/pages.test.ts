@@ -33,7 +33,7 @@ import { search, type SearchPage } from '../src/pages/search.ts'
 import { about } from '../src/pages/about.ts'
 import { draw, esc, type Page, short, siteOf } from '../src/pages/template.ts'
 import { validateJsonLd } from './schemaorg/validate.ts'
-import { at, index, listsDir, verifier, MARKETS, page, placeFile, post, profile, publishProfile, reportsProofOf, startHost, TEST_APPS, trustProofOf, twin } from './world.ts'
+import { at, handshake, index, listsDir, verifier, MARKETS, page, placeFile, post, profile, publishProfile, reportsProofOf, startHost, TEST_APPS, trustProofOf, twin } from './world.ts'
 
 const BASE = 'https://index.test.example'
 /** The site's fixed parts, as the index draws its pages with them: the markets, and the apps the test lists name. */
@@ -105,12 +105,13 @@ before(async () => {
     // A photo field named pastWork, not photos: the details leave it out by its piece. Its own title.
     at(repairer!, 'listing/taps', { title: 'Plumber in Seville', description: 'Leaks and taps fixed.', repairs: ['plumbing'], base: { lat: '37.39', lon: '-5.98', radiusKm: 10 }, licences: 'Gas', pastWork: [COAT[0]], files: [{ sha256: COAT[0], type: 'image/jpeg', size: 1000 }] }),
     at(uncounted!, 'listing/u', { description: 'Maths, uncounted.' }),
-    at(s1!, 'review/a', { subject: a!.key.address, score: '9', listing: `${a!.key.address}/listing/a`, text: 'Very clear.' }),
-    at(s2!, 'review/a', { subject: a!.key.address, score: '9', listing: `${a!.key.address}/listing/a` }),
-    at(s2!, 'review/b', { subject: b!.key.address, score: '4', listing: `${b!.key.address}/listing/b` }),
+    at(s1!, 'review/a', { subject: a!.key.address, score: '9', listing: `${a!.key.address}/listing/a`, text: 'Very clear.', handshake: handshake(s1!, a!) }),
+    at(s2!, 'review/a', { subject: a!.key.address, score: '9', listing: `${a!.key.address}/listing/a`, handshake: handshake(a!, s2!) }),
+    at(s2!, 'review/b', { subject: b!.key.address, score: '4', listing: `${b!.key.address}/listing/b`, handshake: handshake(s2!, b!) }),
     at(uncounted!, 'review/a', { subject: a!.key.address, score: '1' }),
     // Its writer does not count, so neither changes a rating, a trust or search's order.
     at(uncounted!, 'vouch/a', { subject: a!.key.address, text: 'Real.' }),
+    at(uncounted!, 'connection/a', { subject: a!.key.address }),
     at(uncounted!, 'report/a', { subject: a!.key.address }),
     // About a profile with no profile entry here, so it counts for nothing.
     at(s2!, 'review/ghost', { subject: ghost.key.address, score: '5' }),
@@ -141,7 +142,7 @@ const SHOWN = ['badge', 'new', 'ratings', 'trust', 'voice']
 const LISTING = ['address', 'body']
 const LISTING_ADDED = ['photos', 'url']
 const both = (old: string[], added: string[]) => [...old, ...added].sort()
-/** Added beside every field a review, a vouch and a report gave: the other profile's market, role and checks. */
+/** Added beside every field a review, a report, a connection and a vouch gave: the other profile's market, role and checks. */
 const OTHER = ['checks', 'market', 'role']
 const addressOf = (name: string) => people[name]!.key.address
 /** A page's main part: what it draws from its object, without the head's JSON-LD, which repeats some of it. */
@@ -217,14 +218,14 @@ test('the JSON answers, in their shapes: every field they gave, and those added 
   assert.deepEqual((await s('')).found, { lessons: 4, repairs: 1, wardrobe: 1 })
 
   const p = (await twin<{ [k: string]: unknown }>(i, `/profiles/${people.a!.key.address}.json`)).body
-  assert.deepEqual(keysOf(p), both(['address', 'checks', 'index', 'kind', 'listings', 'profile', 'proofs', 'reports', 'reviews', 'signature', 'statement', 'vouches', ...SHOWN], ['message']))
+  assert.deepEqual(keysOf(p), both(['address', 'checks', 'index', 'kind', 'listings', 'profile', 'proofs', 'reports', 'reviews', 'signature', 'statement', 'vouches', ...SHOWN], ['connections', 'message']))
   for (const x of p.listings as object[]) assert.deepEqual(keysOf(x), both([...LISTING, 'listed', 'time'], LISTING_ADDED))
   assert.deepEqual(p.message, [{ name: 'Forest app', url: `https://app.test.example/message?to=${addressOf('a')}` }])
   const reviews = p.reviews as { received: Array<{ [k: string]: unknown }>; given: unknown[] }
   assert.deepEqual(keysOf(reviews), ['given', 'received'])
   for (const r of reviews.received) assert.deepEqual(keysOf(r), both(['address', 'body', 'counted', 'reviewer', 'time', 'weight', ...(r.counted ? [] : ['why'])].sort(), OTHER))
-  for (const kind of ['vouches', 'reports']) assert.deepEqual(keysOf(p[kind] as object), ['given', 'received'])
-  for (const kind of ['vouches', 'reports']) {
+  for (const kind of ['reports', 'connections', 'vouches']) assert.deepEqual(keysOf(p[kind] as object), ['given', 'received'])
+  for (const kind of ['reports', 'connections', 'vouches']) {
     const received = (p[kind] as { received: Array<{ [k: string]: unknown }> }).received
     assert.equal(received.length, 1, kind)
     for (const r of received) assert.deepEqual(keysOf(r), both(['address', 'body', 'counted', 'time', 'weight', 'writer', ...(r.counted ? [] : ['why'])].sort(), OTHER))
@@ -247,11 +248,11 @@ test('the JSON answers, in their shapes: every field they gave, and those added 
   assert.deepEqual(u.checks, [])
 })
 
-test("each listing, review, vouch and report on a profile's page gives its entry's own time", async () => {
+test("each listing, review, report, connection and vouch on a profile's page gives its entry's own time", async () => {
   const seen = new Map<string, unknown>()
   for (const who of Object.values(people)) {
     const p = (await twin<ProfilePage>(i, `/profiles/${who.key.address}.json`)).body
-    const all = [p.listings, p.reviews.received, p.reviews.given, p.vouches.received, p.vouches.given, p.reports.received, p.reports.given].flat()
+    const all = [p.listings, p.reviews.received, p.reviews.given, p.reports.received, p.reports.given, p.connections.received, p.connections.given, p.vouches.received, p.vouches.given].flat()
     for (const x of all) {
       assert.equal(x.time, times.get(x.address), x.address)
       seen.set(x.address, x.time)
@@ -259,20 +260,20 @@ test("each listing, review, vouch and report on a profile's page gives its entry
   }
   // Every entry written is on a page, each kind among them, and each time is a plain number.
   assert.deepEqual([...seen.keys()].sort(), [...times.keys()].sort())
-  assert.deepEqual(new Set([...seen.keys()].map((a) => a.split('/')[1])), new Set(['listing', 'review', 'vouch', 'report']))
+  assert.deepEqual(new Set([...seen.keys()].map((a) => a.split('/')[1])), new Set(['listing', 'review', 'report', 'connection', 'vouch']))
   for (const t of seen.values()) assert.ok(Number.isSafeInteger(t), `${t}`)
 })
 
-test("each review, vouch and report on a profile's page gives the other profile's market, role and checks: its writer's on one received, its subject's on one given", async () => {
+test("each review, report, connection and vouch on a profile's page gives the other profile's market, role and checks: its writer's on one received, its subject's on one given", async () => {
   const pageOf = async (name: string) => (await twin<ProfilePage>(i, `/profiles/${addressOf(name)}.json`)).body
   const [a, s1, s2, u] = await Promise.all(['a', 's1', 's2', 'uncounted'].map(pageOf))
   const of = (r: { market: unknown; role: unknown; checks: unknown }) => ({ market: r.market, role: r.role, checks: r.checks })
   const find = <T extends { address: string }>(list: T[], address: string) => list.find((r) => r.address === address)!
   assert.deepEqual(s1!.checks, [{ verifier: by.name, key: by.key, label: 'face check' }])
   assert.deepEqual(of(find(a!.reviews.received, `${addressOf('s1')}/review/a`)), { market: 'lessons', role: 'student', checks: s1!.checks })
-  const fromU = [find(a!.reviews.received, `${addressOf('uncounted')}/review/a`), find(a!.vouches.received, `${addressOf('uncounted')}/vouch/a`), find(a!.reports.received, `${addressOf('uncounted')}/report/a`)]
+  const fromU = [find(a!.reviews.received, `${addressOf('uncounted')}/review/a`), find(a!.reports.received, `${addressOf('uncounted')}/report/a`), find(a!.connections.received, `${addressOf('uncounted')}/connection/a`), find(a!.vouches.received, `${addressOf('uncounted')}/vouch/a`)]
   for (const r of fromU) assert.deepEqual(of(r), { market: 'lessons', role: 'tutor', checks: [] }, r.address)
-  const toA = [find(s1!.reviews.given, `${addressOf('s1')}/review/a`), find(u!.reviews.given, `${addressOf('uncounted')}/review/a`), find(u!.vouches.given, `${addressOf('uncounted')}/vouch/a`), find(u!.reports.given, `${addressOf('uncounted')}/report/a`)]
+  const toA = [find(s1!.reviews.given, `${addressOf('s1')}/review/a`), find(u!.reviews.given, `${addressOf('uncounted')}/review/a`), find(u!.vouches.given, `${addressOf('uncounted')}/vouch/a`), find(u!.connections.given, `${addressOf('uncounted')}/connection/a`), find(u!.reports.given, `${addressOf('uncounted')}/report/a`)]
   assert.ok(a!.checks.length)
   for (const r of toA) assert.deepEqual(of(r), { market: 'lessons', role: 'tutor', checks: a!.checks }, r.address)
   assert.deepEqual(of(find(s2!.reviews.given, `${addressOf('s2')}/review/ghost`)), { market: null, role: null, checks: [] })
@@ -395,8 +396,8 @@ test("trust on a counted profile's own page, never in a result or on a listing's
     assert.ok(!/trust|voice|badge/i.test(html), path)
   }
   const a = outsideFolds((await page(i, `/profiles/${addressOf('a')}`)).text)
-  assert.ok(a.includes('<span class="s">Trust</span> <span class="flag" title="Outdated: no proof of its trust this index counts, so its word weighs nothing.">Outdated</span>'))
-  assert.ok(outsideFolds((await page(i, `/profiles/${addressOf('s1')}`)).text).includes('<span class="s">Trust 50</span> <span class="flag" title="New: few people have vouched for this person yet.">New</span>'))
+  assert.ok(a.includes('<span class="s">Trust</span> <span class="flag" title="Outdated: no fresh proof of its trust this index counts.">Outdated</span>'))
+  assert.ok(outsideFolds((await page(i, `/profiles/${addressOf('s1')}`)).text).includes('<span class="s">Trust 50</span> <span class="flag" title="New: few people are connected to this person yet.">New</span>'))
   assert.ok(!/voice|badge/i.test(wordsOf(a)))
 })
 
@@ -838,7 +839,7 @@ test('the profile page: its animal, name, badges and rating, Message; the number
     `<div class="phead"><div class="me"><span class="av animal lg" style="--h:${colorOf('lessons')}" aria-hidden="true"><svg class="i" data-animal="${animalOf(a)[0]}"`,
     '<h1>Lessons tutor<span class="badges"><span class="vb lg" role="img" aria-label="Verified with a selfie" title="Verified with a selfie">',
     `<span class="s">${short(a)}</span><span class="rated"><span class="rate">`,
-    '9.0</span><span class="s">· 2 reviews</span> <span class="s">·</span> <span class="s">Trust</span> <span class="flag" title="Outdated: no proof of its trust this index counts, so its word weighs nothing.">Outdated</span></span>',
+    '9.0</span><span class="s">· 2 reviews</span> <span class="s">·</span> <span class="s">Trust</span> <span class="flag" title="Outdated: no fresh proof of its trust this index counts.">Outdated</span></span>',
     `<a class="btn go wide" href="https://app.test.example/message?to=${a}">`,
     'Message</a></div>',
     '<h2>Offers</h2>',
@@ -850,34 +851,35 @@ test('the profile page: its animal, name, badges and rating, Message; the number
   const numbers = html.slice(meaning, lists)
   for (const text of ['<span class="d">9.0</span><p class="s">The average of 2 people&#39;s reviews', '<span class="d">–</span><p class="s"><span class="s">Trust</span> <span class="flag"', '<span class="d">0</span><p class="s">Voice, 0 to 100', '<span class="d">75</span><p class="s">Badge, 0 to 100']) assert.ok(numbers.includes(text), text)
   // The reviews it received, newest first: each its score, its month, its text, its writer's animal
-  // and short name, a link to them; one that does not count says why. Vouches are in the fold.
+  // and short name, a link to them; one that does not count says why. Reports, connections and
+  // vouches are in the fold.
   const reviews = html.slice(at('<h2 id="reviews">'), fold).match(/<div class="rv">[\s\S]*?<\/div>/g)!
   assert.equal(reviews.length, 3)
   const s1 = addressOf('s1')
   assert.match(reviews.find((r) => r.includes(s1))!, new RegExp(`^<div class="rv"><span class="line"><span class="rate">${ICON('star').source}9</span><span class="xs"><time datetime="[\\d-]{7}">[^<]+</time></span></span><span class="text">Very clear\\.</span><a class="who" href="${BASE}/profiles/${s1}"><span class="av animal xs look" style="--h:${colorOf('lessons')}" aria-hidden="true"><svg class="i" data-animal="${animalOf(s1)[0]}"[^>]*>.*?</svg></span><span>${short(s1)}</span></a></div>$`))
   assert.ok(reviews.find((r) => r.includes(addressOf('uncounted')))!.includes('<span class="s red">Does not count: '))
   assert.ok(!html.slice(lists, fold).includes('Vouch'))
-  const inFold = [`<code>${a}</code>`, '<h3>Reviews received</h3>', '<h3>Reviews given</h3>', '<h3>Vouches and reports received</h3>', '<h3>Vouches and reports given</h3>', '<h3>Proofs</h3>', '<h3>Signed statement</h3>', `<code>${esc(o.statement!)}</code>`, `<code>${o.signature}</code>`, 'Counts, weight ']
+  const inFold = [`<code>${a}</code>`, '<h3>Reviews received</h3>', '<h3>Reviews given</h3>', '<h3>Reports, connections and vouches received</h3>', '<h3>Reports, connections and vouches given</h3>', '<h3>Proofs</h3>', '<h3>Signed statement</h3>', `<code>${esc(o.statement!)}</code>`, `<code>${o.signature}</code>`, 'Counts, weight ']
   for (const text of inFold) assert.ok(at(text) > fold && at(text) < end, text)
   // A profile no verification counts for: no badges, no rating, and a voice and a badge of 0 in its fold.
   const u = mainOf((await page(i, `/profiles/${addressOf('uncounted')}`)).text)
   assert.ok(u.includes(`<h1>Lessons tutor</h1><span class="s">${short(addressOf('uncounted'))}</span><span class="rated"><span class="s">Not verified here</span></span>`))
   assert.ok(u.includes('<span class="d">–</span><p class="s">No rating: no one with a voice here has rated it.</p>'))
   assert.equal(u.match(/<span class="d">0<\/span>/g)!.length, 2)
-  // A People profile: its trust in place of a rating, who vouches for it and whom it vouches for in
-  // place of listings and reviews, and its own numbers in the fold.
+  // A People profile: its trust in place of a rating, the people it is connected to in place of
+  // listings and reviews, and its own numbers in the fold.
   const own = i.store.db.prepare("select address from profiles where label = 'people' order by address").get() as { address: string }
   const ph = mainOf((await page(i, `/profiles/${own.address}`)).text)
   inOrder(ph, [
     '<h1>People<span class="badges">',
-    '<span class="rated"><span class="s">Trust 50</span> <span class="flag" title="New: few people have vouched for this person yet.">New</span></span>',
+    '<span class="rated"><span class="s">Trust 50</span> <span class="flag" title="New: few people are connected to this person yet.">New</span></span>',
     '<span class="d">50</span><p class="s"><span class="s">Trust 50</span>',
     '<span class="d">40</span><p class="s">Voice, 0 to 100',
     '<span class="d">75</span><p class="s">Badge, 0 to 100',
     '<span class="d">100</span><p class="s">Judgment, 0 to 100',
-    '<span class="d">0.00</span><p class="s">Vouches:',
+    '<span class="d">0.00</span><p class="s">Connections:',
     '<span class="d">0.00</span><p class="s">Reports:',
-    '<div class="lists"><h2>Vouches</h2>\n<p class="s">None yet.</p>\n<h2>Vouches for</h2>\n<p class="s">No one yet.</p></div>',
+    '<div class="lists"><h2>Connections</h2>\n<p class="s">No one yet.</p></div>',
   ])
   assert.ok(!ph.includes('No rating') && !ph.includes('<h2 id="reviews">'))
   // Wardrobe shows its listings as a grid; a student's animal is light.
@@ -1027,8 +1029,8 @@ test('the About page and its twin: what this index is, its links, what it reads,
   const html = mainOf((await page(i, '/about')).text)
   inOrder(html, [
     '<h1>About this index</h1>',
-    'It reads every listing, review, vouch and report on the hosts it lists, and ranks them with open rules. It runs no ads, and nobody can pay to be higher.',
-    "A profile counts once it's verified as one real person.",
+    'It reads every listing, review, report and connection on the hosts it lists, and ranks them with open rules. It runs no ads, and nobody can pay to be higher.',
+    "A profile counts once it's verified as one real person. Trust comes from the people someone is connected to; a review or a report counts only with a handshake, which shows the two dealt, and weighs its writer's voice.",
     'Anyone can run another index with its own lists and rules, starting from this code.',
     `<a class="li" href="${BASE}/index.json">`,
     'Everything as JSON',
@@ -1036,6 +1038,8 @@ test('the About page and its twin: what this index is, its links, what it reads,
     'Its reports list, signed',
     `<a class="li" href="${BASE}/v1/lists/trust">`,
     'Its trust list, signed',
+    `<a class="li" href="${BASE}/v1/remembered">`,
+    'What it remembers',
     `<a class="li" href="${BASE}/skill.md">`,
     '<a class="li" href="https://github.com/foundationforest/services/tree/main/index">',
     '<h2>What it reads</h2>',

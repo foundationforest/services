@@ -3,7 +3,7 @@
 // an offer and a review; the index reading the host on its own schedule, serving its two lists, the
 // student proving its reports and copying its trust onto its market profile, and the index counting
 // the review and serving the rating. Then `rebuild`: every table dropped but when each proof was
-// first seen and the signings of its lists, read again, the same rating; in a process of its own,
+// first seen, the signings of its lists and what it remembers, read again, the same rating; in a process of its own,
 // as `npm run rebuild` runs it, the process ends once it is done; `node src/main.ts rebuild`, with
 // something still open, says so and exits; and a file an older copy wrote is rebuilt at start.
 
@@ -18,7 +18,7 @@ import { ROOT, startIndex } from '../src/index.ts'
 import { SEED_FILE } from '../src/seed.ts'
 import { FILE, openStore, SHAPE } from '../src/store.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { MARKETS, at, cleanup, index, listsDir, placeFile, verifier, post, profile, publishProfile, reportsProofOf, startHost, tmp, trustProofOf } from './world.ts'
+import { MARKETS, at, cleanup, handshake, index, listsDir, placeFile, verifier, post, profile, publishProfile, reportsProofOf, startHost, tmp, trustProofOf } from './world.ts'
 
 /** A child process's exit code once its output is all read, or 'still running' once `ms` pass, when it is killed. */
 function exitOf(child: ReturnType<typeof spawn>, ms: number): Promise<number | null | 'still running'> {
@@ -43,7 +43,7 @@ test('a review between two checked profiles, read from a host, counted once its 
   for (const p of [tutor, student, people]) await publishProfile(host.url, p)
   const offer = `${tutor.key.address}/listing/maths`
   await post(host.url, [at(tutor, 'listing/maths', { description: 'Maths for secondary school, online.', subjects: ['maths'], levels: ['secondary'], mode: ['online'], price: { amount: '25', currency: 'USD', per: 'hour' } })])
-  await post(host.url, [at(student, 'review/maths', { subject: tutor.key.address, score: '8.5', text: 'Patient and clear.', listing: offer })])
+  await post(host.url, [at(student, 'review/maths', { subject: tutor.key.address, score: '8.5', text: 'Patient and clear.', listing: offer, handshake: handshake(student, tutor) })])
 
   const keys = [{ key: by.key, verifier: by.name, label: 'face check', confidence: 0.75 }]
   // On its own schedule, a pass every second, as main.ts runs one every READ_SECONDS; the trust
@@ -95,7 +95,9 @@ test('a review between two checked profiles, read from a host, counted once its 
   const first = i.store.db.prepare('select first from seen where profile = ?').get(tutor.key.address)!.first
   await i.close()
 
-  // rebuild: drops what the hosts give back, keeps when each proof was first seen and every signing.
+  // rebuild: drops what the hosts give back, keeps when each proof was first seen, every signing,
+  // and what it remembers: the student's last voice, and its review as written while its proof was
+  // fresh.
   const store = openStore(i.dataDir)
   store.drop()
   assert.equal(store.db.prepare('select count(*) n from entries').get()!.n, 0)
@@ -104,6 +106,8 @@ test('a review between two checked profiles, read from a host, counted once its 
   assert.equal(again.address, i.address)
   await again.pass()
   assert.equal(again.store.db.prepare('select first from seen where profile = ?').get(tutor.key.address)!.first, first)
+  assert.deepEqual({ ...again.store.db.prepare('select voice from voices where profile = ?').get(student.key.address) }, { voice: 40 })
+  assert.equal(again.store.db.prepare('select count(*) n from fresh where address = ?').get(`${student.key.address}/review/maths`)!.n, 1)
   assert.deepEqual({ ...again.store.db.prepare('select value, count, badge from shown where profile = ?').get(tutor.key.address) }, { value: 8.5, count: 1, badge: 75 })
   assert.deepEqual({ ...again.store.db.prepare("select root, time from signed where list = 'trust' order by time desc limit 1").get() }, { root, time }, 'the same leaves: the same signing')
   await again.close()

@@ -6,18 +6,19 @@
 //
 //   badge      b = 1 - prod(1 - c), over the keys a profile's verifications count for (filter.ts):
 //              the chance at least one of its checks holds
-//   trust      t = good / (good + bad), good = 1 + vouches, bad = 1 + w reports, w `reportWeight`:
-//              vouches the sum of the voices vouching for the person, reports what their reports
-//              add up to (pass.ts says from where)
-//   kept       what of their trust a person keeps against their reports: t / ((1 + v) / (2 + v)),
-//              their trust over what it would be with no reports, which is (2 + v) / (2 + v + w r)
-//   Judgment   j = good / (good + bad) over the people a person vouches for whose numbers are known:
-//              good = 1 + the sum of their kept, bad = w times the sum of (1 - kept); 1 with none
+//   trust      t = good / (good + bad), good = 1 + c, bad = 1 + w r, w `reportWeight`: c the sum of
+//              the voices of the people the person is connected to, r what their reports add up
+//              to, from their reports proof (pass.ts)
+//   kept       what of their trust a person keeps against their reports: t / ((1 + c) / (2 + c)),
+//              their trust over what it would be with no reports, which is (2 + c) / (2 + c + w r)
+//   Judgment   j = good / (good + bad) over the people a person is connected to whose numbers are
+//              known: good = 1 + the sum of their kept, bad = w times the sum of (1 - kept); 1 with
+//              none
 //   voice      b t j: what the person's word weighs
-//   ratings    each review weighs its writer's shown voice; a rating is the weighted average, with
+//   ratings    each review weighs its writer's last voice (pass.ts); a rating is the weighted average, with
 //              how many raters; search adds `marketWeight` of the market's average, for order only
 //
-// Settling: voices depend on each other through vouches and Judgment, so `settle` works in rounds
+// Settling: voices depend on each other through connections and Judgment, so `settle` works in rounds
 // from trust 0.5 and Judgment 1, each round reading only the round before, every set in order of
 // address and every sum added in that order. A round moves each value the whole way to its new one
 // until the biggest move stops shrinking, then half as far as before each time it does, and ends
@@ -26,7 +27,7 @@
 // same numbers.
 
 export type Numbers = {
-  /** w: what one report weighs against one vouch, in trust and in Judgment. */
+  /** w: what one report weighs against one connection's voice, in trust and in Judgment. */
   reportWeight: number
   /** How old a reports list's signing a reports proof may name, in days, when it is not the newest. */
   reportsProofDays: number
@@ -34,7 +35,7 @@ export type Numbers = {
   trustProofDays: number
   /** What trust, voice and Judgment are rounded to, 0 to 100, halves up. */
   roundTo: number
-  /** A person is New while their vouches are below this. */
+  /** A person is New while their connections are below this. */
   newUntil: number
   /** A report as a whole number: the reports list counts in 1/reportUnit of a report. */
   reportUnit: number
@@ -60,12 +61,12 @@ export const shown = (x: number, { roundTo }: Pick<Numbers, 'roundTo'>) => {
 /** A sum of reports as the reports list holds it: a whole number of 1/reportUnit, halves up. */
 export const inUnits = (reports: number, { reportUnit }: Pick<Numbers, 'reportUnit'>) => Math.round(Math.round(reports * reportUnit * 1e6) / 1e6)
 
-export const trustOf = (vouches: number, reports: number, { reportWeight }: Pick<Numbers, 'reportWeight'>) => (1 + vouches) / (2 + vouches + reportWeight * reports)
+export const trustOf = (connections: number, reports: number, { reportWeight }: Pick<Numbers, 'reportWeight'>) => (1 + connections) / (2 + connections + reportWeight * reports)
 
-/** t / ((1 + v) / (2 + v)), which is (2 + v) / (2 + v + w r): 1 with no reports, whatever the vouches. */
-export const keptOf = (vouches: number, reports: number, { reportWeight }: Pick<Numbers, 'reportWeight'>) => (2 + vouches) / (2 + vouches + reportWeight * reports)
+/** t / ((1 + c) / (2 + c)), which is (2 + c) / (2 + c + w r): 1 with no reports, whatever the connections. */
+export const keptOf = (connections: number, reports: number, { reportWeight }: Pick<Numbers, 'reportWeight'>) => (2 + connections) / (2 + connections + reportWeight * reports)
 
-/** Judgment, from the kept of each person vouched for whose numbers are known: 1 with none. */
+/** Judgment, from the kept of each person connected to whose numbers are known: 1 with none. */
 export function judgmentOf(kept: number[], { reportWeight }: Pick<Numbers, 'reportWeight'>): number {
   const good = 1 + kept.reduce((a, k) => a + k, 0)
   const bad = reportWeight * kept.reduce((a, k) => a + (1 - k), 0)
@@ -75,8 +76,8 @@ export function judgmentOf(kept: number[], { reportWeight }: Pick<Numbers, 'repo
 export const voiceOf = (badge: number, trust: number, judgment: number) => badge * trust * judgment
 
 /**
- * Each counted report's weight, in the order given: its writer's shown voice, from 0 to 1, shared
- * equally among the counted reports that writer wrote. A writer with no shown voice gives 0.
+ * Each counted report's weight, in the order given: its writer's voice, from 0 to 1, shared equally
+ * among the counted reports that writer wrote. A writer with no voice gives 0.
  */
 export function sharesOf(reports: Array<{ writer: string }>, voice: (writer: string) => number): number[] {
   const written = new Map<string, number>()
@@ -84,14 +85,14 @@ export function sharesOf(reports: Array<{ writer: string }>, voice: (writer: str
   return reports.map((r) => voice(r.writer) / written.get(r.writer)!)
 }
 
-/** A person with a counted reports proof: their badge, what their reports add up to, and the addresses of the people who vouch for them and whom they vouch for. */
-export type Person = { address: string; badge: number; reports: number; vouchedBy: string[]; vouchedFor: string[] }
+/** A person with a counted reports proof: their badge, what their reports add up to, and the addresses of the people they are connected to. */
+export type Person = { address: string; badge: number; reports: number; connected: string[] }
 export type Settled = {
   trust: number
   judgment: number
   voice: number
-  /** The sum of the voices vouching for them. */
-  vouches: number
+  /** The sum of the voices of the people they are connected to. */
+  connections: number
   kept: number
   isNew: boolean
 }
@@ -99,16 +100,16 @@ export type Settled = {
 const byAddress = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
 /**
- * Every person's numbers, settled. A vouch from or for anyone not among `people` is left out: their
- * voice is 0, and their numbers are not known.
+ * Every person's numbers, settled. A connection with anyone not among `people` is left out: their
+ * voice is 0, and their numbers are not known. A connection holds both ways, so each person's
+ * `connected` names the other.
  */
 export function settle(people: Person[], numbers: Numbers): { settled: Map<string, Settled>; rounds: number } {
   const sorted = [...people].sort((a, b) => byAddress(a.address, b.address))
   const known = new Set(sorted.map((p) => p.address))
   const each = sorted.map((p) => ({
     ...p,
-    vouchedBy: [...new Set(p.vouchedBy)].filter((a) => known.has(a) && a !== p.address).sort(byAddress),
-    vouchedFor: [...new Set(p.vouchedFor)].filter((a) => known.has(a) && a !== p.address).sort(byAddress),
+    connected: [...new Set(p.connected)].filter((a) => known.has(a) && a !== p.address).sort(byAddress),
   }))
   const badge = new Map(each.map((p) => [p.address, p.badge]))
 
@@ -117,14 +118,14 @@ export function settle(people: Person[], numbers: Numbers): { settled: Map<strin
   /** What every number is, worked out from one round's trust and Judgment. */
   const from = (t: Map<string, number>, j: Map<string, number>) => {
     const voice = (a: string) => voiceOf(badge.get(a)!, t.get(a)!, j.get(a)!)
-    const vouches = new Map(each.map((p) => [p.address, p.vouchedBy.reduce((sum, a) => sum + voice(a), 0)]))
-    const kept = new Map(each.map((p) => [p.address, keptOf(vouches.get(p.address)!, p.reports, numbers)]))
+    const connections = new Map(each.map((p) => [p.address, p.connected.reduce((sum, a) => sum + voice(a), 0)]))
+    const kept = new Map(each.map((p) => [p.address, keptOf(connections.get(p.address)!, p.reports, numbers)]))
     return {
       voice,
-      vouches,
+      connections,
       kept,
-      trust: new Map(each.map((p) => [p.address, trustOf(vouches.get(p.address)!, p.reports, numbers)])),
-      judgment: new Map(each.map((p) => [p.address, judgmentOf(p.vouchedFor.map((a) => kept.get(a)!), numbers)])),
+      trust: new Map(each.map((p) => [p.address, trustOf(connections.get(p.address)!, p.reports, numbers)])),
+      judgment: new Map(each.map((p) => [p.address, judgmentOf(p.connected.map((a) => kept.get(a)!), numbers)])),
     }
   }
 
@@ -151,14 +152,14 @@ export function settle(people: Person[], numbers: Numbers): { settled: Map<strin
   const end = from(trust, judgment)
   const settled = new Map<string, Settled>()
   for (const p of each) {
-    const vouches = end.vouches.get(p.address)!
+    const connections = end.connections.get(p.address)!
     settled.set(p.address, {
       trust: trust.get(p.address)!,
       judgment: judgment.get(p.address)!,
       voice: end.voice(p.address),
-      vouches,
+      connections,
       kept: end.kept.get(p.address)!,
-      isNew: vouches < numbers.newUntil,
+      isNew: connections < numbers.newUntil,
     })
   }
   return { settled, rounds }
@@ -175,7 +176,7 @@ export const searchOrder = (sum: number, weight: number, average: number | null,
 
 /**
  * One market's ratings. A rater's reviews of one profile, one per listing, are one score, their
- * mean, weighed by the rater's shown voice, from 0 to 1, and each review's weight is that split
+ * mean, weighed by the rater's voice, from 0 to 1 (pass.ts: the last its trust proof showed), and each review's weight is that split
  * equally among them. A rater whose voice is 0, a rating of oneself, and one by or of a profile not
  * among `profiles`, count for nothing.
  */

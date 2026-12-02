@@ -2,8 +2,8 @@
 
 Forest is open software for people to offer, pay and review each other through profiles they own. A
 market profile is one person's identity in one market and role, its label, such as `tutoring/tutor`;
-each person also has People, their one profile in no market, label `people`, where people vouch
-for and report each other. A profile's address is its name. This index ranks what is public: it reads
+each person also has People, their one profile in no market, label `people`, where they connect
+with the people they know. A profile's address is its name. This index ranks what is public: it reads
 the hosts it lists, keeps the profiles whose profile entry carries a verification that checks for a
 verifier key it lists (a proof that the person behind the profile holds a stamp from a verifier this
 index counts as checking one real person), works out each person's trust, rates each market
@@ -33,31 +33,33 @@ this index made of each of its proofs.
   with a `from` and a `to` if wanted, or a span, `{ "from", "to" }`, and each may hold hours,
   `start` and an `end` if wanted, as clock times, with their `zone`, a time zone by name. A choice
   is one of its field's values, such as a language by its code, `es`. In this index's JSON, every
-  number is a plain number; in its signed `statement`, a rating, vouches and reports are text.
+  number is a plain number; in its signed `statement`, a rating, connections and reports are text.
 
 ## What each profile shows
 
-Two actions say what one person thinks of another, each from their People profile: a **vouch**,
-"I know this person is real and honest", and a **report**, "this person is fake or a scam"; a market
-profile may report another of its own market too. Of one writer's vouch and report about one
-profile, the later counts. Four numbers come from them, each 0 to 100:
+Two things say what people think of a person: a **connection**, two People profiles that each hold
+one about the other, "we know each other"; and a **report**, "this profile is fake or a scam", from
+a market profile that dealt with it. A review or a report counts only with a **handshake**, two
+taps, one each way between its writer and its subject, each signed by its sender's main key, which
+shows the two dealt; a vouch counts for nothing here. Four numbers come from them, each 0 to 100:
 
 - **Badge:** how sure this index is that the profile is one real person, from the checks its
   verifications count for: 75 with a face check, 99 with a face check and an ID check.
-- **Trust:** what others' vouches and reports make of the person. A newcomer's is 50. Vouches
-  raise it, each by its giver's voice; reports lower it, each weighing three vouches. A report on a
-  People profile counts at once; one on a market profile once the person shows a reports proof
-  made after it.
-- **Judgment:** how well the people this person vouches for kept their trust against their
-  reports. 100 until someone they vouched for is reported.
-- **Voice:** badge times trust times Judgment: what the person's vouches, reports and reviews
+- **Trust:** what the people who know the person, and those who dealt with them, make of them. A
+  newcomer's is 50. Connections raise it, each by the other person's voice; reports lower it, each
+  weighing three connections. A report reaches a person once they show a reports proof made after
+  it, and it counts wherever its subject is, even once that profile drops its verification.
+- **Judgment:** how well the people this person is connected to kept their trust against their
+  reports. 100 until someone they are connected to is reported.
+- **Voice:** badge times trust times Judgment: what the person's connections, reports and reviews
   weigh. A writer's reports share its voice, each its voice divided by how many it wrote.
 
-A person is **New** while their vouches add up to less than 5. Trust, voice and Judgment show to the
-nearest 5. A market profile shows its person's trust, voice and New as its trust proof copied them
-from this index's trust list; with no trust proof this index counts, it is **Outdated**: `trust` is
-null, `voice` 0, and its reviews and reports weigh nothing. A People profile with no reports proof
-this index counts is Outdated too, and has no trust, voice or Judgment.
+A person is **New** while their connections add up to less than 5. Trust, voice and Judgment show
+to the nearest 5. A market profile shows its person's trust, voice and New as its trust proof
+copied them from this index's trust list; with no trust proof this index counts, it is
+**Outdated**: `trust` is null and `voice` 0. What it already wrote still counts, at the last voice
+it showed; what it writes while Outdated waits until it shows a proof again. A People profile with
+no reports proof this index counts is Outdated too, and has no trust, voice or Judgment.
 
 - **Ratings,** `{ "value", "count" }`, on a market profile: `value` is the profile's rating from 1 to
   10, to one decimal, and `count` is how many raters scored it. The rating is the plain weighted
@@ -189,14 +191,14 @@ and `near.name` in the link, so the page never asks for it again.
   are always none. A profile that does not count has badge 0, no rating, trust null and voice 0. A
   profile whose market is no longer in the directory never counts, and its page, and each of its
   listings' pages, says so.
-- `people`, for a counted People profile: `{ "judgment", "vouches", "reports", "vouchedFor" }`,
-  its Judgment (null when Outdated), its vouches' total weight, its reports' total (null when
-  Outdated), and each person it vouches for, `{ "profile", "kept" }`, `kept` how much of their trust
-  they kept against their reports, 0 to 1, null when their numbers are not known.
+- `people`, for a counted People profile: `{ "judgment", "connections", "reports", "connected" }`,
+  its Judgment (null when Outdated), its connections' total weight, its reports' total (null when
+  Outdated), and each person it is connected to, `{ "profile", "kept" }`, `kept` how much of their
+  trust they kept against their reports, 0 to 1, null when their numbers are not known.
 - `statement` and `signature`, for a profile that counts: `statement` is what this index signed,
   canonical JSON of `{ index, profile, badge, ratings: { value, count }, trust, new, voice, time }`
-  for a market profile, `{ index, profile, badge, trust, new, voice, judgment, vouches, reports,
-  time }` for a People profile, a rating's value, vouches and reports as text; `signature` is its
+  for a market profile, `{ index, profile, badge, trust, new, voice, judgment, connections,
+  reports, time }` for a People profile, a rating's value, connections and reports as text; `signature` is its
   EdDSA-Poseidon signature over the statement's UTF-8 bytes, by the key whose address is `index`,
   which the standard's keys check (`checkBytes`).
 - `listings`: each listing, `{ "address", "body", "time", "listed", "url", "photos" }`, with `why`
@@ -207,19 +209,25 @@ and `near.name` in the link, so the page never asks for it again.
 - `reviews`: `received` and `given`, each `{ "reviewer", "address", "body", "time", "counted",
   "why", "weight", "market", "role", "checks" }`. A review's body holds its `subject`, its `score`,
   any `text`, the `listing` it is about, and the fields its market adds. `time` is as for a listing.
+  A review counts only with a `handshake` in its body: two taps, one each way between its writer
+  and its subject, each a message signed by its sender's main key.
   `counted` says whether it counts here; `why`, only when it does not, says why (its writer does not
-  count, it gives no score, it is about another market or its own writer, a later one by the same
-  writer about the same profile and listing counts instead, or its writer's voice is 0). `weight` is
-  how much its score weighs in the rating, its writer's voice from 0 to 1, split equally across that
-  rater's reviews of the profile. `market`, `role` and
+  count, it gives no score, it is about another market or its own writer, it carries no handshake
+  that holds, it waits until its writer shows a fresh trust proof, a later one by the same writer
+  about the same profile and listing counts instead, or its writer's voice is 0). `weight` is how
+  much its score weighs in the rating, its writer's voice from 0 to 1, the last its trust proofs
+  showed, split equally across that rater's reviews of the profile. `market`, `role` and
   `checks` are the other profile's: its writer's on one received, its subject's on one given, as
   this index holds them, `checks` as above; `null`, `null` and `[]` for one with no profile entry
   here.
-- `vouches` and `reports`: `received` and `given`, each `{ "writer", "address", "body", "time",
-  "counted", "why", "weight", "market", "role", "checks" }`. Each body holds its `subject` and any
-  `text`. `time`, `counted`, `why`, `market`, `role` and `checks` as for a review; per writer and
-  profile, the latest vouch or report counts. A vouch's `weight` is its writer's voice, from 0 to 1;
-  a report's, its writer's share of its voice.
+- `reports`, `connections` and `vouches`: `received` and `given`, each `{ "writer", "address",
+  "body", "time", "counted", "why", "weight", "market", "role", "checks" }`. Each body holds its
+  `subject`, and a report's and a vouch's any `text`. `time`, `counted`, `why`, `market`, `role` and
+  `checks` as for a review; per writer and profile, the latest counts. A report counts as a review
+  does, with a handshake and once its writer showed a fresh proof, from a market profile, about any
+  profile but a People one; a report's `weight` is its writer's share of its last voice. A connection
+  counts once both People profiles hold one about each other; its `weight` is its writer's voice. A
+  vouch never counts, and says why.
 - `proofs`: each proof on the profile entry, with what this index made of it, `result` `counts` or
   why not: a verification; a reports proof, on a People profile, with its `total`; a trust proof,
   on a market profile, with the `numbers` it copied, trust, voice and New.
@@ -252,7 +260,7 @@ gives, in the writer's words, and `message`. A listing that is not listed has it
     GET https://index.forest.foundation/about.json
 
 `{ "index", "lists", "credit" }`: this index's address and the lists it reads by, as `/index.json`
-gives them, and the credit for the names of places on these pages, GeoNames'. Its page says what this index is, links to the JSON, this file and the source, and lists
+gives them, and the credit for the names of places on these pages, GeoNames'. Its page says what this index is, links to the JSON, its two lists, what it remembers, this file and the source, and lists
 what it reads, its address and the credit.
 
 ## The two lists
@@ -265,17 +273,29 @@ list itself and proves from it on their device, and this index never learns whic
 person's: `{ "index", "root", "time", "signature", "proofDays", "readSeconds", "leaves" }`, the root
 as 32 bytes in hex, signed with its time. The reports list adds `labels`, every label a reports proof on it must walk, each
 once: every label the markets have had, but `people`. Its leaves are `{ "profile", "reports" }`,
-each counted market profile with counted reports, what they weigh in hundredths of a report. The
+each address with counted reports, whether or not its profile counts here, what they weigh in
+hundredths of a report. The
 trust list's are `{ "profile", "trust", "voice", "new" }`, each person with numbers, `new` 1 or 0,
 the three numbers a trust proof copies, in that order. A proof counts here against a list's newest
 signing, or one this index made within that list's `proofDays` days. `readSeconds` is the seconds
 between the end of one pass, when this index reads the hosts, and the start of the next. 404 before
 the first signing.
 
+## What it remembers
+
+    GET https://index.forest.foundation/v1/remembered
+
+`{ "index", "voices", "fresh" }`, whole, so anyone can copy it and work this index's numbers out
+again. `voices` is each market profile's last voice its trust proofs showed, `{ "profile", "voice",
+"time" }`, 0 to 100, `time` the trust list's signing it was copied from: what that profile's reviews
+and reports weigh, even once its trust proof ages out. `fresh` is each version of a review or a
+report this index read while its writer showed a fresh trust proof, `{ "entry", "address", "time" }`,
+`entry` its entry's id and `time` when: only such a version counts.
+
 ## To act
 
 This index only reads. To message a profile, a person follows a `message` link to their app, or uses
-the `contact` a listing gives. To post, review, vouch, report or message, the person's app signs
+the `contact` a listing gives. To post, review, report, connect or message, the person's app signs
 with the profile's main key, or whoever holds an access key the profile entry lists signs with that
 key, within what the profile entry says it `can` do, and writes to the profile's hosts. An AI acts
 for the person with an access key their app hands it.

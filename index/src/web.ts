@@ -79,6 +79,16 @@ export function web(reads: Omit<Context, 'base'>, base: string, root: string): W
       return json({ index: ctx.self, root, time, signature, ...(list === 'reports' && { labels }), proofDays, readSeconds: ctx.readSeconds, leaves })
     }
 
+    // What this index remembers, whole, so anyone can copy it and work every pass out again: each
+    // market profile's last voice it showed, 0 to 100, with the time of the trust list's signing it
+    // was copied from; and each version of a review or a report, by its entry's id, read while its
+    // writer's proof was fresh, with when.
+    if (path === '/v1/remembered') {
+      const voices = ctx.store.db.prepare('select profile, voice, time from voices order by profile').all()
+      const fresh = ctx.store.db.prepare('select entry, address, time from fresh order by address, entry').all()
+      return json({ index: ctx.self, voices, fresh })
+    }
+
     const twin = path === '/index.json' || (path.endsWith('.json') && path !== '/.json')
     const bare = path === '/index.json' ? '/' : twin ? path.slice(0, -'.json'.length) : path
     const [first, ...rest] = bare.split('/').slice(1).map((s) => decodeURIComponent(s))

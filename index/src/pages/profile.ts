@@ -1,20 +1,21 @@
 // `/profiles/<address>`: a profile this index holds a profile entry for, a market profile or a
 // People profile. Its profile entry; each proof on it with what this index made of it; the checks
 // it counts for; what it shows (its badge, ratings, trust, New and voice; a People profile's
-// Judgment, with the people it vouches for, vouches and reports too) and the statement that signs
-// it; its listings, listed or not and why, each with its page and its photos; the reviews, vouches
-// and reports it received and gave, each with whether it counts and why not, and its weight, and
-// each with the other profile's market, role and checks, its writer's or its subject's; each
-// listing, review, vouch and report with its entry's own time; and where to message it.
+// Judgment, with the people it is connected to, connections and reports too) and the statement
+// that signs it; its listings, listed or not and why, each with its page and its photos; the
+// reviews, reports, connections and vouches it received and gave, each with whether it counts and
+// why not, and its weight, and each with the other profile's market, role and checks, its writer's
+// or its subject's; each listing, review, report, connection and vouch with its entry's own time;
+// and where to message it.
 //
 // A market profile's page is drawn for a buyer, as the app would show it: its animal, big, on its
 // market's color, its name and badges, its rating and how many reviews count, its trust, and the
 // button to message it; then a fold saying what its numbers mean, with its own; its listings, as its
 // market shows them (a grid or a list, common.ts, layoutOf), and the reviews it received, each with
 // its writer's animal and short name; and one fold with everything else this index read. A People
-// profile's draws its trust in place of a rating, then who vouches for it and whom it vouches for in
-// place of listings and reviews. A profile whose market has left the directory says so. On a laptop,
-// the head and the folds on the left, the lists on the right.
+// profile's draws its trust in place of a rating, then the people it is connected to in place of
+// listings and reviews. A profile whose market has left the directory says so. On a laptop, the
+// head and the folds on the left, the lists on the right.
 
 import { type Check, labelOf } from '../filter.ts'
 import { halvesOf, labelIn } from '../label.ts'
@@ -38,7 +39,7 @@ export type ReviewEntry = {
   why?: string
   weight: number
 } & Other
-/** A vouch or a report: a vouch's weight is its writer's voice, from 0 to 1, a report's its writer's share of its shown voice; 0 for one that does not count. */
+/** A report, a connection or a vouch: a report's weight is its writer's share of the last voice it showed, a connection's its writer's voice, from 0 to 1; 0 for one that does not count, every vouch among them. */
 export type SaidEntry = { writer: string; address: string; body: { [key: string]: unknown }; time: number; counted: boolean; why?: string; weight: number } & Other
 type Both<T> = { received: T[]; given: T[] }
 export type ProfilePage = {
@@ -51,12 +52,13 @@ export type ProfilePage = {
   /** Each listing with its entry's time, its page and its photos; a deleted one with its last body and that body's time. */
   listings: Array<Listing & { time: number; listed: boolean; why?: string }>
   reviews: Both<ReviewEntry>
-  vouches: Both<SaidEntry>
   reports: Both<SaidEntry>
+  connections: Both<SaidEntry>
+  vouches: Both<SaidEntry>
   proofs: Array<{ circuit: unknown; result: string; [key: string]: unknown }>
 } & Shown & {
-  /** A counted People profile's own numbers: Judgment, vouches' total weight and reports' total, and each person it vouches for with how much of their trust they kept against their reports, from 0 to 1, null when their numbers are not known. */
-  people?: PeopleNumbers & { vouchedFor: Array<{ profile: string; kept: number | null }> }
+  /** A counted People profile's own numbers: Judgment, connections' total weight and reports' total, and each person it is connected to with how much of their trust they kept against their reports, from 0 to 1, null when their numbers are not known. */
+  people?: PeopleNumbers & { connected: Array<{ profile: string; kept: number | null }> }
   statement?: string
   signature?: string
   /** Where to message it: one link per app this index lists. */
@@ -143,9 +145,9 @@ export const profile: Page<ProfilePage> = {
     const host = firstHost(entryBody)
     const labelled = labelOf(found, markets)
     const { people, ...shown } = shownFor(store, found.address)
-    const vouchedFor = () =>
+    const connected = () =>
       store.db
-        .prepare('select v.subject as profile, p.kept from vouches v left join people p on p.profile = v.subject where v.writer = ? and v.counted = 1 order by v.subject')
+        .prepare('select c.subject as profile, p.kept from connections c left join people p on p.profile = c.subject where c.writer = ? and c.counted = 1 order by c.subject')
         .all(found.address) as Array<{ profile: string; kept: number | null }>
     return {
       index: self,
@@ -154,14 +156,15 @@ export const profile: Page<ProfilePage> = {
       profile: entryBody,
       checks: parse(found.checks),
       ...shown,
-      ...(people && { people: { ...people, vouchedFor: vouchedFor() } }),
+      ...(people && { people: { ...people, connected: connected() } }),
       listings: listings.map((l) => {
         const { address, body, url, photos } = listingOf(base, l.address, parse(l.body), host)
         return { address, body, time: l.time, listed: l.listed === 1, ...(l.why !== null && !l.listed && { why: l.why }), url, photos }
       }),
       reviews: { received: reviews('subject', 'reviewer'), given: reviews('reviewer', 'subject') },
-      vouches: saidIn('vouches'),
       reports: saidIn('reports'),
+      connections: saidIn('connections'),
+      vouches: saidIn('vouches'),
       proofs: parse(found.proofs),
       message: messageOf(lists.apps, found.address),
     }
@@ -182,10 +185,8 @@ export const profile: Page<ProfilePage> = {
       html`<a class="li" href="${urls(base).profile(address)}">${animalHtml(site, address, null, null, 'xs')}<span class="grow">${short(address)}</span><span class="s">${after}</span></a>`
     const rated = isPeople ? trustHtml(o) : html`${ratedHtml(o, counted)}${o.checks.length ? html` <span class="s">·</span> ${trustHtml(o)}` : ''}`
     const lists = isPeople
-      ? html`<h2>Vouches</h2>
-${o.vouches.received.some((v) => v.counted) ? html`<div class="box">${o.vouches.received.filter((v) => v.counted).map((v) => who(v.writer, `voice ${v.weight.toFixed(2)}`))}</div>` : html`<p class="s">None yet.</p>`}
-<h2>Vouches for</h2>
-${o.people?.vouchedFor.length ? html`<div class="box">${o.people.vouchedFor.map((v) => who(v.profile, v.kept === null ? 'numbers not known' : `kept ${v.kept.toFixed(2)}`))}</div>` : html`<p class="s">No one yet.</p>`}`
+      ? html`<h2>Connections</h2>
+${o.people?.connected.length ? html`<div class="box">${o.people.connected.map((c) => who(c.profile, c.kept === null ? 'numbers not known' : `voice ${(o.connections.received.find((r) => r.writer === c.profile && r.counted)?.weight ?? 0).toFixed(2)}, kept ${c.kept.toFixed(2)}`))}</div>` : html`<p class="s">No one yet.</p>`}`
       : html`<h2>${word ? inWords(word) : 'Listings'}</h2>
 ${listings.length ? resultsHtml(site, listings, { layout: layoutOf(site, market) }) : html`<p class="s">None yet.</p>`}
 <h2 id="reviews">Reviews</h2>
@@ -201,10 +202,10 @@ ${numbersHtml(o, isPeople)}
 ${listOf(o.reviews.received, (r) => reviewLine(r, r.reviewer, base))}
 <h3>Reviews given</h3>
 ${listOf(o.reviews.given, (r) => reviewLine(r, subjectOf(r), base))}
-<h3>Vouches and reports received</h3>
-${listOf([...o.vouches.received.map((r) => saidLine('vouch', r, r.writer, base)), ...o.reports.received.map((r) => saidLine('report', r, r.writer, base))], (x) => x)}
-<h3>Vouches and reports given</h3>
-${listOf([...o.vouches.given.map((r) => saidLine('vouch', r, subjectOf(r), base)), ...o.reports.given.map((r) => saidLine('report', r, subjectOf(r), base))], (x) => x)}
+<h3>Reports, connections and vouches received</h3>
+${listOf([...o.reports.received.map((r) => saidLine('report', r, r.writer, base)), ...o.connections.received.map((r) => saidLine('connection', r, r.writer, base)), ...o.vouches.received.map((r) => saidLine('vouch', r, r.writer, base))], (x) => x)}
+<h3>Reports, connections and vouches given</h3>
+${listOf([...o.reports.given.map((r) => saidLine('report', r, subjectOf(r), base)), ...o.connections.given.map((r) => saidLine('connection', r, subjectOf(r), base)), ...o.vouches.given.map((r) => saidLine('vouch', r, subjectOf(r), base))], (x) => x)}
 <h3>Proofs</h3>
 ${listOf(o.proofs, (p) => html`<section><p>${proofWords(p)}: ${p.result}.</p></section>`)}
 <h3>Signed statement</h3>
