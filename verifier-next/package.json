@@ -1,0 +1,33 @@
+{
+  "name": "@forest/verifier-next",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The Forest Foundation's verifier on the new standard, built beside the running one: it checks with Didit that a person is one real person and signs them a verifier's signature for their number at it. A face check gives a signature from its face key; an ID check, whose $5 is held through Stripe and taken only for a new signature, gives one from its ID key on the photo way, and one from its strong key on the strong way, where the person's government confirms them too. All three checks run in one Didit application, and every session of a number carries its keyed hash as one Didit user. Each signature's facts are the standard's facts list, carried beside it for the person. It keeps which session gave which number, the signatures it signed, which it hands back by number, and of who the person is only a scrambled copy of each ID signature's name and birth date and of each number on its document, so no other number gets an ID signature for them. With each new signature it signs a sponsor's ticket for the host credits the person's app buys.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/main.ts",
+    "sandbox": "node --disable-warning=ExperimentalWarning scripts/sandbox.ts",
+    "fetch": "node --disable-warning=ExperimentalWarning scripts/fetch.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-force-exit test/verifier.test.ts test/facts.test.ts test/fingerprint.test.ts test/didit.test.ts test/face.test.ts test/gift.test.ts test/stripe.test.ts test/fetch.test.ts test/readme.test.ts test/ways.test.ts test/secret.test.ts",
+    "check": "tsc --noEmit",
+    "strong-graph": "node --disable-warning=ExperimentalWarning scripts/strong-graph.ts"
+  },
+  "dependencies": {
+    "@foundationforest/hosts": "file:../standard-next/hosts",
+    "@foundationforest/keys": "file:../standard-next/keys",
+    "@foundationforest/verifiers": "file:../standard-next/verifiers",
+    "@scure/base": "2.4.0",
+    "jpeg-js": "0.4.4",
+    "onnxruntime-web": "1.30.0",
+    "pngjs": "7.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.2",
+    "@types/pngjs": "6.0.5",
+    "typescript": "5.9.3"
+  }
+}

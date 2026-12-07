@@ -1,13 +1,16 @@
 # Every service's checks, and the end-to-end test's, from a clean install, on every pull request and
 # every push to main, and in each run of markets.yml, against the commit that moves MARKETS. Each job
-# but markets first fetches the standard and the markets at their pins and builds the standard
-# (standard.sh), then installs what it uses.
+# but markets first fetches the standard and the markets at their pins and builds the standard, at
+# STANDARD and at STANDARD_NEXT (standard.sh), then installs what it uses.
 #
 #   verifier     its type-check (the stand-in Didit for tests included) and its tests: verifications
 #                made from its stamps and checked against its published keys, the facts vectors, the
 #                face embedding's on the real models and portraits its `npm run fetch` checks by
 #                SHA-256, and its gifts' tickets taken by the host's own seller, bought with
 #                the host's credits client
+#   verifier-next  the same for the verifier on the new standard (STANDARD_NEXT, standard-next/), built
+#                beside the running one: its verification proofs made from its signatures, its three
+#                recipes' stand-ins, and its strong recipe's graph from ways.json
 #   index        its type-check and its tests, on loopback: this repo's host (its host API), its place
 #                file built from its tests' small world in GeoNames' formats, real verifications,
 #                reports proofs and trust proofs from the circuits' committed proving files, and the
@@ -78,6 +81,30 @@ jobs:
         run: npm run check
       - name: Test
         working-directory: verifier
+        run: |
+          npm test | tee "$RUNNER_TEMP/tap"
+          grep -qx '# skipped 0' "$RUNNER_TEMP/tap"
+
+  verifier-next:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install
+        run: |
+          ./standard.sh
+          (cd host && npm ci --no-audit --no-fund)
+          (cd verifier-next && npm ci --no-audit --no-fund && npm run fetch)
+      - name: Type-check
+        working-directory: verifier-next
+        run: npm run check
+      - name: Test
+        working-directory: verifier-next
         run: |
           npm test | tee "$RUNNER_TEMP/tap"
           grep -qx '# skipped 0' "$RUNNER_TEMP/tap"
