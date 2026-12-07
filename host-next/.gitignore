@@ -1,0 +1,4 @@
+# What it keeps when run by hand (DATA_DIR=./data)
+data/
+*.sqlite
+*.sqlite-journal

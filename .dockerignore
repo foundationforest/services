@@ -8,6 +8,7 @@ markets/
 **/node_modules
 e2e/
 host/data
+host-next/data
 index/data
 index/places.sqlite*
 mcp/data

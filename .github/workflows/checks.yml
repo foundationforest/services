@@ -19,6 +19,9 @@
 #                against the whole host, the host API's own tests and its storage's, its credits',
 #                its credits client's alone against Cloudflare's own Privacy Pass issuer, and its
 #                morning email's, against a stand-in Resend
+#   host-next    its type-check and its tests: the standard's host check twice with one seed, files on
+#                disk and in a stand-in S3; what it keeps across a restart and what it drops, checked
+#                against the standard's own test host; its files' steps; its README's numbers
 #   e2e          the end-to-end test's type-check, which reads the verifier's, host's, index's and
 #                the MCP server's code it starts, and the MCP server's reference app and test client
 #                it acts through
@@ -152,6 +155,29 @@ jobs:
         run: npm run check
       - name: Test
         working-directory: host
+        run: |
+          npm test | tee "$RUNNER_TEMP/tap"
+          grep -qx '# skipped 0' "$RUNNER_TEMP/tap"
+
+  host-next:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install
+        run: |
+          ./standard.sh
+          (cd host-next && npm ci --no-audit --no-fund)
+      - name: Type-check
+        working-directory: host-next
+        run: npm run check
+      - name: Test
+        working-directory: host-next
         run: |
           npm test | tee "$RUNNER_TEMP/tap"
           grep -qx '# skipped 0' "$RUNNER_TEMP/tap"

@@ -74,6 +74,11 @@ Plain words, no em-dashes.
 - Whoever makes a token is "the dollar's maker", never its issuer.
 - A folder is a profile's entries on a host, signed by its main key or an access key its profile
   entry lists. A folder of code is a directory.
+- `host-next/`, the host on the new standard (`STANDARD_NEXT`), uses the new standard's words too:
+  a folder is at its folder id, and its profile entry lists its access keys with their rights
+  (`read`, `write`, `read-conversations`, `write-conversations`) and its knock key; a conversation is
+  at its address, its items a start and messages; a knock is left for a folder under its knock id,
+  and a flag raised on it. It has no inbox. The old words stay for the services still on `STANDARD`.
 - The seed is only a person's: the secret on their device. A service's own is its secret.
 - The foundation runs every service here, never Soil; the app is the Forest app. In prose it is the
   Forest Foundation; its registered name, the Open Forest Foundation, is only in legal text: the
@@ -91,6 +96,10 @@ Plain words, no em-dashes.
 ## How to work in this repo
 
 - Work in plan mode. One task per session.
+- A task is not only a list to carry out: question its requirements, and look for gaps, mistakes
+  and simpler ways to the same result. When a finding changes a decision the task states, stop
+  before building on it and report what you found; one that stays inside a decision, make, and list
+  in your report.
 - One branch per piece. When a change spans pieces, each piece's branch goes into one integration
   branch, which goes into `main` once every piece is in. Open a pull request; never push to `main`.
 - A pull request's title says what changed, in plain words, readable on its own: no session codes
