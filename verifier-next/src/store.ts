@@ -29,11 +29,13 @@
 //                  row, a day after the session opened
 //   face_tries     for each number a face session of which Didit finished without giving it a
 //                  signature: how many such sessions, so it opens no face session after FACE_TRIES
-//   gifts          each number given its face signature's gift (gift.ts), with a hash of the buy it
-//                  was given for, so a person gets one, and the same buy asked again gets the same
-//                  ticket
+//   gifts          each number given its face signature's gift (gift.ts), so a person gets one; with
+//                  a hash of the buy it was given for and when its session was first signed, so the
+//                  same buy asked again gets the same ticket, only for that session's hour: then both
+//                  go (`forget`), as the host could make the same hash from what it sees
 //   id_gifts       the same for an ID check's gift, one a session: the SHA-256 of the session's id,
-//                  so each new ID or strong signature gets one
+//                  so each new ID or strong signature gets one; the row goes after the session's hour,
+//                  when the session gives nothing more
 //   payments       each payment (stripe.ts) that opened an ID session: the SHA-256 of its Checkout
 //                  Session's id, how many sessions it opened, whether it is used up (`used`: it gave
 //                  signatures, or its hold was cancelled), and when it opened its first, so it opens at
@@ -41,8 +43,9 @@
 //   country_tries  for each payment and each country ways.json limits (its `tries`): how many strong
 //                  sessions of that country it opened; it goes with the payment
 //   fingerprints   for each ID check signed, its scrambled copies (fingerprint.ts): each value and its
-//                  kind, `name` (who) or `number` (which document), and for a `number` copy the key it
-//                  was signed under (`id` or `strong`), beside its number's keyed hash, the
+//                  kind, `name` (who), `number` (which document) or `personal` (the mark of a national
+//                  number), and for a `number` copy the key it was signed under (`id` or `strong`),
+//                  beside its number's keyed hash, the
 //                  `vendor_data` its Didit user is under, so no other number gets an ID check for the
 //                  same person or the same document, and one document is new under each key once; one
 //                  row for the same value twice; it goes with the number's `faces` row, five years
@@ -56,7 +59,7 @@
 //                  after the ask, and when it ran, so the app can say so; it goes 90 days after it ran
 //
 // Nothing else: no face, no embedding, no name, no birth date, no document, none of the list beside a
-// signature, of a gift only a hash of its buy, and of a payment nothing of who paid or with what, no
+// signature, of a gift only a hash of its buy for its session's hour, and of a payment nothing of who paid or with what, no
 // amount, and nothing beside a number. A session id is kept as its hash; in clear only in
 // `to_delete`, `opened` and `refused`, with a time in the first two, for a day at most, so then the
 // file names no Didit session. A payment sits beside the sessions it opened only there, and only until
@@ -134,8 +137,10 @@ export class Store {
   readonly #signaturesOf: StatementSync
   readonly #numbers: StatementSync
   readonly #dropSignature: StatementSync
-  /** Each gift: give one, and the buy one was given for. */
+  /** Each gift: give one, and the buy one was given for and when its session was first signed. */
   readonly #gifts: Record<'face' | 'id', { give: StatementSync; given: StatementSync }>
+  readonly #forgetFaceBuys: StatementSync
+  readonly #forgetIdGifts: StatementSync
   readonly #signedAt: StatementSync
   readonly #addToDelete: StatementSync
   readonly #due: StatementSync
@@ -199,8 +204,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS opened (session_id TEXT PRIMARY KEY, kind TEXT NOT NULL, opened_at INTEGER NOT NULL, payment BLOB, try INTEGER, country TEXT, document_type TEXT) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS refused (session_id TEXT PRIMARY KEY, code TEXT NOT NULL, owner BLOB NOT NULL, gone INTEGER NOT NULL) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS face_tries (number BLOB PRIMARY KEY, tries INTEGER NOT NULL) WITHOUT ROWID;
-      CREATE TABLE IF NOT EXISTS gifts (number BLOB PRIMARY KEY, buy BLOB NOT NULL) WITHOUT ROWID;
-      CREATE TABLE IF NOT EXISTS id_gifts (session BLOB PRIMARY KEY, buy BLOB NOT NULL) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS gifts (number BLOB PRIMARY KEY, buy BLOB, at INTEGER) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS id_gifts (session BLOB PRIMARY KEY, buy BLOB NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS payments (hash BLOB PRIMARY KEY, tries INTEGER NOT NULL, used INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS country_tries (payment BLOB NOT NULL, country TEXT NOT NULL, tries INTEGER NOT NULL, PRIMARY KEY (payment, country)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS fingerprints (value BLOB NOT NULL, kind TEXT NOT NULL, owner BLOB NOT NULL, key TEXT NOT NULL, PRIMARY KEY (value, owner, key)) WITHOUT ROWID;
@@ -215,10 +220,13 @@ export class Store {
     this.#numbers = this.#db.prepare('SELECT DISTINCT number FROM signatures')
     this.#dropSignature = this.#db.prepare('DELETE FROM signatures WHERE number = ? AND key = ? AND facts = ?')
     const gifts = (table: string, column: string) => ({
-      give: this.#db.prepare(`INSERT OR IGNORE INTO ${table} (${column}, buy) VALUES (?, ?)`),
-      given: this.#db.prepare(`SELECT buy FROM ${table} WHERE ${column} = ?`),
+      give: this.#db.prepare(`INSERT OR IGNORE INTO ${table} (${column}, buy, at) VALUES (?, ?, ?)`),
+      given: this.#db.prepare(`SELECT buy, at FROM ${table} WHERE ${column} = ?`),
     })
     this.#gifts = { face: gifts('gifts', 'number'), id: gifts('id_gifts', 'session') }
+    // After its session's hour, a face gift keeps only its number, and an ID check's nothing.
+    this.#forgetFaceBuys = this.#db.prepare('UPDATE gifts SET buy = NULL, at = NULL WHERE at <= ?')
+    this.#forgetIdGifts = this.#db.prepare('DELETE FROM id_gifts WHERE at <= ?')
     this.#signedAt = this.#db.prepare('SELECT signed_at FROM to_delete WHERE session_id = ?')
     this.#addToDelete = this.#db.prepare('INSERT OR IGNORE INTO to_delete (session_id, kind, signed_at, keep_face) VALUES (?, ?, ?, ?)')
     this.#due = this.#db.prepare('SELECT session_id, kind, keep_face FROM to_delete WHERE signed_at <= ? ORDER BY signed_at')
@@ -320,8 +328,8 @@ export class Store {
    * are the ones the session signed, by key: a face signature is kept only if the number holds none.
    * `vendorData` is the number's keyed hash: when Didit holds no face of it, this session's is kept,
    * till `faceUntil`, five years on, and the copies, which go with it; an ID check's scrambled `copy`
-   * of who it is for is kept beside it, and its `numbers`, the copies of its document, once under
-   * each key it signed. Two requests can both pass every check before this while each waits for
+   * of who it is for is kept beside it, the `mark` of its national number when it shows one, and its
+   * `numbers`, the copies of its document, once under each key it signed. Two requests can both pass every check before this while each waits for
    * Didit; only the first to get here keeps anything, and the second is checked against it. A
    * session sent again within its hour uses no payment.
    */
@@ -337,6 +345,7 @@ export class Store {
     /** Whether the session's signature is new, and carries a gift; unset, it does. */
     gift?: boolean
     copy?: Uint8Array
+    mark?: Uint8Array
     numbers?: Uint8Array[]
     payment?: Uint8Array
   }): Remembered {
@@ -364,6 +373,7 @@ export class Store {
         const keepFace = !again && !this.faceKept(input.vendorData)
         if (keepFace) this.#addFace.run(owner(input.vendorData), input.faceUntil)
         if (input.copy) this.#addFingerprint.run(input.copy, 'name' satisfies Kind, owner(input.vendorData), '')
+        if (input.mark) this.#addFingerprint.run(input.mark, 'personal' satisfies Kind, owner(input.vendorData), '')
         for (const key of ['id', 'strong'] as const) {
           if (input.signatures[key]) for (const copy of input.numbers ?? []) this.#addFingerprint.run(copy, 'number' satisfies Kind, owner(input.vendorData), key)
         }
@@ -393,6 +403,11 @@ export class Store {
   /** The `vendor_data` of each number that holds this copy, of either kind. */
   holders(copy: Uint8Array): string[] {
     return this.#holders.all(copy).map(vendorDataOf)
+  }
+
+  /** Whether the number under this `vendor_data` holds this mark of a national number (fingerprint.ts's `markOf`). */
+  holdsMark(vendorData: string, mark: Uint8Array): boolean {
+    return this.#holdsUnder.get(mark, owner(vendorData), '') !== undefined
   }
 
   /** Whether the number under this `vendor_data` holds one of these `number` copies under this key: its document signed under it. */
@@ -454,11 +469,18 @@ export class Store {
     }
   }
 
-  /** Forgets each deletion that ran at `deletionsBefore` or earlier, and each payment first used at `paymentsBefore` or earlier, with its country tries. */
-  forget(deletionsBefore: number, paymentsBefore: number): void {
+  /**
+   * Forgets each deletion that ran at `deletionsBefore` or earlier; each payment first used at
+   * `paymentsBefore` or earlier, with its country tries; and the buy of each gift whose session was
+   * first signed at `buysBefore` or earlier, its hour over: of a face gift its number stays, of an ID
+   * check's nothing.
+   */
+  forget(deletionsBefore: number, paymentsBefore: number, buysBefore: number): void {
     this.#forgetDeletions.run(deletionsBefore)
     this.#forgetPayments.run(paymentsBefore)
     this.#forgetCountryTries.run()
+    this.#forgetFaceBuys.run(buysBefore)
+    this.#forgetIdGifts.run(buysBefore)
   }
 
   /** Every number that holds a signature, of any key. */
@@ -620,15 +642,21 @@ export class Store {
   }
 
   /**
-   * Marks a gift given for this buy: the face gift once a number (`key`, its 32 bytes), an ID check's
-   * once a session (`key`, its `sessionHash`). `given` the first time, `again` for the same buy,
-   * `other` for another.
+   * Marks a gift given for this buy, asked with `sessionId`: the face gift once a number (`key`, its
+   * 32 bytes), an ID check's once a session (`key`, its `sessionHash`). The buy is kept for the hour
+   * of the session that got the gift, from its first signing: `given` the first time, `again` for the
+   * same buy within that hour, `other` for another; `over` once that hour, or the asking session's,
+   * is over (first signed at `since` or earlier), as the buy is then forgotten. The asking session's
+   * own hour is checked here too, since the sweep may forget a buy while its request waits for Didit.
    */
-  giveGift(kind: 'face' | 'id', key: Uint8Array, buy: Uint8Array): 'given' | 'again' | 'other' {
+  giveGift(kind: 'face' | 'id', key: Uint8Array, buy: Uint8Array, sessionId: string, since: number): 'given' | 'again' | 'other' | 'over' {
     const { give, given } = this.#gifts[kind]
-    if (Number(give.run(key, buy).changes) === 1) return 'given'
-    const kept = given.get(key)?.buy as Uint8Array | undefined
-    return kept && Buffer.from(kept).equals(Buffer.from(buy)) ? 'again' : 'other'
+    const at = this.#signedAt.get(sessionId)?.signed_at as number | undefined
+    if (at === undefined || at <= since) return 'over'
+    if (Number(give.run(key, buy, at).changes) === 1) return 'given'
+    const kept = given.get(key)
+    if (!kept || kept.buy === null || (kept.at as number) <= since) return 'over'
+    return Buffer.from(kept.buy as Uint8Array).equals(Buffer.from(buy)) ? 'again' : 'other'
   }
 
   close(): void {

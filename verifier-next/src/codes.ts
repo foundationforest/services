@@ -32,6 +32,7 @@ export const CODES = [
   // this order (didit.ts's REASONS); and then a session not the verifier's to judge, or one unfinished
   'known_person',
   'known_document',
+  'known_name',
   'different_face',
   'known_face',
   'too_young',

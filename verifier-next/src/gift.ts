@@ -5,7 +5,9 @@
 // The app makes one buy at the host, of exactly the credits the check's gift gives, and keeps what
 // finishes it; it sends the verifier the buy's reference. The verifier's sponsor key signs a ticket for it
 // (ticket.ts): that host, that buy, that many credits. The app collects the buy at the host with the
-// ticket. The verifier sees the buy's reference, never the credits: the host signs them blind. It pays
+// ticket. The verifier sees the buy's reference, never the credits: the host signs them blind, and it
+// keeps a hash of the buy only for the hour of the session the gift came with (store.ts), as the host
+// can make the same hash, and so tie what the buy paid for to a check. It pays
 // nothing and holds no money: the host lists the verifier's sponsor key and counts what its tickets
 // paid for.
 

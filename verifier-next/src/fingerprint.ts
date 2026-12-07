@@ -2,8 +2,8 @@
 // document once across numbers (server.ts's `signId`). The table and its key keep the old name,
 // `fingerprint`.
 //
-// Two kinds, each a label inside the scramble and the table's `kind` beside it, so one kind never
-// matches the other:
+// Three kinds, each a label inside the scramble and the table's `kind` beside it, so one kind never
+// matches another:
 //
 //   name     who: the first given name, the first family name and the birth date, cleaned; one copy
 //            an ID check. Two IDs of one person match when their three details do, whatever their
@@ -11,6 +11,12 @@
 //   number   which document: its issuing country and one of its numbers, as Didit read them; one
 //            copy each for its document number and its personal number, when it has one. One
 //            document always gives the same copies, so a document checked again matches itself.
+//   personal the mark that a number's ID showed a national number (Didit's `personal_number`): the
+//            ID's country and type, with that number's keyed hash, so the marks of two people of one
+//            country never look alike. It tells a namesake from a person who deleted their face: two
+//            IDs of one country and one type that show different national numbers are two people
+//            (server.ts's `seenBefore`). The type too, as an ID card and a passport of one country do
+//            not always put the same number in that field. The number itself has its `number` copy.
 //
 // Each is one value, scrambled by scrypt (RFC 7914), a scramble made slow on purpose, with the key the
 // verifier's secret derives under `fingerprint` (secret.ts) as its salt: keyed, one-way, and the same
@@ -39,7 +45,7 @@ import { scrypt } from 'node:crypto'
 import { type Decision, yearsOld } from './didit.ts'
 
 /** The kinds of copy: the label inside the scramble, and the table's `kind`. */
-export type Kind = 'name' | 'number'
+export type Kind = 'name' | 'number' | 'personal'
 
 /** Who an ID check is for, as the copy takes it: the first given name and the first family name, cleaned, either empty, and the birth date. */
 export type Person = { firstName: string; lastName: string; birth: string }
@@ -82,6 +88,19 @@ export function scrambled(key: Uint8Array, kind: Kind, details: string[]): Promi
 
 /** The person's copy. */
 export const copyOf = (key: Uint8Array, person: Person) => scrambled(key, 'name', [person.firstName, person.lastName, person.birth])
+
+/** What a national number's mark is of: the ID's issuing country and type, as Didit read them, trimmed. */
+export type National = { country: string; type: string }
+
+/** The ID's country and type when it shows a national number, its `personal_number`; null when Didit read no personal number, country or type. */
+export function nationalOf(decision: Decision): National | null {
+  const document = decision.document ?? {}
+  const [personal, country, type] = [document.personal_number, document.issuing_state, document.document_type].map((value) => (value ?? '').trim())
+  return personal && country && type ? { country, type } : null
+}
+
+/** The mark that the number under `vendorData` holds a national number on an ID of this country and type. */
+export const markOf = (key: Uint8Array, vendorData: string, national: National) => scrambled(key, 'personal', [vendorData, national.country, national.type])
 
 /** The document numbers the `number` copies are of, by Didit's names. */
 export const NUMBERS = ['document_number', 'personal_number'] as const
