@@ -1,0 +1,2578 @@
+// The verifier end to end, in one process: a stand-in Didit, an embedder that knows people by name, a
+// real SQLite file, real HTTP, and signatures checked the way the standard checks them, a verification
+// proof made and checked against the key `GET /` publishes. One test runs the stand-in Didit
+// (test/fake-didit.ts) itself, with the stand-in embedding.
+//
+//   npm test
+
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { generateKeyPairSync, hkdfSync, randomBytes, randomUUID } from 'node:crypto'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
+
+import { canonical, parseCanonical } from '@foundationforest/hosts'
+import { proofNumber } from '@foundationforest/keys'
+import {
+  VERIFICATION_PATH,
+  type VerifierSignature,
+  checkFactsProof,
+  checkSignature,
+  checkVerificationProof,
+  factsNumber,
+  factsProof,
+  signPerson,
+  verificationProof,
+  verifierKey,
+} from '@foundationforest/verifiers'
+import { base64urlnopad } from '@scure/base'
+
+import { buy, finish, serviceOf } from '../../host/client/client.ts'
+import * as hostCredits from '../../host/credits/seller.ts'
+
+import { PAYMENT_DONE } from '../src/codes.ts'
+import { DiditClient, DiditUnavailable, type Decision, numberHash } from '../src/didit.ts'
+import { ID_FACTS, PHOTO, RECIPE, faceList, idList, saltsOf } from '../src/facts.ts'
+import { INFO, SEED_FILE, parseSeed, seedFrom } from '../src/seed.ts'
+import { DELETE_AFTER_MS, DELETED_KEPT_MS, FACE_KEPT_MS, HOLDS_EVERY_MS, OPEN_FOR_MS, PAYMENT_KEPT_MS, SAME_FACE, SIGNED_FOR_MS, lockPayment } from '../src/server.ts'
+import { AGREE, CANCEL_RIGHT, CONSENT, DELETION, FACE_CONSENT, readConfig, startVerifier, type Verifier } from '../src/service.ts'
+import { FACE_TRIES, ID_TRIES, Store } from '../src/store.ts'
+import { type Payments, PaymentUnavailable, StripeClient } from '../src/stripe.ts'
+import {
+  FACE_WORKFLOW,
+  FakeApplication,
+  FakeFaceCheck,
+  FakePayments,
+  ID_WORKFLOW,
+  OTHER,
+  PRICE,
+  SAME,
+  STRONG_WORKFLOW,
+  VERIFIER_NAME,
+  aNumber,
+  argentine,
+  assertKept,
+  checkoutOf,
+  doc,
+  faceOf,
+  namedFaces,
+  numberFor,
+  passed,
+  passedId,
+  passedStrong,
+  person,
+  refusedWith,
+  register,
+  secretJson,
+  wallet,
+} from './fakes.ts'
+
+const here = dirname(fileURLToPath(import.meta.url))
+/** A circuit's setup files, committed in the new standard. */
+const setupOf = (circuit: string) => ({
+  wasm: join(here, `../../standard-next/verifiers/proof/${circuit}/setup/${circuit}.wasm`),
+  zkey: join(here, `../../standard-next/verifiers/proof/${circuit}/setup/${circuit}.zkey`),
+})
+const ARTIFACTS = setupOf('verification')
+/** ways.json, as the file says it. */
+const WAYS_FILE = JSON.parse(readFileSync(join(here, '../ways.json'), 'utf8'))
+
+/** What the verifier's secret derives under `text`: HKDF-SHA256, an empty salt, 32 bytes, as seed.ts says, written here again. */
+const derived = (secret: Uint8Array, text: string) => new Uint8Array(hkdfSync('sha256', secret, new Uint8Array(0), text, 32))
+/** The verifier key the secret derives under `text`, as `GET /` names it. */
+const keyFrom = (secret: Uint8Array, text: string) => verifierKey(derived(secret, text)).key
+
+const dirs: string[] = []
+after(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
+})
+
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'forest-verifier-next-'))
+  dirs.push(dir)
+  return dir
+}
+
+/** How an ID session is opened: its way, its country and, when sent, its document type. */
+type Opening = { way?: 'photo' | 'strong'; country?: string; documentType?: string }
+
+type Harness = {
+  verifier: Verifier
+  /** The face recipe's Didit, in the application it shares with the other two. */
+  faces: FakeFaceCheck
+  /** The ID recipe's Didit, the photo way. */
+  ids: FakeFaceCheck
+  /** The strong recipe's Didit, the strong way. */
+  strongs: FakeFaceCheck
+  /** Stripe. */
+  payments: FakePayments
+  /** The payment each ID session was opened with, as the verifier answered it. */
+  paidFor: Map<string, string>
+  /** The ID sessions a payment opened, in order. */
+  sessionsOf(payment: string): string[]
+  dbPath: string
+  logs: string[]
+  post(path: string, body?: unknown, headers?: Record<string, string>): Promise<{ status: number; body: any }>
+  /** A new face session for number `n`, whose check came to `decision`; returns its id. */
+  session(decision: Decision, n: bigint): Promise<string>
+  /** A payment for number `n`, as `POST /id/payment` answers it, paid at Stripe, not yet sent to the verifier's other routes. */
+  paid(n: bigint): Promise<string>
+  /** A payment that opened an ID session, for a number of its own, so the verifier knows it was paid, and gave no signature. */
+  knownPayment(): Promise<string>
+  /**
+   * A new ID session for number `n`, whose check came to `decision`, opened with `payment`, which must
+   * be `n`'s, or a new one; on the strong way when the decision is the strong recipe's, else the photo
+   * way, for its document's country, unless `opening` says otherwise; returns its id.
+   */
+  idSession(decision: Decision, n: bigint, payment?: string, opening?: Opening): Promise<string>
+  /** `POST /id/session`'s body for this payment, on the photo way for GBR unless `opening` says otherwise. */
+  opening(payment: string, opening?: Opening): Record<string, string>
+  /**
+   * Forgets every number's free face tries, by hand, in the file: the tries are their own test, and
+   * the judging tests run many refused face checks on one number.
+   */
+  forgetTries(): void
+  /** Moves the verifier's clock on. */
+  later(ms: number): void
+  /** The verifier's clock. */
+  now(): number
+}
+
+/**
+ * The verifier, with `secret` in its secret's file beside the database when given; with none there,
+ * it makes one. Its ID check is for sale, through a stand-in Stripe (its Price unknown while
+ * `priceDown`), unless `forSale` is false: then through `payments` if given, and otherwise not. It
+ * sends people back to https://app.example unless `env` says otherwise.
+ */
+async function start(options: { env?: Record<string, string | undefined>; secret?: string; dbPath?: string; forSale?: boolean; payments?: Payments; priceDown?: boolean } = {}): Promise<Harness> {
+  const dbPath = options.dbPath ?? join(tempDir(), 'verifier.sqlite')
+  if (options.secret) writeFileSync(join(dirname(dbPath), SEED_FILE), options.secret, { mode: 0o600 })
+  const config = readConfig({
+    VERIFIER_NAME,
+    DIDIT_API_KEY: 'not-used',
+    DIDIT_FACE_WORKFLOW_ID: FACE_WORKFLOW,
+    DIDIT_ID_WORKFLOW_ID: ID_WORKFLOW,
+    DIDIT_STRONG_WORKFLOW_ID: STRONG_WORKFLOW,
+    DATABASE_PATH: dbPath,
+    PORT: '0',
+    APP_ORIGINS: 'https://app.example',
+    ...options.env,
+  })
+  let clock = Date.now()
+  const application = new FakeApplication()
+  const faces = new FakeFaceCheck(application)
+  const ids = new FakeFaceCheck(application)
+  const strongs = new FakeFaceCheck(application)
+  const payments = new FakePayments(() => clock)
+  payments.priceDown = options.priceDown ?? false
+  const paidFor = new Map<string, string>()
+  const logs: string[] = []
+  const verifier = await startVerifier(config, {
+    faceCheck: faces,
+    idCheck: ids,
+    strongCheck: strongs,
+    embedder: namedFaces(),
+    ...(options.forSale !== false ? { payments } : options.payments && { payments: options.payments }),
+    log: (line) => logs.push(line),
+    now: () => clock,
+  })
+  const post = async (path: string, body: unknown = {}, headers: Record<string, string> = {}) => {
+    const res = await fetch(verifier.url + path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    })
+    return { status: res.status, body: await res.json() }
+  }
+  const session = async (decision: Decision, n: bigint) => {
+    const { status, body } = await post('/face/session', { number: n.toString() })
+    assert.equal(status, 201, JSON.stringify(body))
+    faces.set(body.sessionId, decision)
+    return body.sessionId as string
+  }
+  const paid = async (n: bigint) => {
+    const { status, body } = await post('/id/payment', { number: n.toString(), returnUrl: 'https://app.example/paid' })
+    assert.equal(status, 201, JSON.stringify(body))
+    payments.pay(checkoutOf(body.payment))
+    return body.payment as string
+  }
+  const opening = (payment: string, how: Opening = {}) => ({
+    payment,
+    way: how.way ?? 'photo',
+    country: how.country ?? 'GBR',
+    ...(how.documentType !== undefined && { documentType: how.documentType }),
+  })
+  const idSession = async (decision: Decision, n: bigint, payment?: string, how: Opening = {}) => {
+    payment ??= await paid(n)
+    const way = how.way ?? (decision.workflowId === STRONG_WORKFLOW ? 'strong' : 'photo')
+    const { status, body } = await post('/id/session', opening(payment, { ...how, way, country: how.country ?? decision.document?.issuing_state ?? 'GBR' }))
+    assert.equal(status, 201, JSON.stringify(body))
+    ;(way === 'strong' ? strongs : ids).set(body.sessionId, decision)
+    paidFor.set(body.sessionId, payment)
+    return body.sessionId as string
+  }
+  const knownPayment = async () => {
+    const n = await aNumber()
+    const payment = await paid(n)
+    await idSession(passedId('nobody'), n, payment)
+    return payment
+  }
+  const forgetTries = () => {
+    const db = new DatabaseSync(dbPath)
+    db.exec('DELETE FROM face_tries')
+    db.close()
+  }
+  const sessionsOf = (payment: string) => [...paidFor].filter(([, p]) => p === payment).map(([id]) => id)
+  return { verifier, faces, ids, strongs, payments, paidFor, sessionsOf, dbPath, logs, post, session, paid, knownPayment, idSession, opening, forgetTries, later: (ms) => void (clock += ms), now: () => clock }
+}
+
+const faceSignature = (h: Harness, sessionId: string, n: bigint) => h.post('/face/signature', { sessionId, number: n.toString() })
+/** A face session for `n` whose check came to `decision`, asked for its signature. */
+const faceCheck = async (h: Harness, decision: Decision, n: bigint) => faceSignature(h, await h.session(decision, n), n)
+/** An ID check's signatures asked with `payment`, or else the one its session was opened with. */
+const idSignature = (h: Harness, sessionId: string, n: bigint, payment = h.paidFor.get(sessionId)) => h.post('/id/signature', { sessionId, number: n.toString(), payment })
+const about = async (h: Harness) => (await fetch(h.verifier.url + '/')).json()
+/** A signature's own fields: what the verifier keeps of it, and hands back, without its list. */
+const own = ({ key, name, number, facts, signature }: Record<string, unknown>) => ({ key, name, number, facts, signature })
+const signatureBack = (h: Harness, n: bigint) => h.post('/signature', { number: n.toString() })
+/** The keyed hash every session of a number carries, from the verifier's secret. */
+const hashOf = (secret: Uint8Array, n: bigint) => numberHash(derived(secret, 'vendor-data'), n)
+
+/** A face signature for `person`, as an app gets one. */
+async function face(h: Harness, who: string, n: bigint, over: Partial<Decision> = {}) {
+  const sessionId = await h.session(passed(who, over), n)
+  const res = await faceSignature(h, sessionId, n)
+  assert.equal(res.status, 200, JSON.stringify(res.body))
+  return { sessionId, signature: res.body.signature }
+}
+
+/** A verification proof made from `signature` for one profile, and its check, with the key its path names, or another's. */
+async function proofOf(seed: Uint8Array, signature: VerifierSignature, label: string) {
+  const { path, body } = await verificationProof({ seed, signature, label, artifacts: ARTIFACTS })
+  const number = await proofNumber(seed, label)
+  return { path, check: (key = path.slice(VERIFICATION_PATH.length + 1)) => checkVerificationProof({ path: `${VERIFICATION_PATH}/${key}`, body, proofNumber: number, label }) }
+}
+
+test('GET /: the name; for each key, face, ID and strong, its verifier key and the names of its facts; the face check’s consent and deletion texts; the ID check’s sale, price and tries; the strong way’s countries; the recipe, the line the person ticks, and the right to cancel', async () => {
+  const secret = secretJson()
+  const h = await start({ secret: secret.json })
+  try {
+    const res = await fetch(h.verifier.url + '/')
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get('access-control-allow-origin'), '*')
+    const text = await res.text()
+    assert.equal(canonical(parseCanonical(text)), text, 'canonical JSON')
+    // New keys under texts never used: `face-key`, `id-key` and `strong-key`, never the texts the running verifier's keys, or the ones before them, came from.
+    const keys = { face: keyFrom(secret.bytes, 'face-key'), id: keyFrom(secret.bytes, 'id-key'), strong: keyFrom(secret.bytes, 'strong-key') }
+    for (const old of ['face', 'id', 'id-fields', 'face-facts', 'id-facts']) assert.ok(!Object.values(keys).includes(keyFrom(secret.bytes, old)), old)
+    assert.deepEqual(JSON.parse(text), {
+      name: VERIFIER_NAME,
+      face: { key: keys.face, facts: ['model', 'embedding'], consent: FACE_CONSENT, deletion: DELETION },
+      id: { key: keys.id, facts: [...ID_FACTS], forSale: true, testPayments: true, price: PRICE, tries: ID_TRIES, cancelRight: CANCEL_RIGHT },
+      strong: { key: keys.strong, facts: [...ID_FACTS], ways: Object.keys(WAYS_FILE).sort().map((country) => ({ country, ...WAYS_FILE[country] })) },
+      recipe: "the standard's facts list (verifiers/README.md, The facts list): factsNumber of the list beside the signature, under factList",
+      consent: CONSENT,
+      agree: 'I am 18 or older and I agree',
+    })
+    assert.equal(ID_TRIES, 3)
+    // The ID check's consent screen stays where today's app reads it; each check has its own.
+    assert.notEqual(FACE_CONSENT, CONSENT)
+    // What the ID check's consent says of the scrambled copies, word for word.
+    const passage = "To count each person and each ID once, Forest's verifier keeps beside your signature a scrambled copy of your first name, first last name and birth date, and one of each of your ID's numbers with its country. They can't be read back: they can only tell whether a given name and birth date, or a given ID number, match."
+    assert.ok(CONSENT.includes(passage))
+    // In the new standard's words: a signature, never a stamp; and it claims nothing of a changed name.
+    for (const text of [CONSENT, FACE_CONSENT, DELETION]) {
+      assert.equal(/stamp/i.test(text), false)
+      assert.equal(/name change|changed name|new name|changes? (of )?(your )?name/i.test(text), false)
+    }
+    assert.equal(DELETION, "Deleting your face waits 28 days, and you can undo it until then. Then Didit erases your checks, the template of your face and what it keeps with it (after an ID check, your name, birth date and your ID's country). Your signatures stay, and the scrambled copies stay until five years after Didit first kept your face, then are deleted. Until then a new passkey still can't get an ID signature for you, the same as if you had kept it.")
+    assert.equal(AGREE, 'I am 18 or older and I agree')
+    assert.equal(JSON.parse(text).recipe, RECIPE)
+    assert.deepEqual(JSON.parse(text).id.facts.slice(0, 4), ['model', 'embedding', 'address', 'date_of_birth'])
+    assert.equal(JSON.parse(text).id.facts.at(-1), 'confirmed_by', 'how the identity was confirmed, last')
+    assert.deepEqual(h.verifier.keys, keys)
+    assert.equal(new Set(Object.values(keys)).size, 3, 'three keys')
+    assert.equal((await fetch(h.verifier.url + '/', { method: 'POST' })).status, 405)
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('GET /: whether the ID check is for sale, and whether its payments run on a test key, as its Stripe key says, before anyone asks Stripe', async () => {
+  for (const [key, forSale, testPayments] of [
+    [undefined, false, false],
+    ['sk_test_51standin', true, true],
+    ['rk_test_51standin', true, true],
+    ['sk_live_51standin', true, false],
+    ['rk_live_51standin', true, false],
+  ] as const) {
+    // Stripe at an address on this machine that answers nothing, so nothing here reaches Stripe itself.
+    const payments = key && new StripeClient({ secretKey: key, publishableKey: key.includes('_test_') ? 'pk_test_51standin' : 'pk_live_51standin', price: 'price_1standin', baseUrl: 'http://127.0.0.1:9' })
+    const h = await start({ forSale: false, payments })
+    try {
+      const { id } = await about(h)
+      assert.deepEqual({ forSale: id.forSale, testPayments: id.testPayments }, { forSale, testPayments }, key ?? 'no key')
+      assert.equal(id.price, null, 'no price before Stripe has said it')
+    } finally {
+      await h.verifier.close()
+    }
+  }
+})
+
+test('GET /: the price, once Stripe has said it; the verifier starts without it, asks at every sweep, and makes no payment before; the face check never waits for Stripe', async () => {
+  const h = await start({ priceDown: true })
+  try {
+    assert.equal((await about(h)).id.price, null)
+    assert.deepEqual(h.logs, ["verifier: Stripe has not said the ID check's price, asked again at the next sweep (Error)"], 'logged, by its kind')
+    const n = await aNumber()
+    assert.deepEqual(await h.post('/id/payment', { number: n.toString(), returnUrl: 'https://app.example/paid' }), { status: 502, body: { error: 'payment_unavailable' } }, 'no payment before the person can be shown its price')
+    assert.equal(h.payments.returnUrls.size, 0, 'nor a page at Stripe')
+    assert.equal((await face(h, 'alice', n)).signature.key, h.verifier.keys.face, 'the face check, as ever')
+    await h.verifier.sweep()
+    assert.equal(h.logs.length, 2, 'asked again at the sweep, and still unknown')
+
+    // Stripe answers: the next sweep has it, GET / says it, still canonical, and the payment is made.
+    h.payments.priceDown = false
+    await h.verifier.sweep()
+    const text = await (await fetch(h.verifier.url + '/')).text()
+    assert.equal(canonical(parseCanonical(text)), text)
+    assert.deepEqual(JSON.parse(text).id.price, PRICE)
+    assert.equal((await h.post('/id/payment', { number: n.toString(), returnUrl: 'https://app.example/paid' })).status, 201)
+    // Known, it is never asked again.
+    h.payments.priceDown = true
+    await h.verifier.sweep()
+    assert.equal(h.logs.length, 2)
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('a face signature: the standard’s, signed by the face key for the number at the verifier, its facts the facts list of the face model and the embedding, and a verification proof from it holds for that key only', async () => {
+  const secret = secretJson()
+  const h = await start({ secret: secret.json })
+  try {
+    const p = await person()
+    const { sessionId, signature: json } = await face(h, 'alice', p.number)
+    assert.deepEqual(Object.keys(json).sort(), ['factList', 'facts', 'key', 'name', 'number', 'signature'])
+    const published = await about(h)
+    assert.equal(json.number, p.number.toString(), 'the number as decimal text')
+    assert.equal(json.name, VERIFIER_NAME, 'under its name')
+    assert.equal(json.key, published.face.key, 'the face key GET / publishes')
+    assert.ok(checkSignature(json), "the standard's check: the verifier signed it")
+    // The list beside it: the model, and alice's face as base64url text.
+    const list = json.factList
+    assert.deepEqual(list.map(({ name, value }: { name: string; value: string }) => ({ name, value })), [{ name: 'model', value: 'test-model' }, { name: 'embedding', value: base64urlnopad.encode(faceOf('alice')) }])
+    assert.equal(json.facts, factsNumber(list).toString())
+    // Each salt is the session's, derived from the verifier's secret (facts.ts).
+    assert.deepEqual(list, faceList('test-model', faceOf('alice'), saltsOf(derived(secret.bytes, 'fact-salt'), sessionId)))
+    // Exactly what the standard's signPerson makes, field for field.
+    assert.deepEqual(json, signPerson(verifierKey(derived(secret.bytes, 'face-key')), { name: VERIFIER_NAME, number: p.number, facts: factsNumber(list), factList: list }))
+
+    // The signature does what it is for: a verification proof, made with the standard's own code, that holds for its key.
+    const proof = await proofOf(p.seed, json, 'lessons/seller')
+    assert.equal(proof.path, `${VERIFICATION_PATH}/${published.face.key}`)
+    assert.deepEqual(await proof.check(), { key: published.face.key, name: VERIFIER_NAME })
+    assert.equal(await proof.check(published.id.key), null, 'a face signature is no ID signature')
+    assert.equal(await proof.check(published.strong.key), null, 'nor a strong one')
+    assert.deepEqual(h.logs, [], 'nothing is logged')
+
+    // Asked again within its hour, the same session gives the same signature, list and all.
+    assert.deepEqual((await faceSignature(h, sessionId, p.number)).body.signature, json)
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('an ID signature, the photo way: signed by the ID key, its facts the list of the model, the embedding, every field Didit read and how it was confirmed, `photo`, which the facts proof shows to one reader; and a face signature beside it when the number holds none', async () => {
+  const secret = secretJson()
+  const h = await start({ secret: secret.json })
+  try {
+    const p = await person()
+    const read = doc('Lovelace', { first_name: ' ADA ', last_name: 'LoveLace', 'extra_fields.profession': 'Mathematician' })
+    const sessionId = await h.idSession(passedId('ada', read), p.number)
+    const res = await idSignature(h, sessionId, p.number)
+    assert.equal(res.status, 200, JSON.stringify(res.body))
+    assert.deepEqual(Object.keys(res.body).sort(), ['face', 'id', 'strong'])
+    assert.equal(res.body.strong, null, 'the photo way gives no strong signature')
+    const json = res.body.id
+    assert.deepEqual(Object.keys(json).sort(), ['factList', 'facts', 'key', 'name', 'number', 'signature'])
+    const published = await about(h)
+    assert.equal(json.key, published.id.key, 'the ID key GET / publishes')
+    assert.ok(checkSignature(json))
+    const list = json.factList
+    assert.deepEqual(Object.fromEntries(list.slice(2, -1).map(({ name, value }: { name: string; value: string }) => [name, value])), read, "every field Didit read, as it read it, by Didit's names")
+    assert.deepEqual(list.map((f: { name: string }) => f.name), ['model', 'embedding', ...Object.keys(read).sort(), 'confirmed_by'], 'the model and the embedding, the fields in the order of their names, and how it was confirmed')
+    assert.deepEqual(list.at(-1).value, PHOTO)
+    assert.deepEqual(list, idList('test-model', faceOf('ada'), read, 'photo', saltsOf(derived(secret.bytes, 'fact-salt'), sessionId)))
+    assert.equal(json.facts, factsNumber(list).toString())
+
+    const label = 'lessons/buyer'
+    const proof = await proofOf(p.seed, json, label)
+    assert.deepEqual(await proof.check(), { key: published.id.key, name: VERIFIER_NAME })
+    assert.equal(await proof.check(published.face.key), null, 'an ID signature is no face signature')
+
+    // An ID check is a face check and a document: the number held no face signature, so the same
+    // selfie gives it one from the face key, its list the face key's own, the same salts as the ID
+    // signature's first two facts.
+    const faceJson = res.body.face
+    assert.deepEqual([faceJson.key, faceJson.number], [published.face.key, p.number.toString()])
+    assert.ok(checkSignature(faceJson))
+    assert.deepEqual(faceJson.factList, list.slice(0, 2), 'the model and the embedding, as the ID signature has them')
+    assert.deepEqual(await (await proofOf(p.seed, faceJson, label)).check(), { key: published.face.key, name: VERIFIER_NAME }, 'both')
+    assert.deepEqual((await signatureBack(h, p.number)).body.face, own(faceJson), 'the one POST /signature gives')
+
+    // What the list is for: the standard's facts proof shows two of its facts, and nothing else, to one reader.
+    const reader = 'a reader’s folder id'
+    const body = await factsProof({ seed: p.seed, signature: json, label, show: [{ name: 'last_name', value: 'LoveLace' }, { name: 'confirmed_by', value: 'photo' }], time: Date.now(), to: reader, artifacts: setupOf('facts') })
+    const shown = await checkFactsProof({ body, proofNumber: await proofNumber(p.seed, label), label, to: reader, oldest: Date.now() - 60_000 })
+    assert.ok(shown && 'key' in shown)
+    assert.equal(shown.key, published.id.key)
+
+    // A field Didit did not read is simply absent: the person is not turned away.
+    const { address: _, ...homeless } = doc('Krasniqi')
+    const m = await aNumber()
+    const without = await idSignature(h, await h.idSession(passedId('besa', homeless), m), m)
+    assert.equal(without.status, 200, JSON.stringify(without.body))
+    assert.equal(without.body.id.factList.some((f: { name: string }) => f.name === 'address'), false)
+    assert.equal(without.body.id.factList.length, 2 + Object.keys(homeless).length + 1)
+    // But for what the scrambled copies need (fingerprint.ts): without it, it would count nobody, or no document.
+    const { date_of_birth: ___, ...ageless } = doc('Hoxha')
+    const { document_number: ____, ...numberless } = doc('Berisha')
+    for (const read of [ageless, doc('', { first_name: ' - ', full_name: '' }), doc('Gashi', { date_of_birth: '1990-02-30' }), numberless]) {
+      const o = await aNumber()
+      assert.deepEqual(await idSignature(h, await h.idSession(passedId('besa', read), o), o), { status: 403, body: { error: 'id_unclear' } }, JSON.stringify(read))
+    }
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('a strong signature, the strong way: signed by the strong key, its facts the ID key’s list with the government step as Didit names it; an ID signature and a face signature beside it from the same list when the number holds none of those keys', async () => {
+  const secret = secretJson()
+  const h = await start({ secret: secret.json })
+  try {
+    const p = await person()
+    const read = argentine('Borges', { first_name: 'Jorge' })
+    const sessionId = await h.idSession(passedStrong('jorge', read), p.number)
+    assert.equal(h.strongs.vendorData.get(sessionId), hashOf(secret.bytes, p.number), 'on the strong recipe, under the number’s keyed hash')
+    assert.deepEqual(h.strongs.expected.get(sessionId), { country: 'ARG' }, 'Didit is told the country picked')
+    const res = await idSignature(h, sessionId, p.number)
+    assert.equal(res.status, 200, JSON.stringify(res.body))
+    const published = await about(h)
+    const { strong, id, face: faceJson } = res.body
+    assert.equal(strong.key, published.strong.key, 'the strong key GET / publishes')
+    assert.ok(checkSignature(strong))
+    const salts = saltsOf(derived(secret.bytes, 'fact-salt'), sessionId)
+    assert.deepEqual(strong.factList, idList('test-model', faceOf('jorge'), read, 'arg_renaper', salts), 'confirmed by the register ways.json names for Argentina')
+    // The strong way is the photo way and the government: the number held no ID signature, so one from the ID key, of the same list.
+    assert.equal(id.key, published.id.key)
+    assert.ok(checkSignature(id))
+    assert.deepEqual([id.factList, id.facts], [strong.factList, strong.facts])
+    assert.deepEqual(faceJson.factList, strong.factList.slice(0, 2))
+    assert.equal(faceJson.key, published.face.key)
+    const proof = await proofOf(p.seed, strong, 'lessons/tutor')
+    assert.deepEqual(await proof.check(), { key: published.strong.key, name: VERIFIER_NAME })
+    assert.equal(await proof.check(published.id.key), null, 'a strong signature is no ID signature: each key, its own proof')
+    assert.equal(h.payments.state(h.paidFor.get(sessionId)!), 'taken', 'a new strong signature takes the hold')
+    assert.deepEqual((await signatureBack(h, p.number)).body, { face: own(faceJson), id: [own(id)], strong: [own(strong)], faceTriesLeft: FACE_TRIES, deletion: null })
+
+    // A wallet country: confirmed by the wallet the person signed in with, as Didit names it.
+    const q = await aNumber()
+    const danish = doc('Jensen', { issuing_state: 'DNK' })
+    const signed = await idSignature(h, await h.idSession(passedStrong('mette', danish, [wallet('mitid', danish)]), q), q)
+    assert.equal(signed.status, 200, JSON.stringify(signed.body))
+    assert.equal(signed.body.strong.factList.at(-1).value, 'mitid')
+    // A country with two wallets: whichever the person used.
+    const r = await aNumber()
+    const estonian = doc('Tamm', { issuing_state: 'EST' })
+    const mobile = await idSignature(h, await h.idSession(passedStrong('kadri', estonian, [wallet('mobile_id', estonian)]), r), r)
+    assert.equal(mobile.body.strong.factList.at(-1).value, 'mobile_id')
+
+    // A number that holds an ID signature and a face signature: the strong way gives the strong one alone.
+    const s = await aNumber()
+    const first = await idSignature(h, await h.idSession(passedId('ines', doc('Ines')), s), s)
+    assert.equal(first.status, 200)
+    const strongOnly = await idSignature(h, await h.idSession(passedStrong('ines', argentine('Ines')), s), s)
+    assert.equal(strongOnly.status, 200, JSON.stringify(strongOnly.body))
+    assert.deepEqual([strongOnly.body.face, strongOnly.body.id, strongOnly.body.strong.key], [null, null, published.strong.key])
+    // And a later photo ID check, its own ID signature alone.
+    const photo = await idSignature(h, await h.idSession(passedId('ines', doc('Ines', { issuing_state: 'IRL' })), s), s)
+    assert.deepEqual([photo.body.face, photo.body.strong, photo.body.id.key], [null, null, published.id.key])
+    const back = (await signatureBack(h, s)).body
+    assert.deepEqual([back.id.length, back.strong.length], [2, 1])
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('the strong way refused: no government answer, or one whose name or birth date is not the document’s, or a step ways.json does not name, is government_mismatch; a refused strong session uses one try, and the next may be on the photo way', async () => {
+  const h = await start()
+  try {
+    const refusedAs = async (decision: Decision) => {
+      const k = await aNumber()
+      const sessionId = await h.idSession(decision, k)
+      return [(await idSignature(h, sessionId, k)).body.error, h.payments.state(h.paidFor.get(sessionId)!)]
+    }
+    const read = argentine('Sabato')
+    const mismatch = ['government_mismatch', 'held']
+    assert.deepEqual(await refusedAs(passedStrong('ernesto', read, [])), mismatch, 'Didit approved with no government step')
+    assert.deepEqual(await refusedAs(passedStrong('ernesto', read, [register(read, { status: 'Declined' })])), mismatch, 'the register had no such person')
+    assert.deepEqual(await refusedAs(passedStrong('ernesto', read, [register(read, { name: 'Ada Otra' })])), mismatch, 'another name')
+    assert.deepEqual(await refusedAs(passedStrong('ernesto', read, [register(read, { birth: '1991-04-01' })])), mismatch, 'another birth date')
+    assert.deepEqual(await refusedAs(passedStrong('ernesto', read, [register(read, { birth: '' })])), mismatch, 'no birth date')
+    assert.deepEqual(await refusedAs(passedStrong('ernesto', read, [wallet('mitid', read)])), mismatch, 'a wallet, where ways.json names Argentina’s register')
+    const danish = doc('Holm', { issuing_state: 'DNK' })
+    assert.deepEqual(await refusedAs(passedStrong('ernesto', danish, [wallet('bankid_se', danish)])), mismatch, 'another country’s wallet')
+    assert.deepEqual(await refusedAs(passedStrong('ernesto', danish, [register(danish)])), mismatch, 'a register, where ways.json names wallets')
+    // Didit's own refusal with no reason of its own, its government step not passed: the same code.
+    assert.deepEqual(await refusedAs(refusedWith([], { workflowId: STRONG_WORKFLOW, document: read, government: [register(read, { status: 'Declined' })] })), mismatch)
+    // A name the register writes without a second given name, or with one the document leaves out, still matches; so does its case and its marks.
+    for (const name of ['Ada Sabato', 'ADA MARÍA SÁBATO', 'ada sabato']) {
+      const ok = argentine('Sábato', { full_name: 'Ada Sábato', document_number: numberFor(name) })
+      const k = await aNumber()
+      assert.equal((await idSignature(h, await h.idSession(passedStrong('ernesto', ok, [register(ok, { name })]), k), k)).status, 200, name)
+    }
+
+    // One payment: a strong session refused is one try; the next, on the photo way, gives the ID signature, and takes the hold.
+    const n = await aNumber()
+    const payment = await h.paid(n)
+    const strong = await h.idSession(passedStrong('ernesto', read, []), n, payment)
+    assert.deepEqual(await idSignature(h, strong, n), { status: 403, body: { error: 'government_mismatch' } })
+    assert.equal(h.payments.state(payment), 'held')
+    const photo = await h.idSession(passedId('ernesto', read), n, payment)
+    const signed = await idSignature(h, photo, n)
+    assert.equal(signed.status, 200, JSON.stringify(signed.body))
+    assert.deepEqual([signed.body.strong, signed.body.id.factList.at(-1).value], [null, 'photo'])
+    assert.equal(h.payments.state(payment), 'taken')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('an ID check opens on the way and for the country picked, and Didit is told them: `expected_details`, its country and, when sent, the document type; the strong way only for a country ways.json lists', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    const payment = await h.paid(n)
+    const open = (how: Opening) => h.post('/id/session', h.opening(payment, how))
+    // The photo way, for any country Didit reads documents of; the type, when sent, one of Didit's four.
+    const japan = await open({ way: 'photo', country: 'JPN', documentType: 'P' })
+    assert.equal(japan.status, 201, JSON.stringify(japan.body))
+    assert.deepEqual(h.ids.expected.get(japan.body.sessionId), { country: 'JPN', documentType: 'P' })
+    const kenya = await open({ way: 'photo', country: 'KEN' })
+    assert.deepEqual(h.ids.expected.get(kenya.body.sessionId), { country: 'KEN' }, 'no type sent, none asked')
+    // The strong way, on its own recipe, for a country ways.json lists.
+    const sweden = await open({ way: 'strong', country: 'SWE', documentType: 'ID' })
+    assert.equal(sweden.status, 201, JSON.stringify(sweden.body))
+    assert.deepEqual(h.strongs.expected.get(sweden.body.sessionId), { country: 'SWE', documentType: 'ID' })
+    assert.deepEqual([h.ids.created, h.strongs.created, h.faces.created], [2, 1, 0])
+    assert.deepEqual(await open({ way: 'photo', country: 'FRA' }), { status: 409, body: { error: 'payment_used' } }, 'three sessions, of either way')
+
+    // Every country ways.json lists opens the strong way; any other is refused before Stripe or Didit is asked.
+    for (const country of Object.keys(WAYS_FILE)) {
+      const k = await aNumber()
+      assert.equal((await h.post('/id/session', h.opening(await h.paid(k), { way: 'strong', country }))).status, 201, country)
+    }
+    const fresh = await h.paid(await aNumber())
+    const asked = h.payments.asked
+    const created = h.strongs.created + h.ids.created
+    for (const [how, error] of [
+      [{ way: 'strong', country: 'GBR' }, 'no_strong_way'],
+      [{ way: 'strong', country: 'USA' }, 'no_strong_way'],
+      [{ way: 'id' as 'photo', country: 'GBR' }, 'bad_way'],
+      [{ way: 'Photo' as 'photo', country: 'GBR' }, 'bad_way'],
+      [{ way: 'strong', country: 'arg' }, 'bad_country'],
+      [{ way: 'photo', country: 'GB' }, 'bad_country'],
+      [{ way: 'photo', country: 'GBRX' }, 'bad_country'],
+      [{ way: 'photo', country: 'GBR', documentType: 'HIC' }, 'bad_document_type'],
+      [{ way: 'photo', country: 'GBR', documentType: 'p' }, 'bad_document_type'],
+    ] as const) {
+      assert.deepEqual(await h.post('/id/session', h.opening(fresh, how)), { status: 400, body: { error } }, JSON.stringify(how))
+    }
+    assert.deepEqual([h.payments.asked, h.strongs.created + h.ids.created], [asked, created], 'nothing asked of Stripe or Didit')
+    assert.equal((await h.post('/id/session', h.opening(fresh, { way: 'strong', country: 'ZAF' }))).status, 201, 'the payment still has its tries')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('South Africa’s strong way: at most one try of a payment’s three; its other tries on the photo way, or another country’s strong way', async () => {
+  const h = await start()
+  try {
+    assert.equal(WAYS_FILE.ZAF.tries, 1)
+    const n = await aNumber()
+    const payment = await h.paid(n)
+    const open = (how: Opening) => h.post('/id/session', h.opening(payment, how))
+    const first = await open({ way: 'strong', country: 'ZAF' })
+    assert.equal(first.status, 201)
+    const asked = h.strongs.created
+    assert.deepEqual(await open({ way: 'strong', country: 'ZAF' }), { status: 409, body: { error: 'strong_tries_used' } }, 'a second strong session of South Africa on one payment')
+    assert.equal(h.strongs.created, asked, 'Didit is not asked')
+    assert.equal((await open({ way: 'photo', country: 'ZAF' })).status, 201, 'the photo way, for the same country')
+    assert.equal((await open({ way: 'strong', country: 'NGA' })).status, 201, 'another country’s strong way')
+    assert.deepEqual(await open({ way: 'photo', country: 'ZAF' }), { status: 409, body: { error: 'payment_used' } }, 'three in all')
+    // Didit not opening the strong session gives its country's try back too.
+    const m = await aNumber()
+    const other = await h.paid(m)
+    h.strongs.down = true
+    assert.deepEqual(await h.post('/id/session', h.opening(other, { way: 'strong', country: 'ZAF' })), { status: 502, body: { error: 'face_check_unavailable' } })
+    h.strongs.down = false
+    // Opened, the try is used whatever the session comes to: refused, the next strong session of South Africa is refused, the photo way is not.
+    const zaf = doc('Mokoena', { issuing_state: 'ZAF' })
+    const refused = await h.idSession(passedStrong('thabo', zaf, [register(zaf, { status: 'Declined' })]), m, other, { way: 'strong', country: 'ZAF' })
+    assert.deepEqual(await idSignature(h, refused, m), { status: 403, body: { error: 'government_mismatch' } })
+    assert.deepEqual(await h.post('/id/session', h.opening(other, { way: 'strong', country: 'ZAF' })), { status: 409, body: { error: 'strong_tries_used' } })
+    const photo = await h.idSession(passedId('thabo', zaf), m, other, { country: 'ZAF' })
+    assert.equal((await idSignature(h, photo, m)).status, 200, 'the photo way, for the same document')
+    assert.equal(h.payments.state(other), 'taken')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('Didit answers an unfinished session of the same user again, with its own presets: the same payment and presets get the same session and their try back; another payment or other presets, a new one, the old deleted in Didit', async () => {
+  const h = await start()
+  try {
+    h.ids.reuse = h.strongs.reuse = true
+    const n = await aNumber()
+    const payment = await h.paid(n)
+    const open = (how: Opening, p = payment) => h.post('/id/session', h.opening(p, how))
+    const first = await open({ country: 'GBR', documentType: 'P' })
+    const again = await open({ country: 'GBR', documentType: 'P' })
+    assert.equal(again.body.sessionId, first.body.sessionId, 'Didit’s own answer')
+    assert.equal(h.ids.opened, 1)
+    // Its try given back: three more sessions of other presets can still be asked.
+    const other = await open({ country: 'IRL' })
+    assert.notEqual(other.body.sessionId, first.body.sessionId)
+    assert.ok(h.ids.deleted.includes(first.body.sessionId), 'the old one deleted in Didit, so the person’s page takes the country they picked')
+    assert.deepEqual(h.ids.expected.get(other.body.sessionId), { country: 'IRL' })
+    const typed = await open({ country: 'IRL', documentType: 'DL' })
+    assert.deepEqual(h.ids.expected.get(typed.body.sessionId), { country: 'IRL', documentType: 'DL' })
+    assert.deepEqual(await open({ country: 'IRL' }), { status: 409, body: { error: 'payment_used' } }, 'three tries, the answered-again one not counted')
+    // Another payment for the same number: its own session, the one the first payment opened deleted.
+    const second = await h.paid(n)
+    const mine = await open({ country: 'IRL', documentType: 'DL' }, second)
+    assert.notEqual(mine.body.sessionId, typed.body.sessionId)
+    assert.ok(h.ids.deleted.includes(typed.body.sessionId))
+    // The strong way is its own recipe: a strong session and a photo one of one number stand side by side.
+    const strong = await open({ way: 'strong', country: 'ARG' }, second)
+    assert.ok(!h.ids.deleted.includes(mine.body.sessionId))
+    assert.equal(h.strongs.expected.get(strong.body.sessionId)?.country, 'ARG')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('wrong country: a document of another country than the one picked is refused, wrong_country, as Didit’s own warning is; a try like any other', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    const payment = await h.paid(n)
+    const irish = doc('Lovelace', { issuing_state: 'IRL' })
+    const picked = await h.idSession(passedId('ada', irish), n, payment, { country: 'GBR' })
+    assert.deepEqual(await idSignature(h, picked, n), { status: 403, body: { error: 'wrong_country' } })
+    assert.equal(h.payments.state(payment), 'held', 'its hold stays for the next try')
+    // Didit's own: an expected country it found otherwise, refused with its warning.
+    const warned = await h.idSession(refusedWith(['COUNTRY_MISMATCH_WITH_PROVIDED'], { workflowId: ID_WORKFLOW, document: irish }), n, payment, { country: 'GBR' })
+    assert.deepEqual(await idSignature(h, warned, n), { status: 403, body: { error: 'wrong_country' } })
+    // On the strong way too.
+    const strong = await h.idSession(passedStrong('ada', irish, [register(irish)]), n, payment, { way: 'strong', country: 'ARG' })
+    assert.deepEqual(await idSignature(h, strong, n), { status: 403, body: { error: 'wrong_country' } })
+    assert.equal(h.payments.state(payment), 'cancelled', 'the last try refused ends the payment')
+    // The country picked, the same document passes.
+    const right = await h.idSession(passedId('ada', irish), n, undefined, { country: 'IRL' })
+    assert.equal((await idSignature(h, right, n)).status, 200)
+    // Kept as refused, so the sweep deletes each in Didit at once.
+    await h.verifier.sweep()
+    assert.ok([picked, warned].every((id) => h.ids.deleted.includes(id)) && h.strongs.deleted.includes(strong))
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('the same face: a number that holds a face signature gets another signature only for a selfie Didit’s face search finds like that face, a session it signed or the template Didit kept, and no other number’s', async () => {
+  const h = await start()
+  try {
+    assert.ok(SAME >= SAME_FACE && OTHER < SAME_FACE, 'the stand-in’s two likenesses, either side of the threshold')
+    const [n, m] = [await aNumber(), await aNumber()]
+    await face(h, 'alice', n)
+    await face(h, 'bob', m)
+    assert.deepEqual(h.faces.searched, [], 'a number with no face signature: no search')
+
+    // n's ID check with her own selfie: found, in the session that signed n's face.
+    const own = await idSignature(h, await h.idSession(passedId('alice', doc('Liddell')), n), n)
+    assert.equal(own.status, 200, JSON.stringify(own.body))
+    assert.deepEqual(h.faces.searched, ['alice'])
+    // With another person's selfie, of no number or of m's: different_face, the hold cancelled, as no try of the payment can pass.
+    for (const who of ['mallory', 'bob']) {
+      const k = await h.idSession(passedId(who, doc('Liddell', { issuing_state: 'IRL' })), n)
+      assert.deepEqual(await idSignature(h, k, n), { status: 403, body: { error: 'different_face' } }, who)
+      assert.equal(h.payments.state(h.paidFor.get(k)!), 'cancelled')
+    }
+    // A session of n's that gave no signature is not n's face: anyone who knows the number can open one.
+    await h.session(passed('mallory'), n)
+    const sneaky = await h.idSession(passedId('mallory', doc('Liddell', { issuing_state: 'FRA' })), n)
+    assert.deepEqual(await idSignature(h, sneaky, n), { status: 403, body: { error: 'different_face' } })
+    // The face check the same: another face of n's is refused, and is its free try.
+    assert.deepEqual(await faceCheck(h, passed('mallory'), n), { status: 403, body: { error: 'different_face' } })
+    assert.equal((await signatureBack(h, n)).body.faceTriesLeft, 0)
+
+    // An hour on, the sessions deleted in Didit, which keeps n's face as a template: found there.
+    h.later(SIGNED_FOR_MS)
+    await h.verifier.sweep()
+    const later = await idSignature(h, await h.idSession(passedId('alice', doc('Liddell', { issuing_state: 'ESP' })), n), n)
+    assert.equal(later.status, 200, JSON.stringify(later.body))
+    // Didit not answering the search: a 502, and nothing used.
+    h.faces.searchDown = true
+    const waiting = await h.idSession(passedId('alice', doc('Liddell', { issuing_state: 'PRT' })), n)
+    assert.deepEqual(await idSignature(h, waiting, n), { status: 502, body: { error: 'face_check_unavailable' } })
+    h.faces.searchDown = false
+    assert.equal((await idSignature(h, waiting, n)).status, 200)
+
+    // A number whose person deleted the face holds none to compare: its next check is not searched (README.md, FAQ).
+    assert.equal((await h.post('/delete', { number: m.toString() })).status, 200)
+    h.later(DELETE_AFTER_MS)
+    await h.verifier.sweep()
+    const searched = h.faces.searched.length
+    assert.equal((await idSignature(h, await h.idSession(passedId('bob', doc('Marley')), m), m)).status, 200)
+    assert.equal(h.faces.searched.length, searched)
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('a known document: an ID check whose document shows a number another number holds, with its country, is refused, known_document, its hold cancelled; the same number of another country, or the person’s own document again, is not', async () => {
+  const secret = secretJson()
+  const h = await start({ secret: secret.json })
+  try {
+    const [n, m, k] = [await aNumber(), await aNumber(), await aNumber()]
+    const ada = doc('Lovelace', { personal_number: 'PN-1815' })
+    assert.equal((await idSignature(h, await h.idSession(passedId('ada', ada), n), n)).status, 200)
+    // Another person, another name and face, the same document number: refused.
+    const forged = doc('Smith', { first_name: 'Eve', document_number: ada.document_number! })
+    const refused = await h.idSession(passedId('eve', forged), m)
+    assert.deepEqual(await idSignature(h, refused, m), { status: 403, body: { error: 'known_document' } })
+    assert.equal(h.payments.state(h.paidFor.get(refused)!), 'cancelled', 'no try of the payment can pass')
+    // The personal number counts the same way.
+    const personal = doc('Smith', { first_name: 'Eve', personal_number: 'PN-1815' })
+    assert.deepEqual(await idSignature(h, await h.idSession(passedId('eve', personal), m), m), { status: 403, body: { error: 'known_document' } })
+    // The same number, issued by another country: another document.
+    assert.equal((await idSignature(h, await h.idSession(passedId('eve', doc('Smith', { first_name: 'Eve', document_number: ada.document_number!, issuing_state: 'NZL' })), k), k)).status, 200)
+    // Ada's own document again, for her own number: not refused.
+    assert.equal((await idSignature(h, await h.idSession(passedId('ada', ada), n), n)).status, 200)
+    await h.verifier.close()
+    const db = new DatabaseSync(h.dbPath, { readOnly: true })
+    const rows = db.prepare("SELECT owner, key, count(*) AS n FROM fingerprints WHERE kind = 'number' GROUP BY owner, key").all()
+    db.close()
+    assert.deepEqual(
+      rows.map((r) => [Buffer.from(r.owner as Uint8Array).toString('hex'), r.key, r.n]).sort(),
+      [[hashOf(secret.bytes, n), 'id', 2], [hashOf(secret.bytes, k), 'id', 1]].sort(),
+      'each number of a signed document once, under its key: none of a refused one',
+    )
+  } finally {
+    await h.verifier.close().catch(() => {})
+  }
+})
+
+test('the hold is taken only for a new signature: a document already signed for the number under the same key gives its signature, the hold cancelled and no gift; under the other key it is new', async () => {
+  const secret = secretJson()
+  const sponsor = (await seedFrom(secret.bytes).ed25519(INFO.sponsor)).address
+  const host = await hostSeller(sponsor)
+  const h = await start({ secret: secret.json, env: { HOST_URL: 'https://host.example' } })
+  try {
+    const n = await aNumber()
+    const ask = async (decision: Decision, how: Opening = {}) => {
+      const sessionId = await h.idSession(decision, n, undefined, how)
+      const res = await h.post('/id/signature', { sessionId, number: n.toString(), payment: h.paidFor.get(sessionId), gift: (await buy(host.service, 100)).reference })
+      assert.equal(res.status, 200, JSON.stringify(res.body))
+      return { ...res.body, hold: h.payments.state(h.paidFor.get(sessionId)!) }
+    }
+    const read = argentine('Cortazar')
+    const first = await ask(passedId('julio', read))
+    assert.deepEqual([first.hold, typeof first.gift.ticket], ['taken', 'string'])
+    const again = await ask(passedId('julio', read))
+    assert.deepEqual([again.hold, again.gift], ['cancelled', { error: 'given' }], 'the same document under the ID key: not new')
+    assert.equal(again.id.key, h.verifier.keys.id, 'still signed')
+    const strong = await ask(passedStrong('julio', read))
+    assert.deepEqual([strong.hold, typeof strong.gift.ticket, strong.id], ['taken', 'string', null], 'under the strong key, new')
+    const strongAgain = await ask(passedStrong('julio', read))
+    assert.deepEqual([strongAgain.hold, strongAgain.gift], ['cancelled', { error: 'given' }])
+    const back = (await signatureBack(h, n)).body
+    assert.deepEqual([back.id.length, back.strong.length], [2, 2])
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('one free face check a number: a face session Didit finished that an app asked a signature of and that gave none is its try, once; then no more face sessions, and the ID check', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    const left = async (k: bigint) => (await signatureBack(h, k)).body.faceTriesLeft
+    assert.equal(await left(n), FACE_TRIES, 'none used')
+    // A session opened before the tries are used, finished later.
+    const early = await h.session(passed('cleo', { status: 'In Progress' }), n)
+
+    // Never finished, never asked about, or not this number's: no try.
+    for (const status of ['Not Started', 'In Progress', 'Expired', 'Abandoned']) {
+      assert.equal((await faceCheck(h, passed('cleo', { status }), n)).status, 403, status)
+    }
+    await h.session(passed('cleo', { status: 'Declined' }), n)
+    assert.deepEqual(await faceSignature(h, await h.session(passed('cleo', { status: 'Declined' }), await aNumber()), n), { status: 409, body: { error: 'session_used' } })
+    assert.equal(await left(n), FACE_TRIES)
+
+    // Declined, asked twice: its one try, once.
+    const declined = await h.session(passed('cleo', { status: 'Declined' }), n)
+    assert.equal(FACE_TRIES, 1)
+    for (let i = 0; i < 2; i++) assert.deepEqual(await faceSignature(h, declined, n), { status: 403, body: { error: 'other' } })
+    assert.equal(await left(n), 0)
+    // In Review is refused as Declined is, and is a try too.
+    const k = await aNumber()
+    assert.deepEqual(await faceCheck(h, refusedWith(['AGE_BELOW_MINIMUM'], { status: 'In Review' }), k), { status: 403, body: { error: 'too_young' } })
+    assert.equal(await left(k), 0)
+
+    // No more face sessions for n, with a return page or not, and Didit is not asked.
+    const created = h.faces.created
+    for (const body of [{ number: n.toString() }, { number: n.toString(), returnUrl: 'https://app.example/back' }]) {
+      assert.deepEqual(await h.post('/face/session', body), { status: 409, body: { error: 'face_tries_used' } })
+    }
+    assert.equal(h.faces.created, created)
+    // One opened before still gives its signature, and gives no try back.
+    h.faces.set(early, passed('cleo'))
+    assert.equal((await faceSignature(h, early, n)).status, 200)
+    assert.equal(await left(n), 0)
+
+    // Another number, as a new passkey has, starts over; after its try, the ID check gives it
+    // its ID signature and a face signature from the same selfie.
+    const m = await aNumber()
+    assert.equal(await left(m), FACE_TRIES)
+    assert.deepEqual(await faceCheck(h, passed('dov', { faceImage: null }), m), { status: 403, body: { error: 'face_unclear' } })
+    assert.equal(await left(m), 0)
+    const id = await idSignature(h, await h.idSession(passedId('dov', doc('Dov')), m), m)
+    assert.equal(id.status, 200, JSON.stringify(id.body))
+    assert.deepEqual((await signatureBack(h, m)).body, { face: own(id.body.face), id: [own(id.body.id)], strong: [], faceTriesLeft: 0, deletion: null })
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('one Didit user a number: every session, face or ID, under its keyed hash alone; it gives its signature, and its refusal, to no other', async () => {
+  const secret = secretJson()
+  const h = await start({ secret: secret.json })
+  try {
+    const [n, m] = [await aNumber(), await aNumber()]
+    const key = derived(secret.bytes, 'vendor-data')
+    const face = await h.session(passed('alice'), n)
+    const id = await h.idSession(passedId('alice', doc('Lovelace')), n)
+    const another = await h.session(passed('alice'), n)
+    assert.deepEqual([h.faces.vendorData.get(face), h.ids.vendorData.get(id), h.faces.vendorData.get(another)], [numberHash(key, n), numberHash(key, n), numberHash(key, n)], 'the keyed hash of the number and nothing else, for both checks')
+    assert.equal(h.faces.vendorData.get(await h.session(passed('bob'), m)), numberHash(key, m), 'another number, another hash')
+
+    // Asked for another number: refused, the session left for its own, and no payment ended.
+    assert.deepEqual(await faceSignature(h, face, m), { status: 409, body: { error: 'session_used' } })
+    assert.deepEqual(await idSignature(h, id, m), { status: 409, body: { error: 'session_used' } })
+    assert.equal(h.payments.state(h.paidFor.get(id)!), 'held')
+    assert.equal((await faceSignature(h, face, n)).status, 200, 'its own number')
+    assert.equal((await idSignature(h, id, n)).status, 200, 'and its ID check, the same Didit user')
+    // A refusal the same: its code goes to its own number alone, asked before or after it is kept.
+    const refused = await h.session(refusedWith(['DUPLICATED_FACE']), m)
+    assert.deepEqual(await faceSignature(h, refused, n), { status: 409, body: { error: 'session_used' } })
+    assert.deepEqual(await faceSignature(h, refused, m), { status: 403, body: { error: 'known_face' } })
+    assert.deepEqual(await faceSignature(h, refused, n), { status: 409, body: { error: 'session_used' } }, 'kept, for m alone')
+
+    // A session under any other vendor_data, as every session carried before: no signature for anyone.
+    const c = await aNumber()
+    const old = await h.session(passed('carol', { vendorData: `face-${numberHash(key, c)}-${randomUUID()}` }), c)
+    assert.deepEqual(await faceSignature(h, old, c), { status: 409, body: { error: 'session_used' } })
+
+    // Nothing of it is kept: no number's hash is in the file.
+    h.later(SIGNED_FOR_MS)
+    await h.verifier.sweep()
+    await h.verifier.close()
+    const file = readFileSync(h.dbPath)
+    for (const text of [numberHash(key, n), numberHash(key, m), numberHash(key, c)]) assert.equal(file.includes(Buffer.from(text)), false, text.slice(0, 24))
+  } finally {
+    await h.verifier.close().catch(() => {})
+  }
+})
+
+test('Didit decides who is the same person: a signature only for what it approved; its refusal, Declined or In Review, one code by its risks, kept, and the session deleted at once', async () => {
+  const h = await start()
+  try {
+    const refused = (error: string) => ({ status: 403, body: { error } })
+    // Each code, from the risks that set the status, the first in order when several apply.
+    const codes: [string[], string][] = [
+      [['POSSIBLE_DUPLICATED_USER'], 'other'],
+      [['DUPLICATED_FACE'], 'known_face'],
+      [['AGE_BELOW_MINIMUM'], 'too_young'],
+      [['LOW_FACE_MATCH_SIMILARITY'], 'face_mismatch'],
+      [['DOCUMENT_EXPIRED'], 'id_unclear'],
+      [['LOW_LIVENESS_SCORE'], 'face_unclear'],
+      [['FACE_IN_BLOCKLIST'], 'other'],
+      [[], 'other'],
+      [['LOW_LIVENESS_SCORE', 'DUPLICATED_FACE', 'POSSIBLE_DUPLICATED_USER'], 'known_face'],
+    ]
+    for (const status of ['Declined', 'In Review']) {
+      for (const [risks, error] of codes) assert.deepEqual(await faceCheck(h, refusedWith(risks, { status }), await aNumber()), refused(error), `${status} ${risks}`)
+    }
+    // Approved is a signature, whatever Didit's warnings say: the verifier keeps no rule of its own.
+    assert.equal((await faceCheck(h, passed('twin', { risks: ['DUPLICATED_FACE'] }), await aNumber())).status, 200)
+
+    // An ID check refused as a person or a face Didit has seen ends its payment on its first try, its
+    // hold cancelled; any other refusal leaves the hold for the next try.
+    const idRefused = async (risks: string[], status = 'Declined', document: Record<string, string> | null = null) => {
+      const k = await aNumber()
+      const sessionId = await h.idSession(refusedWith(risks, { workflowId: ID_WORKFLOW, status, document }), k)
+      return [(await idSignature(h, sessionId, k)).body.error, h.payments.state(h.paidFor.get(sessionId)!)]
+    }
+    assert.deepEqual(await idRefused(['DUPLICATED_FACE']), ['known_face', 'cancelled'])
+    assert.deepEqual(await idRefused(['FRONT_CAMERA_DUPLICATED_FACE'], 'In Review'), ['known_face', 'cancelled'])
+    // Didit's own name check is no known_person, and ends no payment: it is another refusal, and the tries go on.
+    assert.deepEqual(await idRefused(['POSSIBLE_DUPLICATED_USER']), ['other', 'held'])
+    // Too young, a birth date Didit read under 18: the same. One Didit did not read: an ID it could not read, and the tries go on.
+    assert.deepEqual(await idRefused(['MINIMUM_AGE_NOT_MET'], 'Declined', doc('Young', { date_of_birth: '2015-06-01' })), ['too_young', 'cancelled'])
+    assert.deepEqual(await idRefused(['MINIMUM_AGE_NOT_MET'], 'Declined', doc('Unread', { date_of_birth: '' })), ['id_unclear', 'held'])
+    assert.deepEqual(await idRefused(['MINIMUM_AGE_NOT_MET']), ['id_unclear', 'held'])
+    for (const [risks, error] of [[['LOW_FACE_MATCH_SIMILARITY'], 'face_mismatch'], [['IMAGE_TOO_BLURRY'], 'id_unclear'], [['NO_FACE_DETECTED'], 'face_unclear'], [[], 'other']] as const) {
+      assert.deepEqual(await idRefused([...risks]), [error, 'held'], error)
+    }
+
+    // A refusal is kept: asked again, the same code, with no question to Didit, and one try, once.
+    const m = await aNumber()
+    const seen = await h.session(refusedWith(['DUPLICATED_FACE']), m)
+    assert.deepEqual(await faceSignature(h, seen, m), refused('known_face'))
+    const asked = h.faces.asked
+    assert.deepEqual(await faceSignature(h, seen, m), refused('known_face'))
+    assert.equal(h.faces.asked, asked, 'Didit is not asked again')
+    assert.equal((await signatureBack(h, m)).body.faceTriesLeft, 0, 'its one try')
+    // A selfie Didit approved in which the face model finds no face: refused the same way, face_unclear.
+    const b = await aNumber()
+    const blank = await h.session(passed('none'), b)
+    assert.deepEqual(await faceSignature(h, blank, b), refused('face_unclear'))
+    // The next sweep deletes both in Didit, face and all; the app still gets their codes.
+    await h.verifier.sweep()
+    assert.ok([seen, blank].every((sessionId) => h.faces.deleted.includes(sessionId) && !h.faces.keptFaces.includes(sessionId)))
+    assert.deepEqual(await faceSignature(h, seen, m), refused('known_face'))
+    assert.deepEqual(await faceSignature(h, blank, b), refused('face_unclear'))
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('a session gives its signature to one number, and again only within the hour after, on either check', async () => {
+  const h = await start()
+  try {
+    const [n1, n2] = [await aNumber(), await aNumber()]
+    const { sessionId, signature } = await face(h, 'alice', n1)
+    const id = await h.idSession(passedId('alice', doc('Byron')), n1)
+    const idFirst = await idSignature(h, id, n1)
+    assert.equal(idFirst.status, 200)
+    assert.deepEqual(await faceSignature(h, sessionId, n2), { status: 409, body: { error: 'session_used' } }, 'for another number')
+    assert.deepEqual(await idSignature(h, id, n2), { status: 409, body: { error: 'session_used' } })
+
+    // A retry within the hour: Didit's same decision, the same signature.
+    h.later(SIGNED_FOR_MS - 1)
+    const faceAgain = await faceSignature(h, sessionId, n1)
+    assert.deepEqual([faceAgain.status, faceAgain.body.signature], [200, signature], 'a lost answer, asked again')
+    assert.deepEqual((await idSignature(h, id, n1)).body.id, idFirst.body.id)
+    // The hour counts from the first signing: a retry gives no more time.
+    h.later(1)
+    // Didit down: had it been asked, the answer would be 502.
+    h.faces.down = h.ids.down = true
+    assert.deepEqual(await faceSignature(h, sessionId, n1), { status: 409, body: { error: 'session_used' } }, 'after the hour, used, before Didit is asked')
+    assert.deepEqual(await idSignature(h, id, n1), { status: 409, body: { error: 'session_used' } })
+    assert.deepEqual([h.faces.deleted, h.ids.deleted], [[], []], 'the sweep deletes it, not the request')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('two requests for one session at once, with two numbers: one signature, the other refused', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    const sessionId = await h.session(passed('erin'), n)
+    const release = h.faces.hold()
+    const both = [faceSignature(h, sessionId, n), faceSignature(h, sessionId, await aNumber())]
+    while (h.faces.waiting < 2) await new Promise((r) => setImmediate(r))
+    release()
+    const statuses = (await Promise.all(both)).map((r) => r.status).sort()
+    assert.deepEqual(statuses, [200, 409])
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('the sweep: after its hour, a session that gave a signature deleted in Didit, face or ID, keeping its face template when Didit held none of its number’s; a refused one deleted at once, asked about by the app or not; any other a day after it opened, face and all', async () => {
+  const h = await start()
+  try {
+    const [n, r, t, u] = [await aNumber(), await aNumber(), await aNumber(), await aNumber()]
+    // Refused, and the app asked: a face check Declined, an ID check Declined.
+    const declined = await h.session(passed('gone', { status: 'Declined' }), r)
+    assert.deepEqual(await faceSignature(h, declined, r), { status: 403, body: { error: 'other' } })
+    const idDeclined = await h.idSession(refusedWith(['DOCUMENT_EXPIRED'], { workflowId: ID_WORKFLOW }), r)
+    assert.deepEqual(await idSignature(h, idDeclined, r), { status: 403, body: { error: 'id_unclear' } })
+    // Refused, and the app never asks: a face check In Review, an ID check Declined.
+    const unasked = await h.session(refusedWith(['DUPLICATED_FACE'], { status: 'In Review' }), t)
+    const idUnasked = await h.idSession(refusedWith(['DUPLICATED_FACE'], { workflowId: ID_WORKFLOW }), r)
+    // Unfinished, and approved but never asked about.
+    const unfinished = await h.session(passed('known', { status: 'In Progress' }), u)
+    assert.deepEqual(await faceSignature(h, unfinished, u), { status: 403, body: { error: 'not_approved' } })
+    const lost = await h.session(passed('lost'), n)
+
+    const signed = await face(h, 'ana', n)
+    const id = await h.idSession(passedId('ana', doc('Pfeiffer')), n)
+    assert.equal((await idSignature(h, id, n)).status, 200)
+    assert.deepEqual([h.faces.deleted, h.ids.deleted], [[], []], 'a request deletes nothing')
+
+    // The next sweep asks Didit about every session open, and deletes each it refused at once, face and all.
+    await h.verifier.sweep()
+    assert.deepEqual([h.faces.deleted.toSorted(), h.ids.deleted.toSorted()], [[declined, unasked].toSorted(), [idDeclined, idUnasked].toSorted()])
+    assert.deepEqual([h.faces.keptFaces, h.ids.keptFaces], [[], []])
+    // The app asking later gets the code the sweep read, for that number alone, with no question to Didit.
+    const asked = h.faces.asked + h.ids.asked
+    assert.deepEqual(await faceSignature(h, unasked, t), { status: 403, body: { error: 'known_face' } })
+    assert.deepEqual(await idSignature(h, idUnasked, r), { status: 403, body: { error: 'known_face' } })
+    assert.equal(h.faces.asked + h.ids.asked, asked)
+    assert.equal(h.payments.state(h.paidFor.get(idUnasked)!), 'cancelled', 'its hold cancelled once the app asks with its payment')
+    assert.deepEqual(await faceSignature(h, unasked, n), { status: 409, body: { error: 'session_used' } })
+
+    h.later(SIGNED_FOR_MS - 1)
+    await h.verifier.sweep()
+    assert.equal(h.faces.deleted.length, 2, 'nothing more within the hour')
+    h.later(1)
+    await h.verifier.sweep()
+    assert.deepEqual(h.faces.deleted.at(-1), signed.sessionId, 'a face session that gave a signature, once the hour is over')
+    assert.deepEqual([h.faces.keptFaces, h.ids.keptFaces], [[signed.sessionId], []], 'keeping its face template: Didit held none of n’s')
+    assert.equal(h.ids.deleted.at(-1), id, 'an ID session that gave a signature too, keeping no face: Didit holds n’s')
+    assert.deepEqual(h.logs, [], 'Didit kept each face template: nothing to say')
+    assert.deepEqual(await faceSignature(h, signed.sessionId, n), { status: 409, body: { error: 'session_used' } })
+    assert.deepEqual(await idSignature(h, id, n), { status: 409, body: { error: 'session_used' } }, 'its hour over, forgotten')
+
+    // A day after they opened: every other session, unfinished or never asked about, face and all.
+    h.later(OPEN_FOR_MS - SIGNED_FOR_MS - 1)
+    await h.verifier.sweep()
+    assert.equal(h.faces.deleted.length, 3, 'not before the day is over')
+    h.later(1)
+    await h.verifier.sweep()
+    assert.deepEqual(h.faces.deleted.slice(3).toSorted(), [unfinished, lost].toSorted())
+    assert.deepEqual(h.ids.deleted.toSorted(), [idDeclined, idUnasked, id].toSorted(), 'each once')
+    assert.deepEqual([h.faces.keptFaces, h.ids.keptFaces], [[signed.sessionId], []], 'keeping nothing of them')
+    await h.verifier.sweep()
+    assert.equal(h.faces.deleted.length, 5, 'each once')
+    assert.deepEqual(await faceSignature(h, unasked, t), { status: 403, body: { error: 'unknown_session' } }, 'a refusal forgotten with its day')
+
+    // Didit not answering a deletion: the session stays for the next sweep.
+    const m = await aNumber()
+    const later = await face(h, 'lena', m)
+    h.later(SIGNED_FOR_MS)
+    h.faces.deleteDown = true
+    await h.verifier.sweep()
+    assert.deepEqual(h.logs, ['verifier: 1 session could not be deleted in Didit, kept for the next sweep (Error)'], 'logged, without the session')
+    h.faces.deleteDown = false
+    await h.verifier.sweep()
+    assert.equal(h.faces.deleted.at(-1), later.sessionId)
+
+    // Didit not saying what a session came to: asked again at the next sweep.
+    const q = await aNumber()
+    const quiet = await h.session(refusedWith(['DUPLICATED_FACE']), q)
+    h.faces.down = true
+    await h.verifier.sweep()
+    assert.equal(h.logs.at(-1), 'verifier: Didit did not say what 1 session came to, asked again at the next sweep (Error)')
+    h.faces.down = false
+    await h.verifier.sweep()
+    assert.equal(h.faces.deleted.at(-1), quiet)
+
+    // m's second face signature keeps no face: its first does, so m's own kept faces stay few.
+    const second = await face(h, 'lena', m)
+    h.later(SIGNED_FOR_MS)
+    await h.verifier.sweep()
+    assert.deepEqual([h.faces.deleted.at(-1), h.faces.keptFaces.at(-1)], [second.sessionId, later.sessionId], 'deleted, its face with it')
+
+    // Didit deleting a session without keeping the face template it was asked to keep: logged, by Didit's outcome only.
+    h.faces.outcome = 'deleted'
+    const o = await aNumber()
+    const otto = await face(h, 'otto', o)
+    h.later(SIGNED_FOR_MS)
+    await h.verifier.sweep()
+    assert.equal(h.logs.at(-1), 'verifier: Didit kept no face template for a deleted session (deleted)')
+
+    // The file names a session in clear only until its day: signed within its hour, open, or refused.
+    const pia = await face(h, 'lena', m)
+    const open = await h.session(passed('quinn'), await aNumber())
+    const s = await aNumber()
+    const payment = await h.paid(s)
+    const idOpen = await h.idSession(passedId('rui', doc('Rui')), s, payment)
+    await h.verifier.close()
+    assertKept(h.dbPath, {
+      sessions: [[signed.sessionId, n, 'face'], [id, n, 'id'], [later.sessionId, m, 'face'], [second.sessionId, m, 'face'], [otto.sessionId, o, 'face'], [pia.sessionId, m, 'face']],
+      toDelete: [pia.sessionId],
+      opened: [[quiet, null], [open, null], [idOpen, payment]],
+      refused: [[quiet, 'known_face']],
+      faceTries: [[r, 1], [t, 1]],
+      payments: [[h.paidFor.get(idDeclined)!, 1, false], [h.paidFor.get(idUnasked)!, ID_TRIES, true], [h.paidFor.get(id)!, ID_TRIES, true], [payment, 1, false]],
+      // One face a number, each its first signature's: n's, m's and o's, Didit's answer for o's notwithstanding.
+      faces: [signed.sessionId, later.sessionId, otto.sessionId].map((sessionId) => h.faces.vendorData.get(sessionId)!),
+      fingerprints: [[h.ids.vendorData.get(id)!, 1]],
+      documents: [[h.ids.vendorData.get(id)!, 1]],
+      never: [],
+    })
+  } finally {
+    await h.verifier.close().catch(() => {})
+  }
+})
+
+test('releasing a session whose number holds no signature and has no other session open deletes its Didit user first, so Didit keeps a name and a birth date only for a person with a signature', async () => {
+  const h = await start()
+  try {
+    const users = () => [...h.faces.deletedUsers, ...h.ids.deletedUsers, ...h.strongs.deletedUsers]
+    const vendorDataOf = (sessionId: string) => (h.faces.vendorData.get(sessionId) ?? h.ids.vendorData.get(sessionId))!
+    const deleted = (sessionId: string) => h.faces.deleted.includes(sessionId) || h.ids.deleted.includes(sessionId)
+
+    // A number with no signature, refused on both checks, the app asking or not: its user goes, once.
+    const r = await aNumber()
+    const refusedFace = await h.session(refusedWith(['LOW_LIVENESS_SCORE']), r)
+    assert.equal((await faceSignature(h, refusedFace, r)).status, 403)
+    const refusedId = await h.idSession(refusedWith(['IMAGE_TOO_BLURRY'], { workflowId: ID_WORKFLOW }), r)
+    await h.verifier.sweep()
+    assert.deepEqual(users(), [vendorDataOf(refusedFace)])
+    assert.ok(deleted(refusedFace) && deleted(refusedId))
+
+    // One that holds a signature: its refused session goes, and its user stays.
+    const n = await aNumber()
+    await face(h, 'ana', n)
+    const refusedN = await h.session(refusedWith(['LOW_LIVENESS_SCORE']), n)
+    await h.verifier.sweep()
+    assert.ok(deleted(refusedN))
+    assert.equal(users().includes(vendorDataOf(refusedN)), false)
+
+    // One with another session open, Didit's approval not yet asked for: its user stays while it is open;
+    // at its day the open one is released too, and then, with none open, the user goes.
+    const k = await aNumber()
+    const refusedK = await h.session(refusedWith(['DUPLICATED_FACE']), k)
+    const openK = await h.idSession(passedId('kim', doc('Kim')), k)
+    await h.verifier.sweep()
+    assert.ok(deleted(refusedK))
+    assert.equal(users().includes(vendorDataOf(refusedK)), false)
+    h.later(OPEN_FOR_MS)
+    await h.verifier.sweep()
+    assert.ok(deleted(openK))
+    assert.ok(users().includes(vendorDataOf(openK)))
+
+    // Didit not answering a user's deletion: its session stays too, and both are tried again.
+    const q = await aNumber()
+    const refusedQ = await h.session(refusedWith([]), q)
+    h.faces.usersDown = true
+    await h.verifier.sweep()
+    assert.equal(deleted(refusedQ), false)
+    assert.equal(h.logs.at(-1), 'verifier: 1 Didit user could not be deleted, kept for the next sweep (Error)')
+    h.faces.usersDown = false
+    await h.verifier.sweep()
+    assert.ok(deleted(refusedQ) && users().includes(vendorDataOf(refusedQ)))
+
+    // Didit not saying what an open session came to: whose it is is not known, so nothing is released.
+    const p = await aNumber()
+    const refusedP = await h.session(refusedWith([]), p)
+    assert.equal((await faceSignature(h, refusedP, p)).status, 403)
+    const openX = await h.idSession(passedId('xia', doc('Xia')), await aNumber())
+    h.ids.down = true
+    await h.verifier.sweep()
+    assert.equal(deleted(refusedP), false)
+    h.ids.down = false
+    await h.verifier.sweep()
+    assert.ok(deleted(refusedP) && users().includes(vendorDataOf(refusedP)))
+    assert.equal(users().includes(vendorDataOf(openX)), false, 'and the open one’s stays')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('the scrambled copy: an ID check whose first name, first last name and birth date match another number’s copy is refused, known_person, when Didit matched its face, from any country, or when its person deleted that face; a stranger who shares them, and the same number again, pass', async () => {
+  const secret = secretJson()
+  const h = await start({ secret: secret.json })
+  try {
+    const key = derived(secret.bytes, 'vendor-data')
+    const [a, b, c, d, e] = [await aNumber(), await aNumber(), await aNumber(), await aNumber(), await aNumber()]
+    const ada = doc('Lovelace')
+    assert.equal((await idSignature(h, await h.idSession(passedId('ada', ada), a), a)).status, 200)
+
+    // Another passkey of hers, b: Didit matched her face to a's. Refused, its payment ended at once, as no try can pass.
+    const again = await h.idSession(passedId('ada', ada, { knownFaces: [numberHash(key, a)] }), b)
+    assert.deepEqual(await idSignature(h, again, b), { status: 403, body: { error: 'known_person' } })
+    assert.equal(h.payments.state(h.paidFor.get(again)!), 'cancelled')
+    // Her ID from a second country, another type, a second given and family name, its own numbers: the same first name, first last name and birth date, and her face.
+    const abroad = doc('Lovelace Byron', { first_name: 'Ada Augusta', issuing_state: 'IRL', document_type: 'Identity Card', personal_number: '1234567TA', document_number: 'CD7654321' })
+    assert.deepEqual(await idSignature(h, await h.idSession(passedId('ada', abroad, { knownFaces: [numberHash(key, a)] }), b), b), { status: 403, body: { error: 'known_person' } })
+    assert.deepEqual((await signatureBack(h, b)).body.id, [], 'b holds no ID signature')
+    // Kept as refused, so the sweep deletes the session in Didit at once.
+    await h.verifier.sweep()
+    assert.ok(h.ids.deleted.includes(again))
+
+    // A stranger who shares her details: Didit matched another face, not a's, so c gets its signature, and both are kept; her ID has its own number.
+    assert.equal((await idSignature(h, await h.idSession(passedId('eve', { ...ada, document_number: 'EV1234567' }, { knownFaces: ['f'.repeat(64)] }), c), c)).status, 200)
+    // a adding another ID: always fine, whatever Didit matched.
+    assert.equal((await idSignature(h, await h.idSession(passedId('ada', abroad, { knownFaces: [numberHash(key, c)] }), a), a)).status, 200)
+
+    // Two checks of one person at once, under two numbers, Didit matching each to the other: one passes.
+    const [f, g] = [await aNumber(), await aNumber()]
+    const zoe = doc('Zed', { first_name: 'Zoe' })
+    const fs = await h.idSession(passedId('zoe', zoe, { knownFaces: [numberHash(key, g)] }), f)
+    const gs = await h.idSession(passedId('zoe', zoe, { knownFaces: [numberHash(key, f)] }), g)
+    assert.deepEqual((await Promise.all([idSignature(h, fs, f), idSignature(h, gs, g)])).map((r) => r.status).sort(), [200, 403])
+
+    // a deletes her face: 28 days on, Didit holds none of hers, and the file keeps that she deleted it...
+    assert.equal((await h.post('/delete', { number: a.toString() })).status, 200)
+    h.later(DELETE_AFTER_MS)
+    await h.verifier.sweep()
+    assert.ok(h.faces.deletedUsers.includes(numberHash(key, a)))
+    // ...so a match alone refuses d, whose face Didit matched to nobody's, though c, the stranger, was never matched,
+    assert.deepEqual(await idSignature(h, await h.idSession(passedId('ada', abroad), d), d), { status: 403, body: { error: 'known_person' } })
+    // and one that does not match passes: another birth date.
+    assert.equal((await idSignature(h, await h.idSession(passedId('ada', doc('Lovelace', { date_of_birth: '1990-04-02', document_number: 'LB1990402' })), e), e)).status, 200)
+
+    // Each number with an ID signature keeps its copy of who the person is: a's two IDs, one row, as they give the same three details; c's, e's, and one of f's and g's.
+    await h.verifier.close()
+    const db = new DatabaseSync(h.dbPath, { readOnly: true })
+    const rows = db.prepare("SELECT owner, count(*) AS n FROM fingerprints WHERE kind = 'name' GROUP BY owner").all().map((r) => [Buffer.from(r.owner as Uint8Array).toString('hex'), r.n as number] as const)
+    db.close()
+    const passedOne = [f, g].find((k) => rows.some(([owner]) => owner === numberHash(key, k)))!
+    assert.deepEqual(new Map(rows), new Map([[numberHash(key, a), 1], [numberHash(key, c), 1], [numberHash(key, passedOne), 1], [numberHash(key, e), 1]]))
+  } finally {
+    await h.verifier.close().catch(() => {})
+  }
+})
+
+test('the match rule: a match of the copy is refused while Didit holds the earlier face only when Didit names it, a different face passes; once its person deleted the face, always; a changed name matches nothing; a number that holds an ID signature is never refused; the face check is open to a person refused the ID check', async () => {
+  const secret = secretJson()
+  const h = await start({ secret: secret.json })
+  try {
+    const key = derived(secret.bytes, 'vendor-data')
+    const face = (k: bigint) => numberHash(key, k)
+    const ana = (over: Record<string, string> = {}) => doc('Ruiz Peña', { first_name: 'Ana Sofía', date_of_birth: '1990-05-12', issuing_state: 'MEX', ...over })
+    const passport = (over: Record<string, string> = {}) => doc('RUIZ', { first_name: 'ANA', date_of_birth: '1990-05-12', issuing_state: 'ESP', document_type: 'Passport', ...over })
+    // Each check's document its own number, so no check here is refused for a known document.
+    const check = async (read: Record<string, string>, over: object = {}) => {
+      const k = await aNumber()
+      const res = await idSignature(h, await h.idSession(passedId('x', { ...read, document_number: `D${k.toString(16).slice(0, 12)}` }, over), k), k)
+      return [res.status, res.body.error ?? null, k] as const
+    }
+    const status = async (read: Record<string, string>, over: object = {}) => (await check(read, over)).slice(0, 2)
+    const REFUSED = [403, 'known_person']
+    const PASSED = [200, null]
+
+    // The earlier person, n; her face is held at Didit.
+    const [, , n] = await check(ana())
+    assert.deepEqual(await status(passport(), { knownFaces: [face(n)] }), REFUSED, 'Didit names her face: the same face, from another country')
+    assert.deepEqual(await status(passport(), { knownFaces: ['f'.repeat(64)] }), PASSED, 'a different face: a stranger with the same name and birth date')
+    assert.deepEqual(await status(passport()), PASSED, 'Didit named no face')
+    // Another first name, first last name or birth date matches nothing, Didit naming her face or not.
+    for (const other of [passport({ first_name: 'ANIA' }), passport({ last_name: 'RUIS' }), passport({ date_of_birth: '1990-05-13' })]) assert.deepEqual(await status(other, { knownFaces: [face(n)] }), PASSED, JSON.stringify(other))
+    // A changed name matches no copy: her face is never checked, and she gets a second ID signature, though Didit names it.
+    assert.deepEqual(await status(passport({ last_name: 'PENA RUIZ' }), { knownFaces: [face(n)] }), PASSED)
+
+    // She deletes her face. 28 days on, Didit holds none of her; the file keeps that she deleted it.
+    assert.equal((await h.post('/delete', { number: n.toString() })).status, 200)
+    h.later(DELETE_AFTER_MS)
+    await h.verifier.sweep()
+    assert.ok(h.faces.deletedUsers.includes(face(n)))
+    // Refused with no face to compare, whatever the new ID shows besides the name and the birth date, and whoever the person is.
+    assert.deepEqual(await status(passport()), REFUSED, 'a match')
+    assert.deepEqual(await status(ana({ personal_number: 'ANOTHER', document_number: 'OTHER1' })), REFUSED, 'another number on the new ID makes no difference')
+    assert.deepEqual(await status(passport(), { knownFaces: ['f'.repeat(64)] }), REFUSED, 'nor does another face')
+    // The match is of the name and the birth date alone: another of either passes.
+    assert.deepEqual(await status(passport({ date_of_birth: '1990-05-13' })), PASSED)
+    assert.deepEqual(await status(passport({ last_name: 'PENA RUIZ' })), PASSED, 'a changed name')
+
+    // A person refused the ID check can still get a face signature: the face check compares faces, and Didit holds none of hers.
+    const k = await aNumber()
+    const refused = await h.idSession(passedId('x', passport()), k)
+    assert.deepEqual(await idSignature(h, refused, k), { status: 403, body: { error: 'known_person' } })
+    assert.equal((await faceCheck(h, passed('ana'), k)).status, 200)
+
+    // A number that holds an ID signature is never refused, whatever matches: her own passport, an added ID.
+    const added = await h.idSession(passedId('x', passport()), n)
+    assert.equal((await idSignature(h, added, n)).status, 200, 'her own copy matches, and her face is deleted: still not refused')
+  } finally {
+    await h.verifier.close().catch(() => {})
+  }
+})
+
+test('a face deleted: POST /delete waits 28 days and can be undone till then; then every session Didit holds of the number is erased and its Didit user deleted, the signatures and scrambled copies kept, and POST /signature says so for 90 days', async () => {
+  const secret = secretJson()
+  const h = await start({ secret: secret.json })
+  try {
+    const key = derived(secret.bytes, 'vendor-data')
+    const day = (at: number) => new Date(at).toISOString().slice(0, 10)
+    const n = await aNumber()
+    const mine = numberHash(key, n)
+    const ask = (path: string, k = n) => h.post(path, { number: k.toString() })
+    // Nothing to delete for a number with no signature, and nothing to undo; a body of anything else refused.
+    assert.deepEqual(await ask('/delete'), { status: 409, body: { error: 'nothing_to_delete' } })
+    assert.deepEqual(await ask('/delete/undo'), { status: 409, body: { error: 'nothing_to_undo' } })
+    for (const path of ['/delete', '/delete/undo']) {
+      assert.deepEqual(await h.post(path, { number: n.toString(), now: true }), { status: 400, body: { error: 'expected_exactly_number' } })
+      assert.deepEqual(await h.post(path, { number: '-1' }), { status: 400, body: { error: 'bad_number' } })
+    }
+
+    const signed = await face(h, 'ada', n)
+    const idSession = await h.idSession(passedId('ada', doc('Lovelace')), n)
+    const id = await idSignature(h, idSession, n)
+    assert.equal(id.status, 200)
+    const first = { deletion: { state: 'requested', runsOn: day(h.now() + DELETE_AFTER_MS) } }
+    assert.deepEqual(await ask('/delete'), { status: 200, body: first })
+    h.later(OPEN_FOR_MS)
+    assert.deepEqual(await ask('/delete'), { status: 200, body: first }, 'asked again while it waits: the same day')
+    assert.deepEqual((await signatureBack(h, n)).body.deletion, first.deletion)
+    // Undone; asked again, a new day.
+    assert.deepEqual(await ask('/delete/undo'), { status: 200, body: { deletion: { state: 'undone' } } })
+    assert.equal((await signatureBack(h, n)).body.deletion, null)
+    assert.deepEqual(await ask('/delete/undo'), { status: 409, body: { error: 'nothing_to_undo' } })
+    const runsOn = day(h.now() + DELETE_AFTER_MS)
+    assert.deepEqual((await ask('/delete')).body, { deletion: { state: 'requested', runsOn } })
+
+    // A session Didit still holds of n that the verifier does not know of, as one opened by hand, and one of someone else's.
+    const unknown = randomUUID()
+    h.faces.sessions.set(unknown, passed('ada', { vendorData: mine }))
+    const theirs = randomUUID()
+    h.faces.sessions.set(theirs, passed('bob', { vendorData: 'b'.repeat(64) }))
+    h.later(DELETE_AFTER_MS - 1)
+    await h.verifier.sweep()
+    assert.deepEqual([h.faces.erased, h.faces.deletedUsers], [[], []], 'nothing before its time')
+    h.later(1)
+    await h.verifier.sweep()
+    assert.deepEqual([h.faces.erased, h.faces.deletedUsers], [[unknown], []], 'every session Didit holds of n erased, and nobody else’s')
+    await h.verifier.sweep()
+    assert.deepEqual([h.faces.erased, h.faces.deletedUsers], [[unknown], [mine]], 'and once Didit lists none, its user')
+    assert.ok(h.faces.sessions.has(theirs))
+    await h.verifier.sweep()
+    assert.deepEqual(h.faces.deletedUsers, [mine], 'once')
+    const back = (await signatureBack(h, n)).body
+    assert.deepEqual([back.face, back.id], [own(signed.signature), [own(id.body.id)]], 'the signatures stay')
+    assert.deepEqual(back.deletion, { state: 'done', doneOn: day(h.now()) })
+    assert.deepEqual(await ask('/delete/undo'), { status: 409, body: { error: 'nothing_to_undo' } }, 'too late to undo')
+
+    // Its next face check keeps a template again: Didit holds none of n's.
+    const next = await face(h, 'ada', n)
+    h.later(SIGNED_FOR_MS)
+    await h.verifier.sweep()
+    assert.equal(h.faces.keptFaces.at(-1), next.sessionId)
+
+    // Didit not answering a list or an erasure: tried again at the next sweep, logged without the number.
+    const m = await aNumber()
+    const bob = await face(h, 'bob', m)
+    await ask('/delete', m)
+    h.later(DELETE_AFTER_MS)
+    h.faces.erasingDown = true
+    await h.verifier.sweep()
+    assert.deepEqual(h.logs, ['verifier: 1 face deletion could not be finished in Didit, tried again at the next sweep (Error)'])
+    h.faces.erasingDown = false
+    await h.verifier.sweep()
+    assert.equal(h.faces.deletedUsers.at(-1), numberHash(key, m))
+
+    // 90 days after it ran, the deletion is forgotten; and every payment, 30 days after its first session.
+    h.later(DELETED_KEPT_MS)
+    await h.verifier.sweep()
+    assert.equal((await signatureBack(h, n)).body.deletion, null)
+    await h.verifier.close()
+    assertKept(h.dbPath, {
+      sessions: [[signed.sessionId, n, 'face'], [idSession, n, 'id'], [next.sessionId, n, 'face'], [bob.sessionId, m, 'face']],
+      // n's new face, held again; m's, deleted, kept so for good; both deletions, and the payment, forgotten.
+      faces: [mine],
+      deletedFaces: [numberHash(key, m)],
+      fingerprints: [[mine, 1]],
+      documents: [[mine, 1]],
+      never: [],
+    })
+  } finally {
+    await h.verifier.close().catch(() => {})
+  }
+})
+
+test('a face’s five years over: its Didit user, its number’s scrambled copy and its row all go together, tried again if Didit does not answer; a match of them is then no match, though Didit still names the face', async () => {
+  const secret = secretJson()
+  const h = await start({ secret: secret.json })
+  try {
+    const key = derived(secret.bytes, 'vendor-data')
+    const [n, m] = [await aNumber(), await aNumber()]
+    const first = await h.idSession(passedId('ada', doc('Lovelace')), n)
+    assert.equal((await idSignature(h, first, n)).status, 200)
+    const copies = () => {
+      const db = new DatabaseSync(h.dbPath, { readOnly: true })
+      try {
+        return [db.prepare('SELECT count(*) AS n FROM fingerprints').get()!.n, db.prepare('SELECT count(*) AS n FROM faces').get()!.n]
+      } finally {
+        db.close()
+      }
+    }
+    assert.deepEqual(copies(), [2, 1], 'a copy of who the person is, one of the document’s number, and a face')
+    h.later(FACE_KEPT_MS - 1)
+    await h.verifier.sweep()
+    assert.deepEqual(h.faces.deletedUsers, [], 'not before')
+    assert.deepEqual(copies(), [2, 1])
+    // Till then a match of n's copy, with Didit naming n's face, is refused.
+    const before = await h.idSession(passedId('ada', doc('Lovelace'), { knownFaces: [numberHash(key, n)] }), m)
+    assert.deepEqual(await idSignature(h, before, m), { status: 403, body: { error: 'known_person' } })
+    h.later(1)
+    h.faces.usersDown = true
+    await h.verifier.sweep()
+    assert.deepEqual(h.logs, ['verifier: 1 Didit user could not be deleted, kept for the next sweep (Error)'])
+    assert.deepEqual(copies(), [2, 1], 'the copies stay while its user does')
+    h.faces.usersDown = false
+    await h.verifier.sweep()
+    await h.verifier.sweep()
+    assert.deepEqual(h.faces.deletedUsers, [numberHash(key, n)], 'once')
+    assert.deepEqual(copies(), [0, 0], 'its copies and its row go with its user')
+    // The same check now: Didit names n's face, there is no copy of n's to match, and m gets its signature.
+    const later = await h.idSession(passedId('ada', doc('Lovelace'), { knownFaces: [numberHash(key, n)] }), m)
+    assert.equal((await idSignature(h, later, m)).status, 200)
+    await h.verifier.close()
+    // m's face and copy kept, as Didit held none of m's; n's gone, its signatures kept.
+    assertKept(h.dbPath, {
+      sessions: [[first, n, 'id'], [later, m, 'id']],
+      toDelete: [later],
+      // The refused check, deleted in Didit at once and its code kept till its day.
+      opened: [[before, null]],
+      refused: [[before, 'known_person']],
+      payments: [[h.paidFor.get(later)!, ID_TRIES, true], [h.paidFor.get(before)!, ID_TRIES, true]],
+      faces: [numberHash(key, m)],
+      fingerprints: [[numberHash(key, m), 1]],
+      documents: [[numberHash(key, m), 1]],
+      never: [],
+    })
+  } finally {
+    await h.verifier.close().catch(() => {})
+  }
+})
+
+test('a lost passkey stays locked out until five years after Didit first kept the face, whether or not the face was deleted; then the mark that it was deleted goes with the copies, and a new passkey counts as new', async () => {
+  const secret = secretJson()
+  const h = await start({ secret: secret.json })
+  try {
+    const key = derived(secret.bytes, 'vendor-data')
+    const [kept, gone] = [await aNumber(), await aNumber()]
+    // Two people, both signed at once: one keeps their face, one deletes it.
+    assert.equal((await idSignature(h, await h.idSession(passedId('ada', doc('Lovelace')), kept), kept)).status, 200)
+    assert.equal((await idSignature(h, await h.idSession(passedId('bob', doc('Byron', { first_name: 'George' })), gone), gone)).status, 200)
+    assert.equal((await h.post('/delete', { number: gone.toString() })).status, 200)
+    h.later(DELETE_AFTER_MS)
+    await h.verifier.sweep()
+    assert.deepEqual(h.faces.deletedUsers, [numberHash(key, gone)], 'its user went with the deletion')
+    // The mark of the deletion keeps the date its years end, and nothing is kept "for good".
+    const db = () => new DatabaseSync(h.dbPath, { readOnly: true })
+    const rows = () => {
+      const d = db()
+      try {
+        return d.prepare('SELECT deleted, until FROM faces ORDER BY deleted').all().map((r) => [r.deleted, r.until])
+      } finally {
+        d.close()
+      }
+    }
+    assert.deepEqual(rows().map(([deleted]) => deleted), [0, 1])
+    assert.equal(rows()[0]![1], rows()[1]![1], 'both end on the same day: five years after the checks were signed')
+
+    // Locked out, a new passkey for either: the held face's by Didit naming it, the deleted one's with no face to name.
+    h.later(FACE_KEPT_MS - DELETE_AFTER_MS - 1)
+    await h.verifier.sweep()
+    const attempt = async (read: Record<string, string>, over: object) => {
+      const k = await aNumber()
+      return (await idSignature(h, await h.idSession(passedId('x', read, over), k), k)).status
+    }
+    assert.equal(await attempt(doc('Lovelace'), { knownFaces: [numberHash(key, kept)] }), 403, 'the face Didit holds, named')
+    assert.equal(await attempt(doc('Byron', { first_name: 'George' }), {}), 403, 'the face its person deleted')
+    // The day: the held one's user goes, the deleted one's has gone; its copy and its row with it.
+    h.later(1)
+    await h.verifier.sweep()
+    assert.deepEqual(h.faces.deletedUsers.sort(), [numberHash(key, kept), numberHash(key, gone)].sort(), 'each user once')
+    assert.deepEqual(rows(), [])
+    const d = db()
+    assert.equal(d.prepare('SELECT count(*) AS n FROM fingerprints').get()!.n, 0)
+    d.close()
+    // A new passkey now counts as new, for either.
+    assert.equal(await attempt(doc('Lovelace'), { knownFaces: [numberHash(key, kept)] }), 200)
+    assert.equal(await attempt(doc('Byron', { first_name: 'George' }), {}), 200)
+  } finally {
+    await h.verifier.close().catch(() => {})
+  }
+})
+
+test('a payment’s hash is kept 30 days after its first session, then forgotten; forgotten, it opens nothing, as Stripe says when it was made', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    const payment = await h.paid(n)
+    await h.idSession(passedId('ada', doc('Lovelace'), { status: 'In Progress' }), n, payment)
+    h.later(PAYMENT_KEPT_MS - 1)
+    await h.verifier.sweep()
+    const kept = () => {
+      const db = new DatabaseSync(h.dbPath, { readOnly: true })
+      try {
+        return db.prepare('SELECT count(*) AS n FROM payments').get()!.n
+      } finally {
+        db.close()
+      }
+    }
+    assert.equal(kept(), 1)
+    h.later(1)
+    await h.verifier.sweep()
+    assert.equal(kept(), 0)
+    assert.deepEqual(await h.post('/id/session', h.opening(payment)), { status: 402, body: { error: 'not_paid' } })
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('refusals, malformed requests, and Didit not answering', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    const refused: [ReturnType<typeof passed>, string][] = [
+      [passed('g', { workflowId: ID_WORKFLOW }), 'wrong_workflow'],
+      [passed('g', { status: 'Declined' }), 'other'],
+      [passed('g', { status: 'Declined', risks: ['DUPLICATED_FACE'] }), 'known_face'],
+      [passed('g', { status: 'In Review', risks: ['LOW_FACE_LUMINANCE'] }), 'face_unclear'],
+      [passed('g', { status: 'Expired' }), 'expired'],
+      [passed('g', { status: 'Abandoned' }), 'expired'],
+      [passed('g', { status: 'Not Started' }), 'not_approved'],
+      [passed('g', { status: 'In Progress' }), 'not_approved'],
+      [passed('g', { liveness: [] }), 'wrong_workflow'],
+      [passed('g', { liveness: [{ status: 'Declined' }] }), 'wrong_workflow'],
+      [passed('g', { faceImage: null }), 'face_unclear'],
+      [passed('none'), 'face_unclear'],
+    ]
+    for (const [decision, error] of refused) {
+      assert.deepEqual(await faceCheck(h, decision, await aNumber()), { status: 403, body: { error } }, error)
+    }
+    assert.deepEqual(await faceSignature(h, '4c5c7f3a-1f82-4f3b-8d8e-1a8d2d2f9b7a', n), { status: 403, body: { error: 'unknown_session' } })
+
+    const idRefused: [Partial<ReturnType<typeof passed>>, string][] = [
+      [{ workflowId: FACE_WORKFLOW }, 'wrong_workflow'],
+      [{ status: 'Declined', documents: [{ status: 'Declined' }] }, 'other'],
+      [{ status: 'Declined', risks: ['LOW_FACE_MATCH_SIMILARITY'] }, 'face_mismatch'],
+      [{ status: 'Expired' }, 'expired'],
+      [{ documents: [] }, 'wrong_workflow'],
+      [{ documents: [{ status: 'Declined' }] }, 'wrong_workflow'],
+      [{ faceMatches: [] }, 'wrong_workflow'],
+      [{ faceMatches: [{ status: 'In Review' }] }, 'wrong_workflow'],
+      [{ document: null }, 'wrong_workflow'],
+      [{ faceImage: null }, 'face_unclear'],
+    ]
+    for (const [over, error] of idRefused) {
+      const person = `p-${randomBytes(4).toString('hex')}`
+      const k = await aNumber()
+      assert.deepEqual(await idSignature(h, await h.idSession(passedId(person, doc(person), over), k), k), { status: 403, body: { error } }, error)
+    }
+    // A face session is not an ID session, and no payment opened it; and the other way round, one application's sessions on another workflow.
+    assert.deepEqual(await idSignature(h, await h.session(passed('alice'), n), n, await h.knownPayment()), { status: 402, body: { error: 'not_paid' } })
+    assert.deepEqual(await faceSignature(h, await h.idSession(passedId('alice'), n), n), { status: 403, body: { error: 'wrong_workflow' } })
+
+    const sessionId = await h.session(passed('gina'), n)
+    h.faces.down = true
+    assert.deepEqual(await faceSignature(h, sessionId, n), { status: 502, body: { error: 'face_check_unavailable' } })
+    h.faces.down = false
+    h.faces.photoDown = true
+    assert.deepEqual(await faceSignature(h, sessionId, n), { status: 502, body: { error: 'face_check_unavailable' } })
+    h.faces.photoDown = false
+
+    const bad: [unknown, number, string][] = [
+      ['nope', 400, 'not_json'],
+      [[1], 400, 'not_an_object'],
+      [{ sessionId }, 400, 'expected_exactly_sessionId_and_number'],
+      [{ sessionId, number: 5 }, 400, 'expected_exactly_sessionId_and_number'],
+      [{ sessionId, number: '5', more: 1 }, 400, 'expected_exactly_sessionId_and_number'],
+      [{ sessionId: 'x', number: '5' }, 400, 'bad_session_id'],
+      [{ sessionId, number: '05' }, 400, 'bad_number'],
+      [{ sessionId, number: '-5' }, 400, 'bad_number'],
+      [{ sessionId, number: (2n ** 254n).toString() }, 400, 'bad_number'],
+      [{ sessionId, number: 'x'.repeat(5000) }, 413, 'too_large'],
+    ]
+    for (const [body, status, error] of bad) assert.deepEqual(await h.post('/face/signature', body), { status, body: { error } }, error)
+    // The ID signature takes the payment too.
+    const payment = await h.knownPayment()
+    const idBad: [unknown, number, string][] = [
+      ['nope', 400, 'not_json'],
+      [[1], 400, 'not_an_object'],
+      [{ sessionId, number: '5' }, 400, 'expected_exactly_sessionId_and_number_and_payment'],
+      [{ sessionId, number: '5', payment: 5 }, 400, 'expected_exactly_sessionId_and_number_and_payment'],
+      [{ sessionId, number: '5', payment, more: 1 }, 400, 'expected_exactly_sessionId_and_number_and_payment'],
+      [{ sessionId: 'x', number: '5', payment }, 400, 'bad_session_id'],
+      [{ sessionId, number: '05', payment }, 400, 'bad_number'],
+      [{ sessionId, number: '5', payment: 'pi_3Mtw' }, 400, 'bad_payment'],
+      [{ sessionId, number: '5', payment: checkoutOf(payment) }, 400, 'bad_payment'],
+      [{ sessionId, number: '5', payment: 'x'.repeat(5000) }, 413, 'too_large'],
+    ]
+    for (const [body, status, error] of idBad) assert.deepEqual(await h.post('/id/signature', body), { status, body: { error } }, error)
+    // A session is opened for a number, and nothing else.
+    const opening: [unknown, string][] = [
+      [{}, 'expected_exactly_number'],
+      [{ x: 1 }, 'expected_exactly_number'],
+      [{ number: 5 }, 'expected_exactly_number'],
+      [{ number: '5', x: 1 }, 'expected_exactly_number'],
+      [{ number: '05' }, 'bad_number'],
+      [{ number: (2n ** 254n).toString() }, 'bad_number'],
+    ]
+    for (const [body, error] of opening) assert.deepEqual(await h.post('/face/session', body), { status: 400, body: { error } }, error)
+    assert.deepEqual(await h.post('/nowhere'), { status: 404, body: { error: 'not_found' } })
+    assert.deepEqual(await h.post('/verifier.json'), { status: 404, body: { error: 'not_found' } })
+    assert.equal((await fetch(h.verifier.url + '/face/signature')).status, 405)
+    h.faces.down = true
+    assert.deepEqual(await h.post('/face/session', { number: n.toString() }), { status: 502, body: { error: 'face_check_unavailable' } })
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('the ID check is paid through Stripe: a Checkout page for a number, sending the person back to an app; the payment carries the number, locked, and opens sessions for it alone', async () => {
+  const secret = secretJson()
+  const h = await start({ secret: secret.json })
+  try {
+    const n = await aNumber()
+    const made = await h.post('/id/payment', { number: n.toString(), returnUrl: 'https://app.example/paid?for=id' })
+    assert.equal(made.status, 201, JSON.stringify(made.body))
+    assert.deepEqual(Object.keys(made.body).sort(), ['payment', 'url'])
+    const { payment } = made.body
+    // Its Checkout Session's id, a dot, and the number locked under the key the text `payment` derives: Stripe never sees it.
+    assert.match(payment, /^cs_test_[A-Za-z0-9]+\.[A-Za-z0-9_-]{80}$/)
+    assert.equal(made.body.url, `https://checkout.stripe.example/c/pay/${checkoutOf(payment)}`)
+    assert.equal(payment.includes(n.toString()), false)
+    assert.equal(h.payments.returnUrls.get(checkoutOf(payment)), 'https://app.example/paid?for=id', 'Stripe is told where to send the person back')
+    for (const returnUrl of ['https://other.example/', 'not a url']) {
+      assert.deepEqual(await h.post('/id/payment', { number: n.toString(), returnUrl }), { status: 400, body: { error: 'bad_return_url' } }, returnUrl)
+    }
+    for (const [body, code] of [
+      [{}, 'expected_exactly_number'],
+      [{ number: n.toString(), x: 1 }, 'expected_exactly_number'],
+      [{ returnUrl: 'https://app.example/' }, 'expected_exactly_number_and_returnUrl'],
+      [{ number: n.toString(), returnUrl: 3 }, 'expected_exactly_number_and_returnUrl'],
+      [{ number: n.toString(), returnUrl: 'https://app.example/', x: 1 }, 'expected_exactly_number_and_returnUrl'],
+    ] as const) {
+      assert.deepEqual(await h.post('/id/payment', body), { status: 400, body: { error: code } }, JSON.stringify(body))
+    }
+    assert.deepEqual(await h.post('/id/payment', { number: '05', returnUrl: 'https://app.example/' }), { status: 400, body: { error: 'bad_number' } })
+
+    // Not paid yet: no session, and Stripe is asked again next time.
+    const session = (p: string) => h.post('/id/session', h.opening(p))
+    assert.deepEqual(await session(payment), { status: 402, body: { error: 'not_paid' } })
+    const key = derived(secret.bytes, 'payment')
+    assert.deepEqual(await session(lockPayment(key, 'cs_test_unknown', n)), { status: 402, body: { error: 'not_paid' } }, 'one Stripe does not have')
+    h.payments.pay(payment)
+    const opened = await session(payment)
+    assert.equal(opened.status, 201)
+    assert.deepEqual([h.ids.created, h.faces.created], [1, 0], 'on the ID check’s Didit, and only there')
+    assert.equal(h.ids.vendorData.get(opened.body.sessionId), numberHash(derived(secret.bytes, 'vendor-data'), n), 'for the payment’s own number')
+    assert.equal(h.payments.state(payment), 'held', 'paying only holds the price')
+    const asked = h.payments.asked
+    assert.equal((await session(payment)).status, 201)
+    assert.equal(h.payments.asked, asked + 1, 'Stripe is asked each time whether it still holds the money')
+
+    // Didit not answering gives the try back.
+    h.ids.down = true
+    assert.deepEqual(await session(payment), { status: 502, body: { error: 'face_check_unavailable' } })
+    h.ids.down = false
+    assert.equal((await session(payment)).status, 201, `the try given back: ${ID_TRIES} sessions in all`)
+    const asking = h.payments.asked
+    assert.deepEqual(await session(payment), { status: 409, body: { error: 'payment_used' } }, 'no more tries')
+    assert.equal(h.payments.asked, asking, 'nor a question to Stripe')
+    assert.equal(h.ids.created, ID_TRIES)
+
+    // One clock: a payment opens sessions only in its first day; a hold cancelled at Stripe opens none.
+    const slow = await h.paid(n)
+    assert.equal((await session(slow)).status, 201)
+    h.later(OPEN_FOR_MS - 1)
+    assert.equal((await session(slow)).status, 201, 'within its day')
+    h.later(1)
+    assert.deepEqual(await session(slow), { status: 402, body: { error: 'not_paid' } }, 'a day after it was held')
+    const dropped = await h.paid(n)
+    await h.payments.cancel(checkoutOf(dropped))
+    assert.deepEqual(await session(dropped), { status: 402, body: { error: 'not_paid' } }, 'its hold cancelled')
+    assert.equal(h.ids.created, ID_TRIES + 2)
+
+    // The payment alone; one the verifier did not make, or altered, opens nothing.
+    const fresh = await h.paid(n)
+    const [id, locked] = fresh.split('.') as [string, string]
+    const other = await h.paid(await aNumber())
+    const flipped = `${locked.slice(0, 20)}${locked[20] === 'A' ? 'B' : 'A'}${locked.slice(21)}`
+    const preset = { way: 'photo', country: 'GBR' }
+    const FIELDS = 'expected_exactly_payment_and_way_and_country'
+    const bad: [unknown, string][] = [
+      [{}, FIELDS],
+      [{ payment: fresh }, FIELDS],
+      [{ payment: fresh, way: 'photo' }, FIELDS],
+      [{ payment: 5, ...preset }, FIELDS],
+      [{ payment: fresh, ...preset, country: 5 }, FIELDS],
+      [{ payment: fresh, ...preset, x: 1 }, FIELDS],
+      [{ payment: fresh, ...preset, number: n.toString() }, FIELDS],
+      [{ payment: fresh, ...preset, documentType: 5 }, `${FIELDS}_and_documentType`],
+      [{ payment: fresh, ...preset, returnUrl: 5 }, `${FIELDS}_and_returnUrl`],
+      [{ payment: fresh, ...preset, documentType: 'P', returnUrl: 5 }, `${FIELDS}_and_documentType_and_returnUrl`],
+      [{ returnUrl: 'https://app.example/' }, `${FIELDS}_and_returnUrl`],
+      [{ payment: fresh, ...preset, returnUrl: 'https://other.example/' }, 'bad_return_url'],
+      [{ payment: 'pi_3Mtw', ...preset }, 'bad_payment'],
+      [{ payment: id, ...preset }, 'bad_payment'],
+      [{ payment: `${id}.${flipped}`, ...preset }, 'bad_payment'],
+      [{ payment: `${checkoutOf(other)}.${locked}`, ...preset }, 'bad_payment'],
+      [{ payment: lockPayment(new Uint8Array(32), id, n), ...preset }, 'bad_payment'],
+      [{ payment: `cs_test_a/b.${locked}`, ...preset }, 'bad_payment'],
+    ]
+    for (const [body, error] of bad) assert.deepEqual(await h.post('/id/session', body), { status: 400, body: { error } }, JSON.stringify(body))
+
+    const unasked = await h.paid(n)
+    h.payments.down = true
+    assert.deepEqual(await h.post('/id/payment', { number: n.toString(), returnUrl: 'https://app.example/' }), { status: 502, body: { error: 'payment_unavailable' } })
+    assert.deepEqual(await session(unasked), { status: 502, body: { error: 'payment_unavailable' } })
+    assert.equal(h.ids.created, ID_TRIES + 2, 'a refused request never reaches Didit')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('one payment, one ID check’s signatures, from a session it opened: a try that will never pass leaves the hold for the next, the last ends it, and a new signature takes it', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    const payment = await h.paid(n)
+    // Declined, then expired: two tries, and the payment still gives its signatures.
+    const declined = await h.idSession(passedId('ada', doc('Lovelace'), { status: 'Declined' }), n, payment)
+    assert.deepEqual(await idSignature(h, declined, n), { status: 403, body: { error: 'other' } })
+    const expired = await h.idSession(passedId('ada', doc('Lovelace'), { status: 'Expired' }), n, payment)
+    assert.deepEqual(await idSignature(h, expired, n), { status: 403, body: { error: 'expired' } })
+    assert.equal(h.payments.state(payment), 'held', 'its hold stays for the next try')
+    const third = await h.idSession(passedId('ada', doc('Lovelace')), n, payment)
+    const signed = await idSignature(h, third, n)
+    assert.equal(signed.status, 200, JSON.stringify(signed.body))
+    assert.equal(h.payments.state(payment), 'taken', 'a new signature takes it')
+
+    // Used up: no more sessions, and no signature for any other session.
+    assert.deepEqual(await h.post('/id/session', h.opening(payment)), { status: 409, body: { error: 'payment_used' } })
+    const b = await aNumber()
+    const other = await h.idSession(passedId('bea', doc('Brontë')), b)
+    assert.deepEqual(await idSignature(h, other, b, payment), { status: 409, body: { error: 'payment_used' } }, 'one check a payment')
+    // Sent again within its hour, the session gives the same signatures, and uses nothing.
+    assert.deepEqual((await idSignature(h, third, n)).body, signed.body)
+
+    // A payment Stripe was never asked about, or one that did not open the session: no signature, and Didit is not asked.
+    const sibling = await h.idSession(passedId('cy', doc('Twombly')), await aNumber())
+    h.ids.down = true
+    assert.deepEqual(await idSignature(h, other, b, await h.paid(b)), { status: 402, body: { error: 'not_paid' } })
+    assert.deepEqual(await idSignature(h, other, b, h.paidFor.get(sibling)), { status: 402, body: { error: 'not_paid' } }, 'a session another payment opened')
+    h.ids.down = false
+    assert.equal((await idSignature(h, other, b)).status, 200, 'with its own')
+
+    // The last try refused ends the payment: its hold cancelled, at once.
+    const d = await aNumber()
+    const last = await h.paid(d)
+    for (let i = 0; i < ID_TRIES; i++) {
+      const session = await h.idSession(passedId('dee', doc('Dee'), { status: 'Declined' }), d, last)
+      assert.deepEqual(await idSignature(h, session, d), { status: 403, body: { error: 'other' } })
+      assert.equal(h.payments.state(last), i < ID_TRIES - 1 ? 'held' : 'cancelled', `try ${i + 1}`)
+    }
+    // Only its newest session ends it: an older one refused after the last was opened leaves the hold
+    // for that one, which may still pass.
+    const f = await aNumber()
+    const late = await h.paid(f)
+    const lateTries = []
+    for (let i = 0; i < ID_TRIES; i++) lateTries.push(await h.idSession(passedId('fay', doc('Fay'), { status: 'Declined' }), f, late))
+    h.ids.set(lateTries.at(-1)!, passedId('fay', doc('Fay')))
+    for (const older of lateTries.slice(0, -1)) assert.deepEqual(await idSignature(h, older, f), { status: 403, body: { error: 'other' } })
+    assert.equal(h.payments.state(late), 'held', 'an older try ends nothing')
+    assert.equal((await idSignature(h, lateTries.at(-1)!, f)).status, 200, 'and the newest gives its signatures')
+    assert.equal(h.payments.state(late), 'taken')
+
+    // An unfinished try, or a session that is none of the ID check's, ends nothing.
+    const e = await aNumber()
+    const unfinished = await h.paid(e)
+    const sessions = []
+    for (let i = 0; i < ID_TRIES; i++) sessions.push(await h.idSession(passedId('eli', doc('Eli'), { status: 'In Progress' }), e, unfinished))
+    assert.deepEqual(await idSignature(h, sessions.at(-1)!, e), { status: 403, body: { error: 'not_approved' } })
+    h.ids.set(sessions.at(-1)!, passedId('eli', doc('Eli'), { workflowId: FACE_WORKFLOW }))
+    assert.deepEqual(await idSignature(h, sessions.at(-1)!, e), { status: 403, body: { error: 'wrong_workflow' } })
+    // Asked for another number than the one it was opened for: no try of the payment's either.
+    h.ids.set(sessions.at(-1)!, passedId('eli', doc('Eli'), { status: 'Declined' }))
+    assert.deepEqual(await idSignature(h, sessions.at(-1)!, n), { status: 409, body: { error: 'session_used' } })
+    assert.equal(h.payments.state(unfinished), 'held')
+    h.ids.set(sessions[0]!, passedId('eli', doc('Eli')))
+    assert.equal((await idSignature(h, sessions[0]!, e)).status, 200, 'and its first session, once done, gives its signatures')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('Stripe or Didit failing a request: a 502, and one log line saying why by its status and codes alone, never its words, a key or an id', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    const unasked = await h.paid(n)
+    const payment = await h.knownPayment()
+    const sessionId = await h.session(passed('gina'), n)
+    const unavailable = (error: string) => ({ status: 502, body: { error } })
+
+    // Stripe refusing a new payment, as it refuses `payment_method_types`.
+    h.payments.down = true
+    h.payments.fail = new PaymentUnavailable('Stripe answered 400 to a new payment', { status: 400, codes: ['invalid_request_error', 'payment_method_types_no_longer_supported', 'payment_method_types'] })
+    assert.deepEqual(await h.post('/id/payment', { number: n.toString(), returnUrl: 'https://app.example/' }), unavailable('payment_unavailable'))
+    // Stripe refusing the key, asked about a payment: of what it sent, only what is a code.
+    const sent = ['invalid_request_error', 'Invalid API Key provided: sk_test_****ndin', 'sk_test_51standin', `sk_test_${'a'.repeat(99)}`, checkoutOf(unasked), unasked, sessionId, 'X', 'a'.repeat(65), { code: 'x' }]
+    h.payments.fail = new PaymentUnavailable('Stripe answered 401 to a payment', { status: 401, codes: sent })
+    assert.deepEqual(await h.post('/id/session', h.opening(unasked)), unavailable('payment_unavailable'))
+    // Stripe not reached: the error's kind alone.
+    h.payments.fail = new PaymentUnavailable('Stripe could not be reached')
+    assert.deepEqual(await h.post('/id/session', h.opening(unasked)), unavailable('payment_unavailable'))
+    h.payments.down = false
+
+    // Didit refusing to open a session, then to say what one decided; the photo's address refusing.
+    h.faces.down = true
+    h.faces.fail = new DiditUnavailable('Didit answered 402 to a new session', { status: 402, codes: ['insufficient_credits'] })
+    assert.deepEqual(await h.post('/face/session', { number: n.toString() }), unavailable('face_check_unavailable'))
+    h.faces.fail = new DiditUnavailable('Didit answered 401 to a decision', { status: 401, codes: [sessionId] })
+    assert.deepEqual(await faceSignature(h, sessionId, n), unavailable('face_check_unavailable'))
+    h.faces.down = false
+    h.faces.photoDown = true
+    h.faces.fail = new DiditUnavailable("the photo's address answered 403", { status: 403 })
+    assert.deepEqual(await faceSignature(h, sessionId, n), unavailable('face_check_unavailable'))
+    h.faces.photoDown = false
+    // Anything else thrown: its kind alone.
+    h.ids.down = true
+    assert.deepEqual(await h.post('/id/session', h.opening(payment)), unavailable('face_check_unavailable'))
+    h.ids.down = false
+
+    assert.deepEqual(h.logs, [
+      'verifier: payment_unavailable (PaymentUnavailable 400 invalid_request_error payment_method_types_no_longer_supported payment_method_types)',
+      'verifier: payment_unavailable (PaymentUnavailable 401 invalid_request_error)',
+      'verifier: payment_unavailable (PaymentUnavailable)',
+      'verifier: face_check_unavailable (DiditUnavailable 402 insufficient_credits)',
+      'verifier: face_check_unavailable (DiditUnavailable 401)',
+      'verifier: face_check_unavailable (DiditUnavailable 403)',
+      'verifier: face_check_unavailable (Error)',
+    ], 'one line for each')
+
+    // The sweep says why the last deletion Didit refused failed, the same way.
+    h.faces.fail = new DiditUnavailable('Didit answered 503 to a deletion', { status: 503 })
+    await face(h, 'hana', await aNumber())
+    h.later(SIGNED_FOR_MS)
+    h.faces.deleteDown = true
+    await h.verifier.sweep()
+    assert.equal(h.logs.at(-1), 'verifier: 1 session could not be deleted in Didit, kept for the next sweep (DiditUnavailable 503)')
+    h.faces.deleteDown = false
+
+    // Stripe failing to take a hold: a 502, and nothing used; the same session, asked again, takes it.
+    const m = await aNumber()
+    const held = await h.paid(m)
+    const taking = await h.idSession(passedId('ivo', doc('Ivo')), m, held)
+    h.payments.down = true
+    h.payments.fail = new PaymentUnavailable('Stripe answered 500 to a capture', { status: 500, codes: ['api_error'] })
+    assert.deepEqual(await idSignature(h, taking, m), unavailable('payment_unavailable'))
+    assert.equal(h.logs.at(-1), 'verifier: payment_unavailable (PaymentUnavailable 500 api_error)')
+    assert.equal(h.payments.state(held), 'held')
+    h.payments.down = false
+    assert.equal((await idSignature(h, taking, m)).status, 200)
+    // Failing to cancel one: the refusal still answered, and the hold left for the hourly search.
+    const o = await aNumber()
+    const again = await h.idSession(refusedWith(['DUPLICATED_FACE'], { workflowId: ID_WORKFLOW }), o)
+    h.payments.down = true
+    assert.deepEqual(await idSignature(h, again, o), { status: 403, body: { error: 'known_face' } })
+    assert.equal(h.logs.at(-1), 'verifier: a hold could not be cancelled at Stripe, left for the hourly search (PaymentUnavailable 500 api_error)')
+    // Failing the search for old holds: logged, and tried again at the next sweep, not an hour later.
+    h.later(HOLDS_EVERY_MS)
+    const searched = h.payments.searched.length
+    await h.verifier.sweep()
+    assert.equal(h.logs.at(-1), 'verifier: the search for old holds failed, tried again at the next sweep (PaymentUnavailable 500 api_error)')
+    h.payments.down = false
+    await h.verifier.sweep()
+    assert.equal(h.payments.searched.length, searched + 1)
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+/**
+ * The payment page's own script, run as a browser would run it inside an app's frame, with `hash` its
+ * address after the `#`: a stand-in for Stripe's script and for the app around it. What it gave
+ * Stripe, where it mounted the Checkout, and each message it posted, with the origin it was posted to.
+ */
+async function runPage(html: string, hash: string) {
+  const script = /<script>\n([\s\S]*?)<\/script>/.exec(html)![1]!
+  const seen = { key: '', options: {} as Record<string, any>, mounted: '', posted: [] as [unknown, string][] }
+  runInNewContext(script, {
+    location: { hash },
+    parent: { postMessage: (message: unknown, origin: string) => seen.posted.push([message, origin]) },
+    Stripe: (key: string) => {
+      seen.key = key
+      return {
+        createEmbeddedCheckoutPage: async (options: Record<string, any>) => {
+          seen.options = options
+          return { mount: (where: string) => (seen.mounted = where) }
+        },
+      }
+    },
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  return seen
+}
+
+test('the payment page: the same payment, made to embed, answered with its client secret; the one page Stripe’s script loads on, which only the apps may frame, and which posts one message, to the apps alone, once the person has paid; the verifier still asks Stripe', async () => {
+  const secret = secretJson()
+  const h = await start({ secret: secret.json })
+  try {
+    const n = await aNumber()
+    const made = await h.post('/id/payment', { number: n.toString() })
+    assert.equal(made.status, 201, JSON.stringify(made.body))
+    assert.deepEqual(Object.keys(made.body).sort(), ['clientSecret', 'payment'])
+    const { payment, clientSecret } = made.body
+    assert.match(payment, /^cs_test_[A-Za-z0-9]+\.[A-Za-z0-9_-]{80}$/, 'the payment as the hosted page’s is: its number locked in it')
+    assert.equal(h.payments.clientSecrets.get(checkoutOf(payment)), clientSecret, 'Stripe’s client secret, as Stripe answered it')
+    assert.equal(h.payments.returnUrls.get(checkoutOf(payment)), undefined, 'made to embed, with no page to send the person back to')
+
+    // The page's message is no proof: the app sends the payment, and the verifier asks Stripe.
+    assert.deepEqual(await h.post('/id/session', h.opening(payment)), { status: 402, body: { error: 'not_paid' } })
+    h.payments.pay(payment)
+    const opened = await h.post('/id/session', h.opening(payment))
+    assert.equal(opened.status, 201, JSON.stringify(opened.body))
+    assert.equal(h.ids.vendorData.get(opened.body.sessionId), numberHash(derived(secret.bytes, 'vendor-data'), n), 'for the payment’s own number')
+    h.ids.set(opened.body.sessionId, passedId('ada', doc('Lovelace')))
+    assert.equal((await idSignature(h, opened.body.sessionId, n, payment)).status, 200)
+    assert.equal(h.payments.state(payment), 'taken', 'the signature takes the hold, as for the hosted page')
+
+    // The page: the same for every payment, whose client secret comes after its `#`, never to the verifier.
+    const res = await fetch(h.verifier.url + '/id/pay')
+    assert.equal(res.status, 200)
+    assert.deepEqual(
+      Object.fromEntries(['content-type', 'cache-control', 'content-security-policy', 'permissions-policy', 'access-control-allow-origin'].map((name) => [name, res.headers.get(name)])),
+      {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'content-security-policy': 'frame-ancestors https://app.example',
+        'permissions-policy': 'payment=(self "https://js.stripe.com" "https://checkout.stripe.com")',
+        'access-control-allow-origin': null,
+      },
+    )
+    const html = await res.text()
+    assert.deepEqual([...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map(([, src]) => src), ['https://js.stripe.com/endive/stripe.js'], 'Stripe’s script, of the release STRIPE_VERSION is in, and no other')
+    assert.equal(/"\*"|'\*'/.test(html), false, 'no message to any origin')
+    const page = await runPage(html, '#' + clientSecret)
+    assert.equal(page.key, 'pk_test_standin', 'the key’s publishable key')
+    assert.deepEqual(Object.keys(page.options).sort(), ['fetchClientSecret', 'onComplete'])
+    assert.equal(await page.options.fetchClientSecret(), clientSecret, 'the client secret from after the #')
+    assert.equal(page.mounted, '#checkout')
+    assert.deepEqual(page.posted, [], 'no message before the person has paid')
+    page.options.onComplete()
+    page.options.onComplete()
+    assert.deepEqual(page.posted, [[PAYMENT_DONE, 'https://app.example']], 'one message, to the app’s origin alone')
+    assert.equal(PAYMENT_DONE, 'payment_done')
+
+    // Stripe's script is on that page alone, and the client secret in no log.
+    assert.equal((await (await fetch(h.verifier.url + '/')).text()).includes('js.stripe.com'), false)
+    assert.equal(h.logs.some((line) => line.includes(clientSecret) || line.includes(checkoutOf(payment))), false)
+    assert.deepEqual(await h.post('/id/pay'), { status: 405, body: { error: 'get_only' } })
+    assert.equal((await fetch(h.verifier.url + '/id/pay?x')).status, 404, 'nothing comes in its address')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('the payment page may be framed by each app in APP_ORIGINS and posts to each, so only the one framing it gets the message; with none, nobody may frame it', async () => {
+  for (const [origins, ancestors, posted] of [
+    ['https://app.example, http://localhost:5173', 'frame-ancestors https://app.example http://localhost:5173', ['https://app.example', 'http://localhost:5173']],
+    [undefined, "frame-ancestors 'none'", []],
+  ] as const) {
+    const h = await start({ env: { APP_ORIGINS: origins } })
+    try {
+      const res = await fetch(h.verifier.url + '/id/pay')
+      assert.equal(res.headers.get('content-security-policy'), ancestors)
+      const page = await runPage(await res.text(), '#cs_test_a1_secret_b2')
+      page.options.onComplete()
+      assert.deepEqual(page.posted, posted.map((origin) => [PAYMENT_DONE, origin]))
+    } finally {
+      await h.verifier.close()
+    }
+  }
+})
+
+test('POST /id/cancel: a payment that gave no signature has its hold cancelled at once, and opens no more sessions; one that gave one, or holds nothing, is not', async () => {
+  const h = await start()
+  try {
+    const cancel = (body: unknown) => h.post('/id/cancel', body)
+    // Paid, a session open: the hold cancelled, the payment used up, its session giving no signature.
+    const n = await aNumber()
+    const payment = await h.paid(n)
+    const sessionId = await h.idSession(passedId('ada', doc('Lovelace')), n, payment)
+    assert.deepEqual(await cancel({ payment }), { status: 200, body: { cancelled: true } })
+    assert.equal(h.payments.state(payment), 'cancelled')
+    assert.deepEqual(await cancel({ payment }), { status: 200, body: { cancelled: true } }, 'cancelled before: the same answer')
+    assert.deepEqual(await h.post('/id/session', h.opening(payment)), { status: 409, body: { error: 'payment_used' } })
+    assert.deepEqual(await idSignature(h, sessionId, n), { status: 409, body: { error: 'payment_used' } })
+    // Paid and no session yet: cancelled too, and Stripe holding nothing, it opens none.
+    const m = await aNumber()
+    const unused = await h.paid(m)
+    assert.deepEqual(await cancel({ payment: unused }), { status: 200, body: { cancelled: true } })
+    assert.deepEqual(await h.post('/id/session', h.opening(unused)), { status: 402, body: { error: 'not_paid' } })
+    // A payment that gave a signature: its price taken, nothing to cancel.
+    const k = await aNumber()
+    const signed = await h.idSession(passedId('kim', doc('Kim')), k)
+    assert.equal((await idSignature(h, signed, k)).status, 200)
+    assert.deepEqual(await cancel({ payment: h.paidFor.get(signed) }), { status: 409, body: { error: 'payment_used' } })
+    assert.equal(h.payments.state(h.paidFor.get(signed)!), 'taken')
+    // Not paid yet, or not this verifier's.
+    const { body: made } = await h.post('/id/payment', { number: (await aNumber()).toString() })
+    assert.deepEqual(await cancel({ payment: made.payment }), { status: 402, body: { error: 'not_paid' } })
+    for (const [body, error] of [[{}, 'expected_exactly_payment'], [{ payment, x: 1 }, 'expected_exactly_payment'], [{ payment: checkoutOf(payment) }, 'bad_payment'], [{ payment: 5 }, 'expected_exactly_payment']] as const) {
+      assert.deepEqual(await cancel(body), { status: 400, body: { error } }, JSON.stringify(body))
+    }
+    // Stripe not answering: a 502, logged by its kind, and nothing used.
+    const p = await aNumber()
+    const held = await h.paid(p)
+    h.payments.down = true
+    assert.deepEqual(await cancel({ payment: held }), { status: 502, body: { error: 'payment_unavailable' } })
+    h.payments.down = false
+    assert.equal(h.payments.state(held), 'held')
+    assert.equal((await fetch(h.verifier.url + '/id/cancel')).status, 405)
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('without Stripe the ID check is not for sale; the face check is free', async () => {
+  const h = await start({ forSale: false })
+  try {
+    for (const [path, body] of [
+      ['/id/payment', { number: '5', returnUrl: 'https://app.example/' }],
+      ['/id/session', { payment: 'cs_test_a1', way: 'photo', country: 'GBR' }],
+      ['/id/signature', { sessionId: '4c5c7f3a-1f82-4f3b-8d8e-1a8d2d2f9b7a', number: '5', payment: 'cs_test_a1' }],
+      ['/id/cancel', { payment: 'cs_test_a1' }],
+    ] as const) {
+      assert.deepEqual(await h.post(path, body), { status: 503, body: { error: 'not_for_sale' } }, path)
+    }
+    const page = await fetch(h.verifier.url + '/id/pay')
+    assert.deepEqual([page.status, await page.json()], [503, { error: 'not_for_sale' }], 'and no payment page')
+    assert.equal(h.ids.created, 0)
+    assert.equal((await face(h, 'alice', await aNumber())).signature.key, h.verifier.keys.face)
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('the file keeps which session gave which number and which check it was, and the signatures it signed: nothing of who the person is', async () => {
+  const h = await start()
+  try {
+    const [n1, n2] = [await aNumber(), await aNumber()]
+    const a = await face(h, 'alice', n1)
+    const b = await face(h, 'bob', n2)
+    const id = await h.idSession(passedId('alice', doc('Lovelace', { 'extra_fields.profession': 'Analyst' })), n1)
+    const res = await idSignature(h, id, n1)
+    assert.equal(res.status, 200)
+    // A later check for the same number, another document, gives its own ID signature, and writes nothing of its document either: its numbers kept only as scrambled copies.
+    const later = await h.idSession(passedId('alice', doc('Lovelace', { document_number: 'CD7654321', place_of_birth: 'Marylebone' })), n1)
+    const added = await idSignature(h, later, n1)
+    assert.equal(added.status, 200)
+    const open = await h.knownPayment()
+    h.later(SIGNED_FOR_MS)
+    await h.verifier.sweep()
+    await h.verifier.close()
+
+    assertKept(h.dbPath, {
+      sessions: [[a.sessionId, n1, 'face'], [b.sessionId, n2, 'face'], [id, n1, 'id'], [later, n1, 'id']],
+      // A payment beside the session it opened only while it is open, and that session not yet deleted.
+      opened: [[h.sessionsOf(open)[0]!, open]],
+      // Of a payment, its hash, its tries and whether it is used up: nothing beside a number.
+      payments: [[h.paidFor.get(id)!, ID_TRIES, true], [h.paidFor.get(later)!, ID_TRIES, true], [open, 1, false]],
+      // Each number's face, its first; and n1's scrambled copy, one row for both its IDs, as they read the same details.
+      faces: [a.sessionId, b.sessionId].map((s) => h.faces.vendorData.get(s)!),
+      fingerprints: [[h.ids.vendorData.get(id)!, 1]],
+      // n1's two documents, one scrambled copy each.
+      documents: [[h.ids.vendorData.get(id)!, 2]],
+      // A signature's facts and signature are kept; the list beside it is not, nor any of its names, values or salts, nor any vendor_data as Didit writes it.
+      never: [
+        ...['Lovelace', 'lovelace', '1990-04-01', numberFor('Lovelace'), 'CD7654321', '12 St James Square', 'Marylebone', 'Analyst', 'date_of_birth', 'document_number', 'embedding'],
+        // All but the country, which `opened` keeps for the session still open, the country picked, a day at most.
+        ...['test-model', ...[a.signature, res.body.id, added.body.id].flatMap((signature) => signature.factList.flatMap((f: { value: string; salt: string }) => [f.value, f.salt]))].filter((text) => text !== 'GBR'),
+        ...[a.sessionId, b.sessionId, id, later].map((s) => (h.faces.vendorData.get(s) ?? h.ids.vendorData.get(s))!),
+      ],
+    })
+    assert.equal(readFileSync(h.dbPath).includes(Buffer.from(faceOf('alice'))), false, 'no embedding')
+  } finally {
+    await h.verifier.close().catch(() => {})
+  }
+})
+
+test('the signatures asked back by their number are the ones signed, without their lists, for each key, with the free face tries left, and after their sessions are deleted in Didit', async () => {
+  const dbPath = join(tempDir(), 'verifier.sqlite')
+  let h = await start({ dbPath })
+  try {
+    const [n, m] = [await aNumber(), await aNumber()]
+    const signedFace = await face(h, 'alice', n)
+    const id = await h.idSession(passedId('alice', doc('Lovelace')), n)
+    const signedId = await idSignature(h, id, n)
+    assert.equal(signedId.status, 200)
+    const back = await signatureBack(h, n)
+    assert.equal(back.status, 200)
+    assert.deepEqual(back.body, { face: own(signedFace.signature), id: [own(signedId.body.id)], strong: [], faceTriesLeft: FACE_TRIES, deletion: null }, 'each the one signed, without the list beside it')
+    for (const signature of [back.body.face, ...back.body.id]) assert.deepEqual(Object.keys(signature).sort(), ['facts', 'key', 'name', 'number', 'signature'])
+    const published = await about(h)
+    assert.deepEqual([back.body.face.key, back.body.id[0].key], [published.face.key, published.id.key])
+    assert.ok(checkSignature(back.body.face) && checkSignature(back.body.id[0]), 'each checks, with no list beside it')
+
+    // A number with a face signature only: no ID signature.
+    const bob = await face(h, 'bob', m)
+    assert.deepEqual((await signatureBack(h, m)).body, { face: own(bob.signature), id: [], strong: [], faceTriesLeft: FACE_TRIES, deletion: null })
+    // A later check for the same number, with its own face, answers its own signature; the first stays the one handed back.
+    const later = await face(h, 'alice', n)
+    assert.notEqual(later.signature.facts, signedFace.signature.facts)
+    assert.deepEqual((await signatureBack(h, n)).body, back.body)
+
+    // The sessions deleted in Didit, face and ID, and the verifier started again on the same file: the signatures still come back.
+    h.later(SIGNED_FOR_MS)
+    await h.verifier.sweep()
+    assert.deepEqual([h.faces.deleted.sort(), h.ids.deleted], [[signedFace.sessionId, bob.sessionId, later.sessionId].sort(), [id]])
+    assert.deepEqual(h.logs, [], 'nothing is logged')
+    await h.verifier.close()
+    h = await start({ dbPath })
+    assert.deepEqual(await signatureBack(h, n), back)
+    assert.deepEqual(h.logs, [])
+  } finally {
+    await h.verifier.close().catch(() => {})
+  }
+})
+
+test('at start, a kept signature its key did not sign is forgotten, for each key, and its number’s next checks keep new ones', async () => {
+  const secret = secretJson()
+  const dbPath = join(tempDir(), 'verifier.sqlite')
+  const n = await aNumber()
+  // A face signature and an ID signature kept for n from keys the running verifier's texts derive, `face-facts` and `id-facts`: not this verifier's.
+  const file = new Store(dbPath)
+  for (const [kind, text] of [['face', 'face-facts'], ['id', 'id-facts']] as const) {
+    const before = signPerson(verifierKey(derived(secret.bytes, text)), { name: VERIFIER_NAME, number: n, facts: 5n })
+    const signatures = { [kind]: { facts: 5n, signature: base64urlnopad.decode(before.signature) } }
+    assert.equal(file.remember({ sessionId: randomUUID(), number: n, vendorData: 'ab'.repeat(32), kind, since: 0, signedAt: Date.now(), faceUntil: Date.now(), signatures }), 'ok')
+  }
+  file.close()
+
+  let h = await start({ secret: secret.json, dbPath })
+  try {
+    assert.deepEqual(await signatureBack(h, n), { status: 200, body: { face: null, id: [], strong: [], faceTriesLeft: FACE_TRIES, deletion: null } }, 'both forgotten')
+    // n holds no signature now: its face check needs no face of its own, and gets a new face signature.
+    const signedFace = await face(h, 'ada', n)
+    assert.equal(signedFace.signature.key, h.verifier.keys.face)
+    assert.notEqual(signedFace.signature.facts, '5')
+    const res = await idSignature(h, await h.idSession(passedId('ada', doc('Lovelace')), n), n)
+    assert.equal(res.status, 200, JSON.stringify(res.body))
+    assert.equal(res.body.id.key, h.verifier.keys.id)
+    assert.notEqual(res.body.id.facts, '5')
+    assert.deepEqual(Object.fromEntries(res.body.id.factList.slice(2, -1).map((f: { name: string; value: string }) => [f.name, f.value])), doc('Lovelace'), 'a new signature, with its list')
+    assert.ok(checkSignature(res.body.id))
+
+    // Started again: the signatures its own keys signed stay.
+    await h.verifier.close()
+    h = await start({ dbPath })
+    assert.deepEqual((await signatureBack(h, n)).body, { face: own(signedFace.signature), id: [own(res.body.id)], strong: [], faceTriesLeft: FACE_TRIES, deletion: null })
+  } finally {
+    await h.verifier.close().catch(() => {})
+  }
+})
+
+test('at start, the running verifier’s file is refused, not moved: its numbers and keys are not these', () => {
+  const dbPath = join(tempDir(), 'verifier.sqlite')
+  const db = new DatabaseSync(dbPath)
+  db.exec('CREATE TABLE stamps (stamp_number BLOB NOT NULL, verifier TEXT NOT NULL, facts BLOB NOT NULL, signature BLOB NOT NULL)')
+  db.close()
+  assert.throws(() => new Store(dbPath), /stamps/)
+})
+
+test('a number nothing was kept for holds no signature and its free face try, and a body with any other field is refused', async () => {
+  const h = await start()
+  try {
+    assert.deepEqual(await signatureBack(h, await aNumber()), { status: 200, body: { face: null, id: [], strong: [], faceTriesLeft: FACE_TRIES, deletion: null } })
+    const bad: [unknown, number, string][] = [
+      ['nope', 400, 'not_json'],
+      [{}, 400, 'expected_exactly_number'],
+      [{ number: 5 }, 400, 'expected_exactly_number'],
+      [{ number: '5', sessionId: '4c5c7f3a-1f82-4f3b-8d8e-1a8d2d2f9b7a' }, 400, 'expected_exactly_number'],
+      [{ number: '05' }, 400, 'bad_number'],
+      [{ number: (2n ** 254n).toString() }, 400, 'bad_number'],
+    ]
+    for (const [body, status, error] of bad) assert.deepEqual(await h.post('/signature', body), { status, body: { error } }, error)
+    assert.equal((await fetch(h.verifier.url + '/signature')).status, 405)
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('the configuration names what is missing', () => {
+  assert.throws(() => readConfig({}), /missing environment variables: DIDIT_API_KEY, DIDIT_FACE_WORKFLOW_ID, DIDIT_ID_WORKFLOW_ID, DIDIT_STRONG_WORKFLOW_ID$/)
+  assert.throws(() => readConfig({ DIDIT_FACE_API_KEY: 'kf', DIDIT_ID_API_KEY: 'ki', DIDIT_FACE_WORKFLOW_ID: 'f', DIDIT_ID_WORKFLOW_ID: 'i', DIDIT_STRONG_WORKFLOW_ID: 's' }), /missing environment variables: DIDIT_API_KEY$/, 'one key, for the one application the three recipes run in')
+  const base = { DIDIT_API_KEY: 'k', DIDIT_FACE_WORKFLOW_ID: 'f', DIDIT_ID_WORKFLOW_ID: 'i', DIDIT_STRONG_WORKFLOW_ID: 's' }
+  const config = readConfig(base)
+  assert.equal(config.diditApiKey, 'k')
+  assert.deepEqual([config.diditFaceWorkflowId, config.diditIdWorkflowId, config.diditStrongWorkflowId], ['f', 'i', 's'])
+  assert.equal(config.verifierName, 'verifier.forest.foundation', 'the name, unless told otherwise')
+  assert.equal(readConfig({ ...base, VERIFIER_NAME }).verifierName, VERIFIER_NAME)
+  assert.equal(config.diditBaseUrl, 'https://verification.didit.me')
+  assert.equal(config.faceModel, 'sface')
+
+  // The stand-in embedding is for a stand-in Didit on this machine, and nowhere else.
+  assert.throws(() => readConfig({ ...base, FACE_MODEL: 'stand-in' }), /FACE_MODEL=stand-in is for a stand-in Didit on this machine only/)
+  assert.throws(() => readConfig({ ...base, FACE_MODEL: 'stand-in', DIDIT_BASE_URL: 'https://didit.example' }), /stand-in/)
+  assert.equal(readConfig({ ...base, FACE_MODEL: 'stand-in', DIDIT_BASE_URL: 'http://127.0.0.1:8090' }).faceModel, 'stand-in')
+  assert.throws(() => readConfig({ ...base, FACE_MODEL: 'other' }), /FACE_MODEL is sface or stand-in/)
+
+  // The gifts: none unless the host is named; ten credits with a face signature and a hundred with each
+  // new ID or strong signature unless set; none at 0.
+  const host = { ...base, HOST_URL: 'https://host.example' }
+  assert.equal(config.gift, undefined)
+  assert.deepEqual(readConfig(host).gift, { origin: 'https://host.example', credits: { face: 10, id: 100 } })
+  assert.deepEqual(readConfig({ ...host, FACE_CREDITS: '20', ID_CREDITS: '0' }).gift, { origin: 'https://host.example', credits: { face: 20, id: 0 } })
+  assert.equal(readConfig({ ...host, FACE_CREDITS: '0', ID_CREDITS: '0' }).gift, undefined)
+  assert.throws(() => readConfig({ ...base, HOST_URL: 'https://host.example/' }), /HOST_URL is an origin/)
+  assert.throws(() => readConfig({ ...host, FACE_CREDITS: '-1' }), /FACE_CREDITS/)
+  assert.throws(() => readConfig({ ...host, ID_CREDITS: 'many' }), /ID_CREDITS/)
+
+  // The apps a person may be sent back to: none unless named, each an origin.
+  assert.deepEqual(config.appOrigins, [])
+  assert.deepEqual(readConfig({ ...base, APP_ORIGINS: 'https://app.example, http://localhost:5173' }).appOrigins, ['https://app.example', 'http://localhost:5173'])
+  assert.throws(() => readConfig({ ...base, APP_ORIGINS: 'https://app.example/' }), /APP_ORIGINS is an origin/)
+  assert.throws(() => readConfig({ ...base, APP_ORIGINS: 'app.example' }), /APP_ORIGINS is an origin/)
+
+  // Stripe: with its key the ID check is for sale, either way, for the one Price named, with its
+  // publishable key, of the same mode, for the payment page; the Price alone sells nothing; no key is
+  // ever quoted.
+  const price = 'price_1UXRbDILoxkbMfX4cfwRfCOI'
+  const prices = { STRIPE_ID_PRICE: price }
+  const test = { ...prices, STRIPE_PUBLISHABLE_KEY: 'pk_test_51pub' }
+  assert.equal(config.stripe, undefined)
+  assert.equal(readConfig({ ...base, ...test }).stripe, undefined)
+  for (const key of ['sk_test_51abc', 'rk_test_51abc', 'sk_live_51abc', 'rk_live_51abc']) {
+    const publishableKey = key.includes('_test_') ? 'pk_test_51pub' : 'pk_live_51pub'
+    assert.deepEqual(readConfig({ ...base, STRIPE_SECRET_KEY: key, ...prices, STRIPE_PUBLISHABLE_KEY: publishableKey }).stripe, { secretKey: key, publishableKey, price })
+  }
+  assert.throws(() => readConfig({ ...base, STRIPE_SECRET_KEY: 'sk_test_51abc', STRIPE_PUBLISHABLE_KEY: 'pk_test_51pub' }), /STRIPE_SECRET_KEY needs STRIPE_ID_PRICE, the Price the ID check sells/)
+  assert.throws(() => readConfig({ ...base, STRIPE_SECRET_KEY: 'sk_test_51abc', ...prices }), /STRIPE_SECRET_KEY needs STRIPE_PUBLISHABLE_KEY/)
+  for (const [secretKey, publishableKey] of [['sk_test_51abc', 'pk_live_51pub'], ['rk_live_51abc', 'pk_test_51pub']]) {
+    assert.throws(
+      () => readConfig({ ...base, STRIPE_SECRET_KEY: secretKey, ...prices, STRIPE_PUBLISHABLE_KEY: publishableKey }),
+      (error: Error) => /STRIPE_PUBLISHABLE_KEY is of another mode than STRIPE_SECRET_KEY/.test(error.message) && !error.message.includes('51abc') && !error.message.includes('51pub'),
+    )
+  }
+  assert.throws(
+    () => readConfig({ ...base, STRIPE_PUBLISHABLE_KEY: 'sk_test_51secret' }),
+    (error: Error) => /STRIPE_PUBLISHABLE_KEY is a Stripe publishable key/.test(error.message) && !error.message.includes('51secret'),
+  )
+  assert.throws(
+    () => readConfig({ ...base, STRIPE_SECRET_KEY: 'pk_test_51secret', ...prices }),
+    (error: Error) => /STRIPE_SECRET_KEY is a Stripe secret key/.test(error.message) && !error.message.includes('51secret'),
+  )
+  assert.throws(() => readConfig({ ...base, STRIPE_ID_PRICE: 'prod_VYYiTk7BVWOSdv' }), /STRIPE_ID_PRICE is a Stripe Price/)
+})
+
+/** The host's own seller, taking the verifier's sponsor key. */
+async function hostSeller(sponsor: string) {
+  const pkcs8 = new Uint8Array(generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'der' }))
+  const origin = 'https://host.example'
+  const seller = hostCredits.seller({ origin, key: await hostCredits.keyFrom(pkcs8), requestUri: '/credits/buy', price: '0.01', maxBuy: 1000, sponsors: [sponsor], path: ':memory:' })
+  return { seller, service: serviceOf(origin, seller.directory()) }
+}
+
+test('the gifts: with a number’s first face signature, and with each new ID or strong signature, a sponsor’s ticket for the app’s host buy, which the host collects; a signature made alongside another carries none; the verifier pays nothing', async () => {
+  const secret = secretJson()
+  const sponsor = (await seedFrom(secret.bytes).ed25519(INFO.sponsor)).address
+  const host = await hostSeller(sponsor)
+  const h = await start({ secret: secret.json, env: { HOST_URL: 'https://host.example', FACE_CREDITS: '5', ID_CREDITS: '7' } })
+  try {
+    // GET / says what each gift holds, so the app knows what to buy; the strong way's, the ID check's.
+    assert.deepEqual((await about(h)).gift, { face: 5, host: 'https://host.example', id: 7, sponsor, strong: 7 })
+    const faceAsk = (sessionId: string, n: bigint, gift: unknown) => h.post('/face/signature', { sessionId, number: n.toString(), gift })
+    const idAsk = async (sessionId: string, n: bigint, credits = 7) => {
+      const res = await h.post('/id/signature', { sessionId, number: n.toString(), payment: h.paidFor.get(sessionId), gift: (await buy(host.service, credits)).reference })
+      assert.equal(res.status, 200, JSON.stringify(res.body))
+      return res.body
+    }
+
+    const n = await aNumber()
+    const sessionId = await h.session(passed('alice'), n)
+    const mine = await buy(host.service, 5)
+    const first = await faceAsk(sessionId, n, mine.reference)
+    assert.equal(first.status, 200)
+    assert.ok(checkSignature(first.body.signature))
+    const { ticket } = first.body.gift
+    assert.equal(ticket.split('.')[0], sponsor, 'it names the sponsor')
+
+    // The host takes the ticket, from the sponsor it lists, and the app finishes the credits.
+    const answered = await host.seller.collect(mine.buy, `ticket ${ticket}`)
+    assert.equal(answered.status, 200, JSON.stringify(answered.body))
+    assert.equal((await finish(mine.pending, answered.body as Uint8Array)).length, 5)
+    assert.deepEqual(host.seller.bill(), { [sponsor]: 5 }, 'the host bills the sponsor')
+
+    // Once a number: the same buy again, the same ticket (a retry within the session's hour); another buy, none.
+    const again = await faceAsk(sessionId, n, mine.reference)
+    assert.deepEqual([again.status, again.body.gift], [200, first.body.gift], 'a retry: the same ticket')
+    assert.deepEqual((await faceAsk(sessionId, n, (await buy(host.service, 5)).reference)).body.gift, { error: 'given' })
+    const later = await h.session(passed('alice'), n)
+    assert.deepEqual((await faceAsk(later, n, (await buy(host.service, 5)).reference)).body.gift, { error: 'given' }, 'a later face signature: none')
+
+    // Anything but a buy's reference; a buy of more credits than the gift gives is not paid.
+    const m = await aNumber()
+    const bob = await h.session(passed('bob'), m)
+    const bobAsk = async (gift?: unknown) => {
+      const res = await h.post('/face/signature', { sessionId: bob, number: m.toString(), ...(gift !== undefined && { gift }) })
+      assert.equal(res.status, 200)
+      return res.body
+    }
+    assert.deepEqual((await bobAsk('nope')).gift, { error: 'bad_gift' })
+    assert.deepEqual((await bobAsk({ host: mine.reference })).gift, { error: 'bad_gift' })
+    const six = await buy(host.service, 6)
+    const tickets = (await bobAsk(six.reference)).gift
+    assert.equal((await host.seller.collect(six.buy, `ticket ${tickets.ticket}`)).status, 402, 'a buy of more credits than the ticket gives is not paid')
+    // The signature is never held back by the gift; none asked, none answered.
+    assert.equal((await bobAsk()).gift, undefined)
+
+    // Each new ID signature its own gift, with no limit: m's first document, then another.
+    const id = await h.idSession(passedId('bob', doc('Byron')), m)
+    const seven = await buy(host.service, 7)
+    const idFirst = await h.post('/id/signature', { sessionId: id, number: m.toString(), payment: h.paidFor.get(id), gift: seven.reference })
+    assert.equal(idFirst.status, 200)
+    assert.equal(idFirst.body.gift.ticket.split('.')[1], '7', 'the ID check’s credits')
+    const paid = await host.seller.collect(seven.buy, `ticket ${idFirst.body.gift.ticket}`)
+    assert.equal((await finish(seven.pending, paid.body as Uint8Array)).length, 7)
+    assert.deepEqual((await h.post('/id/signature', { sessionId: id, number: m.toString(), payment: h.paidFor.get(id), gift: (await buy(host.service, 7)).reference })).body.gift, { error: 'given' }, 'once a session')
+    const id2 = await h.idSession(passedId('bob', doc('Byron', { issuing_state: 'IRL' })), m)
+    assert.equal((await idAsk(id2, m)).gift.ticket.split('.')[1], '7', 'another document, another gift')
+    // And each new strong signature its own.
+    const strong = await h.idSession(passedStrong('bob', argentine('Byron')), m)
+    const strongBody = await idAsk(strong, m)
+    assert.deepEqual([strongBody.face, strongBody.id, strongBody.strong.key], [null, null, h.verifier.keys.strong])
+    assert.equal(strongBody.gift.ticket.split('.')[1], '7', 'the strong way’s credits, the ID check’s')
+
+    // A check that makes signatures alongside its own gives its own gift alone: the strong way, for a
+    // number with none, makes three signatures and one gift, the ID check's credits once.
+    const q = await aNumber()
+    const qid = await h.idSession(passedStrong('quin', argentine('Quin')), q)
+    const all = await idAsk(qid, q)
+    assert.deepEqual([all.face.key, all.id.key, all.strong.key], [h.verifier.keys.face, h.verifier.keys.id, h.verifier.keys.strong])
+    assert.equal(all.gift.ticket.split('.')[1], '7')
+    // q's face signature came alongside, with no gift: the face gift stays the face check's own, once a number.
+    const qFace = await h.session(passed('quin'), q)
+    assert.deepEqual((await faceAsk(qFace, q, (await buy(host.service, 5)).reference)).body.gift.ticket.split('.')[1], '5', 'the face check’s credits')
+    h.later(SIGNED_FOR_MS)
+    await h.verifier.sweep()
+    await h.verifier.close()
+    const vd = (sessionId: string) => (h.faces.vendorData.get(sessionId) ?? h.ids.vendorData.get(sessionId) ?? h.strongs.vendorData.get(sessionId))!
+    assertKept(h.dbPath, {
+      sessions: [[sessionId, n, 'face'], [later, n, 'face'], [bob, m, 'face'], [id, m, 'id'], [id2, m, 'id'], [strong, m, 'strong'], [qid, q, 'strong'], [qFace, q, 'face']],
+      signatures: [[n, 'face', 1], [m, 'face', 1], [m, 'id', 2], [m, 'strong', 1], [q, 'face', 1], [q, 'id', 1], [q, 'strong', 1]],
+      gifts: [n, m, q],
+      idGifts: [id, id2, strong, qid],
+      payments: [id, id2, strong, qid].map((s) => [h.paidFor.get(s)!, ID_TRIES, true] as [string, number, boolean]),
+      faces: [vd(sessionId), vd(bob), vd(qid)],
+      fingerprints: [[vd(id), 1], [vd(qid), 1]],
+      documents: [[vd(id), 3], [vd(qid), 2]],
+      never: [mine.reference, six.reference, seven.reference, ticket],
+    })
+  } finally {
+    await h.verifier.close().catch(() => {})
+  }
+})
+
+test('with no gift, a signature asked for with one is refused; so is one from a check whose gift is 0', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    const sessionId = await h.session(passed('alice'), n)
+    const res = await h.post('/face/signature', { sessionId, number: n.toString(), gift: 'x' })
+    assert.deepEqual([res.status, res.body], [400, { error: 'expected_exactly_sessionId_and_number' }])
+    assert.equal((await about(h)).gift, undefined)
+  } finally {
+    await h.verifier.close()
+  }
+  // A check whose gift is 0 gives none, and refuses its signature asked with one, the same way.
+  const faceOnly = await start({ env: { HOST_URL: 'https://host.example', ID_CREDITS: '0' } })
+  try {
+    const n = await aNumber()
+    const id = await faceOnly.idSession(passedId('ada', doc('Lovelace')), n)
+    const res = await faceOnly.post('/id/signature', { sessionId: id, number: n.toString(), payment: faceOnly.paidFor.get(id), gift: 'x' })
+    assert.deepEqual([res.status, res.body], [400, { error: 'expected_exactly_sessionId_and_number_and_payment' }])
+    assert.deepEqual([(await about(faceOnly)).gift.id, (await about(faceOnly)).gift.strong], [0, 0])
+  } finally {
+    await faceOnly.verifier.close()
+  }
+})
+
+test('the verifier’s secret: made on the first start beside the database, kept there, the same on every start after; its three keys derived from it', async () => {
+  const dir = tempDir()
+  const dbPath = join(dir, 'verifier.sqlite')
+  const file = join(dir, SEED_FILE)
+  const first = await start({ dbPath })
+  let published: string
+  try {
+    assert.equal(first.verifier.madeSeed, true, 'no secret beside the database: one is made')
+    published = await (await fetch(first.verifier.url + '/')).text()
+  } finally {
+    await first.verifier.close()
+  }
+  assert.equal(statSync(file).mode & 0o777, 0o600, 'readable by this user only')
+  const contents = readFileSync(file, 'utf8')
+  // The running verifier's file name and shape, so the same secret carries over at the switch.
+  assert.equal(SEED_FILE, 'verifier-seed.json')
+  assert.match(contents, /^\{"seed":"[0-9a-f]{64}"\}$/)
+  parseSeed(contents, 'the secret file')
+  const bytes = new Uint8Array(Buffer.from(JSON.parse(contents).seed, 'hex'))
+  const { face, id, strong } = JSON.parse(published)
+  assert.deepEqual([face.key, id.key, strong.key], [keyFrom(bytes, 'face-key'), keyFrom(bytes, 'id-key'), keyFrom(bytes, 'strong-key')], 'GET / names the three keys derived from it')
+  assert.deepEqual(first.logs, [], 'and the secret is never logged')
+
+  const second = await start({ dbPath })
+  try {
+    assert.equal(second.verifier.madeSeed, false)
+    assert.equal(await (await fetch(second.verifier.url + '/')).text(), published, 'the same verifier')
+  } finally {
+    await second.verifier.close()
+  }
+  assert.equal(readFileSync(file, 'utf8'), contents, 'the file is never written again')
+
+  // A file that holds no secret stops the verifier, with a message that quotes none of it.
+  const hexText = JSON.parse(contents).seed as string
+  for (const text of [contents.slice(0, 40), JSON.stringify({ seed: hexText.slice(0, 62) }), JSON.stringify({ seed: hexText, more: 1 }), JSON.stringify({ seed: hexText.toUpperCase() })]) {
+    await assert.rejects(
+      () => start({ secret: text }),
+      (error: Error) => /is not the verifier's seed/.test(error.message) && !error.message.includes(hexText.slice(4, 20)),
+    )
+  }
+})
+
+test('a check sends the person back only to an app the verifier names in APP_ORIGINS', async () => {
+  const h = await start()
+  try {
+    const number_ = (await aNumber()).toString()
+    const opened = await h.post('/face/session', { number: number_, returnUrl: 'https://app.example/checked?from=face' })
+    assert.equal(opened.status, 201)
+    assert.equal(h.faces.callbacks.get(opened.body.sessionId), 'https://app.example/checked?from=face', 'Didit is told where to send the person back')
+    assert.equal(h.faces.callbacks.get((await h.post('/face/session', { number: number_ })).body.sessionId), undefined, 'none asked, none sent')
+    for (const returnUrl of ['https://other.example/', 'http://app.example/', 'https://app.example.evil/', 'not a url']) {
+      assert.deepEqual(await h.post('/face/session', { number: number_, returnUrl }), { status: 400, body: { error: 'bad_return_url' } }, returnUrl)
+    }
+    assert.deepEqual(await h.post('/face/session', { number: number_, returnUrl: 3 }), { status: 400, body: { error: 'expected_exactly_number_and_returnUrl' } })
+    assert.deepEqual(await h.post('/face/session', { returnUrl: 'https://app.example/' }), { status: 400, body: { error: 'expected_exactly_number_and_returnUrl' } })
+    assert.deepEqual(await h.post('/face/session', { number: number_, returnUrl: 'https://app.example/', x: 1 }), { status: 400, body: { error: 'expected_exactly_number_and_returnUrl' } })
+    assert.equal(h.faces.created, 2, 'a refused request never reaches Didit')
+    // The ID check, the same way, and its payment's page too.
+    const payment = await h.paid(BigInt(number_))
+    const id = await h.post('/id/session', { ...h.opening(payment), returnUrl: 'https://app.example/checked?from=id' })
+    assert.equal(id.status, 201)
+    assert.equal(h.ids.callbacks.get(id.body.sessionId), 'https://app.example/checked?from=id')
+    assert.deepEqual(await h.post('/id/session', { ...h.opening(payment), returnUrl: 'https://other.example/' }), { status: 400, body: { error: 'bad_return_url' } })
+    assert.equal(h.ids.created, 1)
+    assert.deepEqual(await h.post('/id/payment', { number: number_, returnUrl: 'https://app.example.evil/' }), { status: 400, body: { error: 'bad_return_url' } })
+  } finally {
+    await h.verifier.close()
+  }
+  const none = await start({ env: { APP_ORIGINS: undefined } })
+  try {
+    assert.deepEqual(await none.post('/face/session', { number: '5', returnUrl: 'https://app.example/' }), { status: 400, body: { error: 'bad_return_url' } }, 'with no APP_ORIGINS, no return URL is taken')
+    assert.deepEqual(await none.post('/id/payment', { number: '5', returnUrl: 'https://app.example/' }), { status: 400, body: { error: 'bad_return_url' } }, 'so no payment page either')
+  } finally {
+    await none.verifier.close()
+  }
+})
+
+test('the stand-in for tests: test/fake-didit.ts and the stand-in embedding, the three recipes for two people, each under one Didit user, the same face found by Didit’s face search, and a face Didit has seen, refused', async () => {
+  const port = 20000 + Math.floor(Math.random() * 20000)
+  const fake = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', join(here, 'fake-didit.ts')], {
+    env: { ...process.env, FAKE_DIDIT_PORT: String(port), FAKE_DIDIT_FACE_WORKFLOW_ID: FACE_WORKFLOW, FAKE_DIDIT_ID_WORKFLOW_ID: ID_WORKFLOW, FAKE_DIDIT_STRONG_WORKFLOW_ID: STRONG_WORKFLOW },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  await new Promise<void>((resolve) => fake.stdout!.once('data', () => resolve()))
+  const baseUrl = `http://127.0.0.1:${port}`
+  const config = readConfig({
+    VERIFIER_NAME,
+    DIDIT_API_KEY: 'fake-didit',
+    DIDIT_FACE_WORKFLOW_ID: FACE_WORKFLOW,
+    DIDIT_ID_WORKFLOW_ID: ID_WORKFLOW,
+    DIDIT_STRONG_WORKFLOW_ID: STRONG_WORKFLOW,
+    DIDIT_BASE_URL: baseUrl,
+    FACE_MODEL: 'stand-in',
+    APP_ORIGINS: 'https://app.example',
+    DATABASE_PATH: join(tempDir(), 'verifier.sqlite'),
+    PORT: '0',
+  })
+  const didit = new DiditClient({ apiKey: 'fake-didit', workflowId: FACE_WORKFLOW, baseUrl })
+  let clock = Date.now()
+  const payments = new FakePayments()
+  const verifier = await startVerifier(config, { log: () => {}, now: () => clock, payments })
+  const seen = await startVerifier(
+    { ...config, databasePath: join(tempDir(), 'verifier.sqlite') },
+    { faceCheck: new DiditClient({ apiKey: 'fake-didit', workflowId: FACE_WORKFLOW, baseUrl, scenario: 'duplicated_face' }), log: () => {}, now: () => clock },
+  )
+  try {
+    const post = async (at: Verifier, path: string, body: unknown = {}) => {
+      const res = await fetch(at.url + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      return { status: res.status, body: await res.json() }
+    }
+    const idCheck = async (n: bigint, way: 'photo' | 'strong', country: string) => {
+      const { body: paid } = await post(verifier, '/id/payment', { number: n.toString(), returnUrl: 'https://app.example/paid' })
+      const { payment } = paid
+      payments.pay(payment)
+      const id = await post(verifier, '/id/session', { payment, way, country })
+      assert.equal(id.status, 201, JSON.stringify(id.body))
+      const res = await post(verifier, '/id/signature', { sessionId: id.body.sessionId, number: n.toString(), payment })
+      assert.equal(res.status, 200, JSON.stringify(res.body))
+      return { sessionId: id.body.sessionId as string, body: res.body }
+    }
+    const signedFaces: string[] = []
+    for (let person = 0; person < 2; person++) {
+      const n = await aNumber()
+      const face = await post(verifier, '/face/session', { number: n.toString() })
+      signedFaces.push(face.body.sessionId)
+      const faceRes = await post(verifier, '/face/signature', { sessionId: face.body.sessionId, number: n.toString() })
+      assert.equal(faceRes.status, 200, JSON.stringify(faceRes.body))
+      const signature = faceRes.body.signature
+      assert.equal(signature.factList[0].value, 'stand-in', 'the model the signature names')
+      assert.equal(signature.key, verifier.keys.face)
+      assert.ok(checkSignature(signature))
+      assert.equal((await didit.decision(face.body.sessionId))?.status, 'Approved', 'still in Didit once its signature is signed')
+      const again = await post(verifier, '/face/signature', { sessionId: face.body.sessionId, number: n.toString() })
+      assert.deepEqual(again.body.signature, signature, 'within the hour, the same signature')
+      // The photo way: the number holds a face signature, which Didit's face search finds the same face as the selfie.
+      const id = await idCheck(n, 'photo', 'GBR')
+      assert.equal(id.body.id.key, verifier.keys.id)
+      const fields = Object.fromEntries(id.body.id.factList.map((f: { name: string; value: string }) => [f.name, f.value]))
+      assert.deepEqual([fields.model, fields.date_of_birth, fields.issuing_state, fields.confirmed_by], ['stand-in', '1990-01-01', 'GBR', 'photo'])
+      assert.equal(id.body.id.facts, factsNumber(id.body.id.factList).toString())
+      assert.ok(checkSignature(id.body.id))
+      // Both checks under one Didit user: the same vendor_data.
+      const decision = await new DiditClient({ apiKey: 'fake-didit', workflowId: ID_WORKFLOW, baseUrl }).decision(id.sessionId)
+      assert.equal(decision!.vendorData, (await didit.decision(face.body.sessionId))!.vendorData)
+      // The strong way, for a country ways.json lists: its register for one, its wallet for the other.
+      const strong = await idCheck(n, 'strong', person === 0 ? 'ARG' : 'SWE')
+      assert.equal(strong.body.strong.key, verifier.keys.strong)
+      assert.equal(strong.body.strong.factList.at(-1).value, person === 0 ? 'arg_renaper' : 'bankid_se')
+      assert.ok(checkSignature(strong.body.strong))
+    }
+    // An hour on, the sweep deletes every signed face session in Didit, asking it to keep the face template.
+    clock += SIGNED_FOR_MS
+    await verifier.sweep()
+    assert.deepEqual(await didit.decision(signedFaces[0]!), null, 'deleted in Didit')
+    assert.deepEqual(await post(verifier, '/face/signature', { sessionId: signedFaces[0], number: (await aNumber()).toString() }), { status: 409, body: { error: 'session_used' } })
+
+    // A session opened with a scenario declining a face Didit has seen: `known_face`, from the risk that
+    // set its status, and the next sweep deletes it in Didit.
+    const seenNumber = (await aNumber()).toString()
+    const declined = await post(seen, '/face/session', { number: seenNumber })
+    assert.deepEqual(await post(seen, '/face/signature', { sessionId: declined.body.sessionId, number: seenNumber }), { status: 403, body: { error: 'known_face' } })
+    assert.equal((await didit.decision(declined.body.sessionId))?.status, 'Declined', 'Didit decides')
+    await seen.sweep()
+    assert.equal(await didit.decision(declined.body.sessionId), null, 'deleted in Didit at once')
+
+    // A face deleted: a user's sessions, listed by its vendor_data alone, each erased, keeping no template.
+    const user = 'c0ffee00'.repeat(8)
+    const opened = [await didit.createSession({ vendorData: user }), await didit.createSession({ vendorData: user })].map((session) => session.sessionId)
+    await didit.createSession({ vendorData: 'd'.repeat(64) })
+    assert.deepEqual((await didit.sessionsOf(user)).sort(), opened.sort())
+    for (const sessionId of opened) await didit.eraseSession(sessionId)
+    assert.deepEqual(await didit.sessionsOf(user), [])
+    await didit.eraseSession(opened[0]!)
+  } finally {
+    await verifier.close()
+    await seen.close()
+    fake.kill()
+  }
+})

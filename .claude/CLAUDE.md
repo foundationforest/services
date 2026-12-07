@@ -9,6 +9,7 @@ task.
 Use these words: seed (the secret on your device), the seed's number, derive, main key, signing key,
 encryption key, public encryption key, access key, note, profile, profile entry, entry, listing,
 review, vouch, report, feedback, address, label, scope, verifier, verified, stamp, stamp number,
+verifier's signature, number at a verifier, verification proof, verifier key, facts list,
 facts, verification, People, market profile, badge, trust, Judgment, voice, New, Outdated,
 reports list, trust list, signing, reports proof, trust proof, check, folder, file, host, host API,
 service key, MCP server, end-to-end test, connection, private, envelope, encrypted (an envelope),
@@ -37,6 +38,12 @@ Plain words, no em-dashes.
   profile shows: the proof that its seed holds a stamp from that verifier.
 - The verifier has two keys: its face key, which signs the face check's stamps, and its ID key,
   which signs the ID check's.
+- `verifier-next/`, the verifier on the new standard (`STANDARD_NEXT`), uses the new standard's
+  words: a verifier signs a verifier's signature (never a stamp) for a person's number at a verifier
+  ("their number"), with its verifier key, the facts made from a facts list; a profile shows a
+  verification proof. It has three verifier keys: the face key, the ID key and the strong key, which
+  signs an ID check on the strong way. The old words, stamp, stamp number and verification, stay for
+  the services still on `STANDARD`.
 - An access key is a key a profile hands out, to an AI app, a service or another person: its profile
   entry lists each one with what it can do (`read`, `read-inbox`, `write`, `message`). Hosts and
   readers check `write` and `message`; `read` and `read-inbox` work by envelopes, locked to the keys

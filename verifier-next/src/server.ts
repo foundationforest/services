@@ -1,0 +1,1084 @@
+// The verifier's routes. The ones a person's app calls are POST with a JSON body, so nothing a person
+// sends is ever in a URL: hosting platforms log the path of every request (Railway does, with the
+// client's address). The payment page is a GET, and what it needs comes after its `#`, which no
+// browser sends.
+//
+//   GET  /              who this verifier is, as canonical JSON (service.ts): its name; for each key,
+//                       face, ID and strong, its verifier key and the names of its facts; the face
+//                       check's consent and deletion texts; the ID check's sale, price and tries; the
+//                       strong way's countries (ways.json); the recipe; and, with gifts, how many
+//                       credits each gives
+//   POST /face/session  {number} or {number, returnUrl}
+//                                                 -> 201 {sessionId, url}   a face check for that number,
+//                                                    while it has a free try left; Didit sends the
+//                                                    person back to returnUrl, an app's own page, when
+//                                                    its origin is in APP_ORIGINS
+//   POST /face/signature {sessionId, number}      -> 200 {signature}        a signature from the face key
+//                       with a gift, also {gift: "<the host buy's reference>"}
+//                                                 -> 200 {signature, gift: {ticket} or {error}}
+//   POST /id/payment    {number, returnUrl}       -> 201 {payment, url}     a Stripe Checkout page for one
+//                                                    ID check (stripe.ts), which holds its price; the
+//                                                    payment carries the number, locked
+//                                                    (`lockPayment`); Stripe sends the person back to
+//                                                    returnUrl, on an origin in APP_ORIGINS
+//                       {number}                  -> 201 {payment, clientSecret}
+//                                                    the same payment, made to be embedded in the
+//                                                    payment page, which sends the person nowhere
+//   GET  /id/pay        #<clientSecret>           -> 200 the payment page (page.ts), which only the apps
+//                                                    may frame: Stripe's embedded Checkout, and, once
+//                                                    the person has paid, one message to the app
+//   POST /id/session    {payment, way, country}, and documentType, returnUrl, either or both
+//                                                 -> 201 {sessionId, url}   an ID check for the payment's
+//                                                    number, on the way asked (`photo` or `strong`), for
+//                                                    a document of that country (ISO 3166-1 alpha-3) and,
+//                                                    when sent, of that type (P, ID, DL or RP), for a
+//                                                    payment held less than a day ago, with a try left
+//   POST /id/signature  {sessionId, number, payment}
+//                                                 -> 200 {face, id, strong} the ID check's signatures,
+//                                                    for the payment that opened the session: the photo
+//                                                    way's from the ID key, the strong way's from the
+//                                                    strong key with one from the ID key when the number
+//                                                    holds none, and one from the face key when it holds
+//                                                    none; each a signature or null; its gift asked as the
+//                                                    face signature's is
+//   POST /id/cancel     {payment}                 -> 200 {cancelled: true}  the payment's hold cancelled at
+//                                                    once, while it gave no signature, and the payment
+//                                                    used up
+//   POST /signature     {number}                  -> 200 {face, id, strong, faceTriesLeft, deletion}
+//                                                    what is kept for it: its face signature or null,
+//                                                    every ID and strong signature, each without its
+//                                                    list, how many free face tries it has left, and its
+//                                                    face's deletion: {state: "requested", runsOn} or
+//                                                    {state: "done", doneOn}, 90 days after, or null
+//   POST /delete        {number}                  -> 200 {deletion: {state: "requested", runsOn}}
+//                                                    its face deleted in 28 days, for a number that
+//                                                    holds a signature: every session Didit holds of it
+//                                                    erased, and its Didit user deleted
+//   POST /delete/undo   {number}                  -> 200 {deletion: {state: "undone"}}  while it waits
+//
+// Errors are `{error: <code>}`, each code in codes.ts: 400 a malformed body, 402 a payment not held
+// (or not the one that opened the session), 403 a check that does not count (the code says why: one
+// of Didit's refusals or the verifier's, which never pass, and `expired`, so the app starts a new
+// session), 404 `not_found`, 409 a session already used for another number, a payment used up, its
+// strong tries of a country used, the free face tries used, nothing to delete or no deletion to undo,
+// 413 a body over 4 KB, 502 Didit or Stripe failing the request (logged by its status and codes,
+// `why`), or Stripe's price not yet known, 503 the ID check not for sale (no Stripe). A refused or
+// failed request uses nothing up, but for an ID check's refusals that end its payment (`ends`), and a
+// face check's that are a try (`UNFINISHED`).
+//
+// Didit decides who is the same person (didit.ts): every session for number N, face or ID, is opened
+// under N's keyed hash as its `vendor_data`, so Didit holds them as one user, and a signature is
+// signed only for a session Didit approved, and only to N. Declined or In Review, it is refused with
+// the code Didit's risks say (`reasonOf`), kept in the file (store.ts's `refused`) so the app gets that
+// code when it asks for N, and deleted in Didit at once. A face check gives a new face signature; an
+// ID check, a new ID or strong signature, and the ones N holds none of beside it: an ID check is a face
+// check and a document, and the strong way is the photo way and the government. Before it signs, the
+// verifier refuses, with codes of its own:
+//
+//   different_face   N holds a face signature and Didit still holds its face, and Didit's face search
+//                    finds the selfie like no face of N's (`sameFace`)
+//   wrong_country    the document's issuing country is not the one the session was opened for
+//   government_mismatch  on the strong way, the government step is not the country's in ways.json
+//   id_unclear       a document with no birth date, no name, or no document number: it would count
+//                    nobody
+//   known_person     another number holds the scrambled copy of its first name, first last name and
+//                    birth date (fingerprint.ts), and is the same person (`seenBefore`): while Didit
+//                    holds that number's face, when Didit's match list names it; once its person
+//                    deleted the face, always; only for a number that holds no ID or strong signature
+//   known_document   another number holds the scrambled copy of one of the document's numbers
+//
+// Five years after Didit first kept a face, its number's copies are deleted, and match nothing.
+//
+// One free face check: a face session for N that Didit finished (approved, declined or in review) and
+// that an app asked a signature of, refused, is N's try, once (store.ts); after FACE_TRIES, N opens no
+// face session, `face_tries_used`, and takes the ID check.
+//
+// One payment opens up to ID_TRIES ID sessions in its first day (store.ts), of either way, all for its
+// number, and at most a country's `tries` (ways.json) strong sessions of that country, and gives the
+// signatures of one of the sessions it opened. Its price is only held until then: taken when that
+// session's ID or strong signature is new, its document not yet signed for N under that key, or it
+// gives a signature N held none of; cancelled when it is not; cancelled too when its check is refused
+// as a person, a document or a face seen before, a face not N's, or a birth date under 18 (KNOWN), when
+// its newest session, its last try, is refused, when the person cancels the check (`POST /id/cancel`),
+// and by the hourly search two days after it was held (`sweepHolds`). A strong session refused uses
+// its try like any other; the next may be on the photo way.
+//
+// The gifts (gift.ts): the face gift with N's first face signature, once; an ID check's gift with each
+// new ID or strong signature, once a session. A signature made beside another carries none.
+//
+// A session gives its signatures to one number. Sent again with it within the hour after it was first
+// signed, it gives the same signatures: Didit still has the decision. After that hour it is refused,
+// `session_used`. The sweep (`sweep`), every minute: after a session's hour, deletes it in Didit,
+// keeping its face template (didit.ts) only when Didit held none of N; asks Didit about every session
+// opened that gave no signature, and deletes one Didit refused at once, face and all; deletes any
+// other a day after it opened; erases N's sessions and deletes its Didit user 28 days after its person
+// asked to delete their face; and, five years after Didit first kept a face, deletes its Didit user,
+// the number's scrambled copies and the mark that its person deleted the face.
+//
+// No request is logged, and the client's address is never read.
+
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+
+import { type Fact, type VerifierKey, type VerifierSignature, factsNumber, signPerson } from '@foundationforest/verifiers'
+import { base64urlnopad } from '@scure/base'
+
+import type { Code } from './codes.ts'
+import { type Check, DOCUMENT_TYPES, type Decision, DiditUnavailable, type Expected, FACE_RETENTION_DAYS, type FaceCheck, judge, numberHash, reasonFor, refuses } from './didit.ts'
+import { type Embedder, FaceError } from './face.ts'
+import { type Gift, type GiftKind, buyOf, ticketFor } from './gift.ts'
+import { PHOTO, faceList, idList, saltsOf } from './facts.ts'
+import { copyOf, numbersOf, personOf } from './fingerprint.ts'
+import { fromBytes32, numberIn, toBytes32 } from './number.ts'
+import { payPage } from './page.ts'
+import type { Ed25519Key } from './seed.ts'
+import { FACE_TRIES, type IdKey, type KeptSignature, type Store, paymentHash, sessionHash } from './store.ts'
+import { PAYMENT, PaymentUnavailable, type Payments, type Price } from './stripe.ts'
+import { COUNTRY, type Way } from './ways.ts'
+
+const MAX_BODY = 4096
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** An error answered as `{"error": "<code>"}`, by one of the codes in codes.ts. */
+class HttpError extends Error {
+  readonly status: number
+  constructor(status: number, code: Code) {
+    super(code)
+    this.status = status
+  }
+}
+
+/** The kind of error, never its message: a message can carry a URL, a key or a session. */
+export const errorKind = (error: unknown) => (error instanceof Error ? error.constructor.name : typeof error)
+
+/**
+ * A code as Stripe's error types, codes and params and Didit's codes are written: lower case, digits,
+ * `_`, `.` and brackets, at most 64 characters. Anything else Stripe or Didit sent, its own words and
+ * a session's id among it, is never logged.
+ */
+const CODE = /^[a-z0-9_.[\]]{1,64}$/
+
+/** A Stripe key's or a Checkout Session's shape: never logged, even where it would pass as a code. */
+const STRIPE_SECRET = /^(?:sk|rk|pk|cs)_(?:test|live)_/
+
+/**
+ * Why a request to Stripe or Didit failed, for a log line: the error's kind, and, when it answered,
+ * its HTTP status and the codes it sent that look like codes. Never a message.
+ */
+export function why(error: unknown): string {
+  if (!(error instanceof PaymentUnavailable || error instanceof DiditUnavailable)) return errorKind(error)
+  const codes = error.codes.filter((code): code is string => typeof code === 'string' && CODE.test(code) && !STRIPE_SECRET.test(code))
+  return [errorKind(error), ...(error.status === undefined ? [] : [String(error.status)]), ...codes].join(' ')
+}
+
+async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length
+    if (size > MAX_BODY) throw new HttpError(413, 'too_large')
+    chunks.push(chunk)
+  }
+  if (size === 0) return {}
+  let body: unknown
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    throw new HttpError(400, 'not_json')
+  }
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new HttpError(400, 'not_an_object')
+  return body as Record<string, unknown>
+}
+
+/** Exactly these fields, each a string: the service takes nothing it doesn't need. */
+function fields(body: Record<string, unknown>, names: string[]): Record<string, string> {
+  const keys = Object.keys(body)
+  if (keys.length !== names.length || !names.every((n) => typeof body[n] === 'string')) {
+    // Each route's own names joined, every one of them in codes.ts, as its tests send it.
+    throw new HttpError(400, `expected_exactly_${names.join('_and_')}` as Code)
+  }
+  return body as Record<string, string>
+}
+
+/** Where Didit sends the person when the check is done: a page on one of the apps' origins, and nowhere else. */
+function returnUrlIn(origins: string[], value: string): string {
+  try {
+    const url = new URL(value)
+    if (origins.includes(url.origin)) return url.href
+  } catch {
+    // Refused below.
+  }
+  throw new HttpError(400, 'bad_return_url')
+}
+
+/** The locked part of a payment: a 12-byte nonce, the 32 bytes of its number, locked, and a 16-byte tag, in base64url. */
+const LOCKED = /^[A-Za-z0-9_-]{80}$/
+
+/**
+ * A payment as the verifier answers it: its Checkout Session's id, a dot, and the number it was made
+ * for, locked with AES-256-GCM under the payment key (seed.ts), the id bound in, so it opens ID
+ * sessions for that number only and can be moved to no other. The app holds it, as it holds the
+ * number; nothing else keeps the two side by side, and Stripe never sees the number.
+ */
+export function lockPayment(key: Uint8Array, payment: string, number: bigint): string {
+  const nonce = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', key, nonce)
+  cipher.setAAD(Buffer.from(payment, 'utf8'))
+  const locked = Buffer.concat([nonce, cipher.update(toBytes32(number)), cipher.final(), cipher.getAuthTag()])
+  return `${payment}.${locked.toString('base64url')}`
+}
+
+/** A payment's Checkout Session's id and its number, or `bad_payment` for one this verifier did not make. */
+export function openPayment(key: Uint8Array, value: string): { payment: string; number: bigint } {
+  const dot = value.lastIndexOf('.')
+  const payment = value.slice(0, dot)
+  if (dot < 0 || !PAYMENT.test(payment) || !LOCKED.test(value.slice(dot + 1))) throw new HttpError(400, 'bad_payment')
+  const locked = Buffer.from(value.slice(dot + 1), 'base64url')
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', key, locked.subarray(0, 12))
+    decipher.setAAD(Buffer.from(payment, 'utf8'))
+    decipher.setAuthTag(locked.subarray(44))
+    return { payment, number: fromBytes32(Buffer.concat([decipher.update(locked.subarray(12, 44)), decipher.final()])) }
+  } catch {
+    // Its tag does not check: altered, or locked under another verifier's key.
+    throw new HttpError(400, 'bad_payment')
+  }
+}
+
+/** The person's number at this verifier, from its decimal text. */
+function numberOf(text: string | undefined): bigint {
+  const number = numberIn(text)
+  if (number === null) throw new HttpError(400, 'bad_number')
+  return number
+}
+
+/** A request for a signature: a Didit session id, and the person's number at this verifier. */
+function signatureRequest(input: Record<string, string>): { sessionId: string; number: bigint } {
+  if (!UUID.test(input.sessionId!)) throw new HttpError(400, 'bad_session_id')
+  return { sessionId: input.sessionId!, number: numberOf(input.number) }
+}
+
+/** The ways an ID check is asked by, as the app names them, and the check each is. */
+const WAYS_ASKED: Record<string, IdKey> = { photo: 'id', strong: 'strong' }
+
+const CORS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, POST, OPTIONS',
+  'access-control-allow-headers': 'content-type',
+}
+
+function send(res: ServerResponse, status: number, body?: unknown): void {
+  res.writeHead(status, {
+    ...CORS,
+    'cache-control': 'no-store',
+    ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+  })
+  res.end(body === undefined ? undefined : JSON.stringify(body))
+}
+
+/** One check: its Didit, and its workflow, the one its sessions are opened on; a session on any other is refused. */
+export type CheckDeps = { check: FaceCheck; workflowId: string }
+
+export type VerifierDeps = {
+  /** The verifier's name, which every signature it signs carries. */
+  verifierName: string
+  /** The three checks, each its own workflow in one Didit application. */
+  checks: Record<Check, CheckDeps>
+  store: Store
+  embedder: Embedder
+  /** The three verifier keys: the face key, the ID key and the strong key. */
+  verifierKeys: Record<Check, VerifierKey>
+  /** The keys of a number's hash in `vendor_data`, of the facts' salts and of the scrambled copies, derived from the verifier's secret (seed.ts). */
+  hashKeys: { vendorData: Uint8Array; salt: Uint8Array; fingerprint: Uint8Array }
+  /** The key a payment's number is locked under (`lockPayment`), derived the same way. */
+  paymentKey: Uint8Array
+  /** The strong way's countries, each with its government step (ways.json). */
+  ways: Record<string, Way>
+  /** `GET /`, canonical text, as it is now: its price comes once Stripe has said it. */
+  about: () => string
+  /** The ID check's price, once Stripe has said it; null before, or without Stripe. */
+  price?: () => Price | null
+  /** Unset: no gifts. */
+  gift?: { gift: Gift; sponsor: Ed25519Key }
+  /** The origins a `returnUrl` may be on: the apps' own. Empty: none is taken. */
+  appOrigins?: string[]
+  /** Stripe, which the ID check is paid through. Unset: the ID check is not for sale. */
+  payments?: Payments
+  log?: (line: string) => void
+  /** The clock, in ms; unset, the system's. */
+  now?: () => number
+}
+
+/** How long after a session is first signed it may be sent again, and when the sweep deletes it in Didit. */
+export const SIGNED_FOR_MS = 3_600_000
+
+/**
+ * A day: how long after a session opened the sweep deletes it in Didit, face and all, when it gave no
+ * signature; and how long after a payment was held it may open sessions. So every session gets its
+ * full day before its payment's hold can go (HOLD_FOR_MS).
+ */
+export const OPEN_FOR_MS = 86_400_000
+
+/** Two days: how long after it was held the hourly search cancels a hold that nothing took or cancelled. */
+export const HOLD_FOR_MS = 2 * OPEN_FOR_MS
+
+/** How often the sweep looks for sessions to delete. */
+export const SWEEP_EVERY_MS = 60_000
+
+/** How often the sweep searches Stripe for old holds to cancel. */
+export const HOLDS_EVERY_MS = 3_600_000
+
+/** How long Didit keeps a face template, and when the sweep deletes its user, so its name and birth date never outlive the face. */
+export const FACE_KEPT_MS = FACE_RETENTION_DAYS * OPEN_FOR_MS
+
+/** 28 days: how long after the person asks the sweep deletes their face, so they can undo it till then. */
+export const DELETE_AFTER_MS = 28 * OPEN_FOR_MS
+
+/** 90 days: how long after a face deletion ran `POST /signature` still says so. */
+export const DELETED_KEPT_MS = 90 * OPEN_FOR_MS
+
+/**
+ * 30 days: how long after its first session a payment's hash is kept. A payment opens sessions only
+ * in its first day (OPEN_FOR_MS), and Stripe says when it was made, so one forgotten after 30 days
+ * opens nothing, as one used up does.
+ */
+export const PAYMENT_KEPT_MS = 30 * OPEN_FOR_MS
+
+/**
+ * How like a face of N's, in Didit's percent, a selfie is to count as N's face (`sameFace`). Didit
+ * leaves the threshold to its customer: its Face Search documents read 90 and above as a strong
+ * likelihood of one person, 70 to 89 as possible, and below 70 as likely two. The verifier refuses
+ * only a selfie below 70, likely another person, so a person's own face in other light is not refused.
+ */
+export const SAME_FACE = 70
+
+/**
+ * Every minute: each session whose signature was first signed an hour ago or more deleted in Didit,
+ * keeping its face template when its number had none there (store.ts). Then Didit is asked about
+ * every session opened that gave no signature, and each it refused, Declined or In Review, is kept
+ * with its code (`reasonFor`). Then each session released: refused, deleted in Didit at once, without
+ * waiting for the app to ask; any other a day after it opened; face and all. Releasing one, when its
+ * number holds no signature and has no other session open, deletes its Didit user first, so Didit
+ * keeps a name and a birth date only for a person with a signature. That needs every open session's
+ * `vendor_data`: a sweep Didit did not tell what one came to releases nothing. A deletion or a
+ * question Didit does not answer stays, for the next sweep. Then each face its person asked to delete
+ * 28 days ago: every session Didit holds of its number erased, with every face template, and, once
+ * Didit lists none, its user deleted, its name, birth date and countries with it; and, for each face
+ * whose five years since Didit first kept it are over, its user deleted, and with it its number's
+ * scrambled copies and the mark of its deletion. Then each deletion that ran 90 days ago, and each
+ * payment first used 30 days ago, forgotten. Logs without the session: how many deletions and
+ * questions failed and why the last did (`why`), and what Didit said it did with a face when it kept
+ * no template it was asked to.
+ */
+export async function sweep(deps: { store: Store; checks: Record<Check, FaceCheck>; vendorKey: Uint8Array; now?: () => number; log?: (line: string) => void }): Promise<void> {
+  const log = deps.log ?? ((line) => console.log(line))
+  const { store, checks } = deps
+  const now = (deps.now ?? Date.now)()
+  const failed = { sessions: 0, users: 0, asked: 0, faces: 0, sessionsWhy: '', usersWhy: '', askedWhy: '', facesWhy: '' }
+  /** Deletes a session in Didit: what Didit did with its face, or null when Didit did not answer. */
+  const remove = async (sessionId: string, check: Check, keepFace: boolean): Promise<string | null> => {
+    try {
+      return await checks[check].deleteSession(sessionId, keepFace)
+    } catch (error) {
+      failed.sessions++
+      failed.sessionsWhy = why(error)
+      return null
+    }
+  }
+  /** What Didit says the session came to; undefined when it did not answer. */
+  const ask = async (sessionId: string, check: Check): Promise<Decision | null | undefined> => {
+    try {
+      return await checks[check].decision(sessionId)
+    } catch (error) {
+      failed.asked++
+      failed.askedWhy = why(error)
+      return undefined
+    }
+  }
+
+  for (const { sessionId, kind: check, keepFace } of store.due(now - SIGNED_FOR_MS)) {
+    const outcome = await remove(sessionId, check, keepFace)
+    if (outcome === null) continue
+    store.deleted(sessionId)
+    if (keepFace && outcome !== 'retained_with_user' && outcome !== 'gone') log(`verifier: Didit kept no face template for a deleted session (${outcome || 'no outcome'})`)
+  }
+
+  const asked = new Map<string, Decision | null>()
+  for (const { sessionId, kind: check } of store.undecided()) {
+    const decision = await ask(sessionId, check)
+    if (decision === undefined) continue
+    asked.set(sessionId, decision)
+    if (decision && refuses(decision)) store.refuse(sessionId, reasonFor(decision, check, now), decision.vendorData)
+  }
+
+  const stale = store.stale(now - OPEN_FOR_MS)
+  for (const { sessionId } of stale.filter((session) => session.gone)) store.deleted(sessionId)
+  if (failed.asked === 0) {
+    const dayOver = new Set(stale.map((session) => session.sessionId))
+    const refused = store.refusedNotGone()
+    const releasing = [...refused, ...stale.filter((session) => !session.gone && !refused.some((r) => r.sessionId === session.sessionId))]
+    // The numbers with a session still open once this sweep is done, and those that hold a signature.
+    const open = new Set([...asked].filter(([sessionId, decision]) => decision && !refuses(decision) && !dayOver.has(sessionId)).map(([, decision]) => decision!.vendorData))
+    let signed: Set<string> | undefined
+    const usersGone = new Set<string>()
+    for (const { sessionId, kind: check } of releasing) {
+      const decision = asked.has(sessionId) ? asked.get(sessionId) : await ask(sessionId, check)
+      if (decision === undefined) continue
+      const vendorData = decision?.vendorData
+      signed ??= new Set(store.numbers().map((number) => numberHash(deps.vendorKey, number)))
+      if (vendorData && !signed.has(vendorData) && !open.has(vendorData) && !usersGone.has(vendorData)) {
+        try {
+          await checks[check].deleteUser(vendorData)
+          usersGone.add(vendorData)
+        } catch (error) {
+          failed.users++
+          failed.usersWhy = why(error)
+          continue
+        }
+      }
+      if ((await remove(sessionId, check, false)) === null) continue
+      if (dayOver.has(sessionId)) store.deleted(sessionId)
+      else store.gone(sessionId)
+    }
+  }
+
+  // A face deleted: Didit is asked again each sweep until it lists no session of the number.
+  for (const vendorData of store.deletionsDue(now)) {
+    try {
+      const sessions = await checks.face.sessionsOf(vendorData)
+      for (const sessionId of sessions) await checks.face.eraseSession(sessionId)
+      if (sessions.length > 0) continue
+      await checks.face.deleteUser(vendorData)
+      store.faceDeleted(vendorData, now)
+    } catch (error) {
+      failed.faces++
+      failed.facesWhy = why(error)
+    }
+  }
+  // Five years after Didit first kept a face: its user, the copies, and the mark of a deletion go together.
+  // A face its person deleted has no user at Didit any more, so only the file's rows go.
+  for (const { vendorData, deleted } of store.facesEnded(now)) {
+    try {
+      if (!deleted) await checks.face.deleteUser(vendorData)
+      store.faceGone(vendorData)
+    } catch (error) {
+      failed.users++
+      failed.usersWhy = why(error)
+    }
+  }
+  store.forget(now - DELETED_KEPT_MS, now - PAYMENT_KEPT_MS)
+
+  const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+  if (failed.sessions) log(`verifier: ${plural(failed.sessions, 'session')} could not be deleted in Didit, kept for the next sweep (${failed.sessionsWhy})`)
+  if (failed.users) log(`verifier: ${plural(failed.users, 'Didit user')} could not be deleted, kept for the next sweep (${failed.usersWhy})`)
+  if (failed.asked) log(`verifier: Didit did not say what ${plural(failed.asked, 'session')} came to, asked again at the next sweep (${failed.askedWhy})`)
+  if (failed.faces) log(`verifier: ${plural(failed.faces, 'face deletion')} could not be finished in Didit, tried again at the next sweep (${failed.facesWhy})`)
+}
+
+/**
+ * Cancels each hold Stripe has from the verifier, held two days ago or more, that nothing took or
+ * cancelled: whether Stripe answered the search, so the next is due in an hour. Logs, without a
+ * payment, why the search failed, or how many cancels Stripe refused and why the last was.
+ */
+export async function sweepHolds(deps: { payments: Payments; now?: () => number; log?: (line: string) => void }): Promise<boolean> {
+  const log = deps.log ?? ((line) => console.log(line))
+  let outcome
+  try {
+    outcome = await deps.payments.cancelOld((deps.now ?? Date.now)() - HOLD_FOR_MS)
+  } catch (error) {
+    log(`verifier: the search for old holds failed, tried again at the next sweep (${why(error)})`)
+    return false
+  }
+  if (outcome.failed) log(`verifier: ${outcome.failed} old hold${outcome.failed === 1 ? '' : 's'} could not be cancelled at Stripe, kept for the next search (${why(outcome.error)})`)
+  return true
+}
+
+/** The 403s that are no try of a payment's: a session unfinished, or none of this check's. */
+const NOT_A_TRY = new Set<string>(['not_approved', 'unknown_session', 'wrong_workflow'] satisfies Code[])
+
+/** The 403s that are no free face try: those, and a session the person never finished, expired or abandoned. */
+const UNFINISHED = new Set<string>([...NOT_A_TRY, 'expired'] satisfies string[])
+
+/**
+ * The refusals no other try of the same payment can pass: a person, a document or a face seen under
+ * another number, a face not the number's own, and a birth date read that shows under 18.
+ */
+const KNOWN = new Set<string>(['known_person', 'known_document', 'known_face', 'different_face', 'too_young'] satisfies Code[])
+
+export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerResponse) => void {
+  const { checks, store, embedder } = deps
+  const log = deps.log ?? ((line) => console.log(line))
+  const now = deps.now ?? Date.now
+  /** The earliest first signing a session may have to be signed again now. */
+  const since = () => now() - SIGNED_FOR_MS
+
+  /** A 502: Stripe or Didit failed the request, and one log line says why (`why`). */
+  function unavailable(code: 'face_check_unavailable' | 'payment_unavailable', error: unknown): HttpError {
+    log(`verifier: ${code} (${why(error)})`)
+    return new HttpError(502, code)
+  }
+
+  type Route = (body: Record<string, unknown>) => Promise<[number, unknown]>
+
+  /** The `vendor_data` every session opened for this number carries, face or ID: its keyed hash (didit.ts). */
+  const vendorData = (number: bigint) => numberHash(deps.hashKeys.vendorData, number)
+
+  /**
+   * A face session, for a number with a free try left: `{number}`, or with `returnUrl` on an app's
+   * origin, where Didit sends the person when it is done. Kept as opened, so the sweep deletes it.
+   */
+  async function openFace(body: Record<string, unknown>): Promise<[number, unknown]> {
+    const input = fields(body, 'returnUrl' in body ? ['number', 'returnUrl'] : ['number'])
+    const number = numberOf(input.number)
+    const callback = input.returnUrl === undefined ? undefined : returnUrlIn(deps.appOrigins ?? [], input.returnUrl)
+    if (store.faceTries(number) >= FACE_TRIES) throw new HttpError(409, 'face_tries_used')
+    let session
+    try {
+      session = await checks.face.check.createSession({ vendorData: vendorData(number), callback })
+    } catch (error) {
+      throw unavailable('face_check_unavailable', error)
+    }
+    store.opened(session.sessionId, 'face', now())
+    return [201, session]
+  }
+
+  /** Stripe, or `not_for_sale`: the ID check is sold only through it. */
+  function forSale(): Payments {
+    if (!deps.payments) throw new HttpError(503, 'not_for_sale')
+    return deps.payments
+  }
+
+  /**
+   * A Stripe Checkout page for one ID check for a number, sending the person back to `returnUrl`, an
+   * app's page; or, with no `returnUrl`, one to embed in the payment page, answered by its client
+   * secret. None until Stripe has said what its price is, so the app can show the person the price
+   * first; the payment answered carries the number, locked.
+   */
+  async function pay(body: Record<string, unknown>): Promise<[number, unknown]> {
+    const payments = forSale()
+    const input = fields(body, 'returnUrl' in body ? ['number', 'returnUrl'] : ['number'])
+    const number = numberOf(input.number)
+    const returnUrl = input.returnUrl === undefined ? undefined : returnUrlIn(deps.appOrigins ?? [], input.returnUrl)
+    // Asked again at every sweep (service.ts), and logged there.
+    if (!deps.price?.()) throw new HttpError(502, 'payment_unavailable')
+    let made
+    try {
+      made = await payments.checkout(returnUrl)
+    } catch (error) {
+      throw unavailable('payment_unavailable', error)
+    }
+    const payment = lockPayment(deps.paymentKey, made.payment, number)
+    return [201, 'url' in made ? { payment, url: made.url } : { payment, clientSecret: made.clientSecret }]
+  }
+
+  /** The payment page, with Stripe: the same for every payment, whose client secret it reads after its `#`. */
+  const page = deps.payments && payPage(deps.payments.publishableKey, deps.appOrigins ?? [])
+
+  /**
+   * An ID session, for a payment, for the number it carries, on the way asked, for a document of the
+   * country picked and, when sent, of the type picked, which Didit is told (`expected_details`):
+   * Stripe is asked each time whether it holds the money, and since when, since the hourly search may
+   * have cancelled it; a payment held a day ago or more opens none. Each session takes one of its
+   * tries, and on the strong way one of its country's when ways.json limits them; a session Didit does
+   * not open gives them back. Kept as opened with the payment and the presets, so only that payment
+   * gives its signatures, and the sweep deletes it.
+   *
+   * Didit answers an unfinished session of the same number on the same workflow again, with its own
+   * presets (didit.ts): asked again for the same payment and presets, it is the same session, its
+   * tries given back; opened for another payment or other presets, it is deleted in Didit and a new
+   * one opened, so the person's page always takes the country and document they picked.
+   */
+  async function openId(body: Record<string, unknown>): Promise<[number, unknown]> {
+    const payments = forSale()
+    const input = fields(body, ['payment', 'way', 'country', ...('documentType' in body ? ['documentType'] : []), ...('returnUrl' in body ? ['returnUrl'] : [])])
+    const { payment, number } = openPayment(deps.paymentKey, input.payment!)
+    if (!Object.hasOwn(WAYS_ASKED, input.way!)) throw new HttpError(400, 'bad_way')
+    const kind = WAYS_ASKED[input.way!]!
+    const country = input.country!
+    if (!COUNTRY.test(country)) throw new HttpError(400, 'bad_country')
+    const documentType = input.documentType
+    if (documentType !== undefined && !(DOCUMENT_TYPES as readonly string[]).includes(documentType)) throw new HttpError(400, 'bad_document_type')
+    const way = kind === 'strong' ? deps.ways[country] : undefined
+    if (kind === 'strong' && (!Object.hasOwn(deps.ways, country) || !way)) throw new HttpError(400, 'no_strong_way')
+    const callback = input.returnUrl === undefined ? undefined : returnUrlIn(deps.appOrigins ?? [], input.returnUrl)
+    const expected: Expected = { country, ...(documentType !== undefined && { documentType }) }
+    const hash = paymentHash(payment)
+    if (store.knowsPayment(hash) && store.triesLeft(hash) === 0) throw new HttpError(409, 'payment_used')
+    let heldAt: number | null
+    try {
+      heldAt = await payments.held(payment)
+    } catch (error) {
+      throw unavailable('payment_unavailable', error)
+    }
+    if (heldAt === null || now() - heldAt >= OPEN_FOR_MS) throw new HttpError(402, 'not_paid')
+    const limit = way?.tries === undefined ? undefined : { country, tries: way.tries }
+    const taken = store.takeTry(hash, now(), limit)
+    if (taken !== 'ok') throw new HttpError(409, taken)
+    const giveBack = () => store.giveBackTry(hash, limit?.country)
+    const c = checks[kind]
+    const same = (a: Uint8Array | undefined) => a !== undefined && Buffer.from(a).equals(Buffer.from(hash))
+    for (let round = 0; ; round++) {
+      let session
+      try {
+        session = await c.check.createSession({ vendorData: vendorData(number), callback, expected })
+      } catch (error) {
+        giveBack()
+        throw unavailable('face_check_unavailable', error)
+      }
+      const before = store.openedAs(session.sessionId)
+      if (!before) {
+        store.opened(session.sessionId, kind, now(), hash, expected)
+        return [201, session]
+      }
+      if (before.kind === kind && same(before.payment) && before.expected?.country === country && before.expected.documentType === documentType) {
+        giveBack()
+        return [201, session]
+      }
+      try {
+        // Answered again after it was deleted: Didit is not doing as its documents say.
+        if (round > 0) throw new DiditUnavailable('Didit answered a deleted session again')
+        await c.check.deleteSession(session.sessionId, false)
+      } catch (error) {
+        giveBack()
+        throw unavailable('face_check_unavailable', error)
+      }
+      store.deleted(session.sessionId)
+    }
+  }
+
+  /**
+   * What Didit decided for this session, if it passed and the session was opened for this number:
+   * otherwise the refusal. A refusal the file keeps (`refused`, from the sweep or an earlier ask) is
+   * answered as it is, with no question to Didit. One opened for another number, or under a
+   * `vendor_data` that is no number's hash, gives its signature and its refusal to none but that one:
+   * `session_used`, a 409, which ends no payment. Didit's refusal, Declined or In Review, is kept, so
+   * the sweep deletes the session at once.
+   */
+  async function decided(kind: Check, sessionId: string, number: bigint) {
+    const c = checks[kind]
+    const mine = vendorData(number)
+    const kept = () => {
+      const refusal = store.refusal(sessionId, mine)
+      if (refusal) throw refusal.theirs ? new HttpError(403, refusal.code as Code) : new HttpError(409, 'session_used')
+    }
+    kept()
+    let decision
+    try {
+      decision = await c.check.decision(sessionId)
+    } catch (error) {
+      throw unavailable('face_check_unavailable', error)
+    }
+    const refusal = judge(decision, c.workflowId, kind, now())
+    if (refusal === 'unknown_session') {
+      // Refused and deleted by the sweep while this request waited for Didit.
+      kept()
+      // A session that gave a signature and is gone from Didit was deleted: by the sweep, or by hand.
+      if (store.holds(sessionId)) throw new HttpError(409, 'session_used')
+    }
+    if (refusal === 'unknown_session' || refusal === 'wrong_workflow') throw new HttpError(403, refusal)
+    if (decision!.vendorData !== mine) throw new HttpError(409, 'session_used')
+    if (refusal) {
+      if (refuses(decision!)) store.refuse(sessionId, refusal, decision!.vendorData)
+      throw new HttpError(403, refusal)
+    }
+    return decision!
+  }
+
+  /**
+   * The selfie the session took, and its embedding. A session whose selfie shows no face the face
+   * model finds is refused as a face that can't be seen well, `face_unclear`, and kept as refused, so
+   * the sweep deletes it at once, as one Didit refused.
+   */
+  async function selfie(kind: Check, sessionId: string, decision: Decision): Promise<{ photo: Uint8Array; embedded: Uint8Array }> {
+    const unclear = () => refuse(sessionId, decision, 'face_unclear')
+    if (!decision.faceImage) throw unclear()
+    let photo: Uint8Array
+    try {
+      photo = await checks[kind].check.photo(decision.faceImage)
+    } catch (error) {
+      throw unavailable('face_check_unavailable', error)
+    }
+    try {
+      return { photo, embedded: await embedder.embed(photo) }
+    } catch (error) {
+      if (error instanceof FaceError) throw unclear()
+      throw error
+    }
+  }
+
+  /**
+   * Whether the selfie is the face this number holds a face signature for: for a number with one,
+   * while Didit holds its face, Didit's face search must find, at SAME_FACE or more, a face of this
+   * number's own: the template Didit kept of it, or a session it signed. Its own sessions that gave no
+   * signature are not its face: anyone who knows the number can open one. A number whose face its
+   * person deleted, or whose five years are over, holds none to compare: the check passes (README.md,
+   * FAQ). Otherwise `different_face`.
+   */
+  async function sameFace(sessionId: string, number: bigint, decision: Decision, photo: Uint8Array): Promise<void> {
+    if (!store.signatures(number).face || store.face(decision.vendorData) !== 'held') return
+    let matches
+    try {
+      matches = await checks.face.check.faceSearch(photo)
+    } catch (error) {
+      throw unavailable('face_check_unavailable', error)
+    }
+    const own = matches.some(
+      (match) =>
+        match.similarity >= SAME_FACE &&
+        match.vendorData === decision.vendorData &&
+        (match.source === 'retained_template' || (match.source === 'session' && match.sessionId !== sessionId && store.signedFor(match.sessionId) === number)),
+    )
+    if (!own) throw refuse(sessionId, decision, 'different_face')
+  }
+
+  /** The store's answer, as the refusal it is. */
+  function kept(outcome: ReturnType<Store['check']>): void {
+    if (outcome === 'session_used' || outcome === 'payment_used') throw new HttpError(409, outcome)
+    if (outcome === 'not_paid') throw new HttpError(402, outcome)
+    if (outcome !== 'ok') throw new HttpError(403, outcome)
+  }
+
+  /**
+   * A gift for this buy: a ticket for the app's host buy, and the buy kept, hashed, next to `key`:
+   * the number, for the face gift; the session, for an ID check's. The same buy asked for again gets
+   * the same ticket; another buy gets `given`. It rides with the signature, and never holds it back.
+   */
+  function giveGift(kind: GiftKind, key: Uint8Array, reference: unknown): Record<string, string> {
+    const ticket = ticketFor(deps.gift!.gift, kind, reference, deps.gift!.sponsor)
+    if (ticket === 'bad_gift') return { error: ticket }
+    if (store.giveGift(kind, key, buyOf(reference as string)) === 'other') return { error: 'given' }
+    return { ticket }
+  }
+
+  /**
+   * A signature request's session and number, and `more` fields, and the gift's buy, asked only of a
+   * check that gives one.
+   */
+  function signatureAsked(kind: GiftKind, body: Record<string, unknown>, more: string[] = []): { sessionId: string; number: bigint; input: Record<string, string>; gift?: { reference: unknown } } {
+    const { gift: reference, ...rest } = body
+    const asked = (deps.gift?.gift.credits[kind] ?? 0) > 0 && 'gift' in body
+    const input = fields(asked ? rest : body, ['sessionId', 'number', ...more])
+    return { ...signatureRequest(input), input, ...(asked && { gift: { reference } }) }
+  }
+
+  /** A signature by this key, its facts made from the list (facts.ts), the list beside it. */
+  const sign = (key: Check, number: bigint, factList: Fact[]): VerifierSignature =>
+    signPerson(deps.verifierKeys[key], { name: deps.verifierName, number, facts: factsNumber(factList), factList })
+
+  /** A signature as the file keeps it: its facts and its 64 bytes. */
+  const toKept = (signature: VerifierSignature): KeptSignature => ({ facts: BigInt(signature.facts), signature: base64urlnopad.decode(signature.signature) })
+
+  /** A kept signature as JSON, without its list: the list beside it was never kept. */
+  const keptToJson = (key: Check, number: bigint, kept: KeptSignature): VerifierSignature => ({
+    key: deps.verifierKeys[key].key,
+    name: deps.verifierName,
+    number: String(number),
+    facts: String(kept.facts),
+    signature: base64urlnopad.encode(kept.signature),
+  })
+
+  /** A refusal of this session, kept, so the sweep deletes it in Didit at once, as one Didit refused. */
+  function refuse(sessionId: string, decision: Decision, code: Code): HttpError {
+    store.refuse(sessionId, code, decision.vendorData)
+    return new HttpError(403, code)
+  }
+
+  /**
+   * A signature from the face key, for this number, from a face check Didit approved, of the face the
+   * number holds when it holds one (`sameFace`). The session, asked again within its hour, gives the
+   * same signature: its decision and its salts are the same. A refusal of a session Didit finished is
+   * N's free try (`UNFINISHED`, store.ts).
+   */
+  async function faceSignature(body: Record<string, unknown>): Promise<[number, unknown]> {
+    const { sessionId, number, gift } = signatureAsked('face', body)
+    kept(store.check({ sessionId, number, since: since() }))
+    const again = store.holds(sessionId)
+    let signature
+    try {
+      const decision = await decided('face', sessionId, number)
+      const { photo, embedded } = await selfie('face', sessionId, decision)
+      if (!again) await sameFace(sessionId, number, decision, photo)
+      // Signed, with the list its facts were made from beside it, and kept without it.
+      signature = sign('face', number, faceList(embedder.model, embedded, saltsOf(deps.hashKeys.salt, sessionId)))
+    } catch (error) {
+      // Only a session N opened and that gave no signature counts, once: the store knows which.
+      if (error instanceof HttpError && error.status === 403 && !UNFINISHED.has(error.message)) store.faceTry(sessionId, number)
+      throw error
+    }
+    // Checked again, for good, inside one transaction: the session may have given a signature for
+    // another number while this request waited for Didit.
+    kept(store.remember({ sessionId, number, vendorData: vendorData(number), kind: 'face', since: since(), signedAt: now(), faceUntil: now() + FACE_KEPT_MS, signatures: { face: toKept(signature) } }))
+    const answer: Record<string, unknown> = { signature }
+    if (gift) answer.gift = giveGift('face', toBytes32(number), gift.reference)
+    return [200, answer]
+  }
+
+  /** Cancels a payment's hold at Stripe; one Stripe does not answer is left for the hourly search (`sweepHolds`), and logged. */
+  async function cancel(payments: Payments, payment: string): Promise<void> {
+    try {
+      await payments.cancel(payment)
+    } catch (error) {
+      log(`verifier: a hold could not be cancelled at Stripe, left for the hourly search (${why(error)})`)
+    }
+  }
+
+  // One ID check's last steps at a time: checked again, its hold taken, and kept, so two requests at
+  // once never both take money for one session, or take it for signatures they then cannot keep.
+  let settling: Promise<unknown> = Promise.resolve()
+  function settle<T>(steps: () => Promise<T>): Promise<T> {
+    const run = settling.then(steps)
+    settling = run.catch(() => {})
+    return run
+  }
+
+  /**
+   * An ID check's signatures for this number, from an ID session Didit approved, opened by the
+   * payment sent, which gave no signature yet. The session that signed them, sent again within its
+   * hour, gives them again with their lists beside them, using nothing. A refusal that ends the
+   * payment cancels its hold: a person, a document or a face seen before, or a face not the number's
+   * (KNOWN), always; any other refusal of a session that will never pass, only for the payment's
+   * newest session, its last try, so an older one asked about later never cancels a hold whose newest
+   * session may still pass.
+   */
+  async function idSignature(body: Record<string, unknown>): Promise<[number, unknown]> {
+    const payments = forSale()
+    const { sessionId, number, input, gift } = signatureAsked('id', body, ['payment'])
+    // The payment's own number is the session's (its vendor_data): `decided` refuses any other.
+    const { payment } = openPayment(deps.paymentKey, input.payment!)
+    const hash = paymentHash(payment)
+    kept(store.check({ sessionId, number, since: since(), payment: hash }))
+    const again = store.holds(sessionId)
+    try {
+      return await signId({ sessionId, number, payment, hash, again, gift })
+    } catch (error) {
+      const ends = error instanceof HttpError && error.status === 403 && !NOT_A_TRY.has(error.message)
+      if (!again && ends && (KNOWN.has(error.message) || store.lastTry(sessionId))) {
+        store.useUp(hash)
+        await cancel(payments, payment)
+      }
+      throw error
+    }
+  }
+
+  /**
+   * Whether another number already holds an ID check for this person, by its scrambled copy
+   * (fingerprint.ts): one that holds the same copy, and
+   * - while Didit holds its face, Didit's match list names it (`knownFaces`): the same face is
+   *   refused, and a different face passes, a stranger who shares a name and a birth date, and both
+   *   are kept;
+   * - once its person deleted the face, always;
+   * - with no row for its face, never: its five years are over, and its copy with them.
+   * A number that holds an ID or strong signature is never refused by it: another ID of the same
+   * person is always fine, as its face matched its document.
+   */
+  function seenBefore(copy: Uint8Array, decision: Decision): boolean {
+    return store.holders(copy).some((vendorData) => {
+      if (vendorData === decision.vendorData) return false
+      const face = store.face(vendorData)
+      return face === 'deleted' || (face === 'held' && decision.knownFaces.includes(vendorData))
+    })
+  }
+
+  /**
+   * The government step the strong way confirmed the person with, as `confirmed_by` says it: the
+   * country's register, when every government step was a register's; the wallet, when it was one of
+   * the country's wallets. Null for any other: the session ran a step ways.json does not list for its
+   * country.
+   */
+  function governmentStep(country: string, decision: Decision): string | null {
+    const way = Object.hasOwn(deps.ways, country) ? deps.ways[country] : undefined
+    if (!way || decision.government.length === 0) return null
+    if ('register' in way) return decision.government.every((step) => step.method === 'id_lookup') ? way.register : null
+    const wallet = decision.government[0]!.wallet
+    return decision.government.every((step) => step.method === 'wallet' && step.wallet === wallet) && way.wallets.includes(wallet) ? wallet : null
+  }
+
+  async function signId(a: { sessionId: string; number: bigint; payment: string; hash: Uint8Array; again: boolean; gift?: { reference: unknown } }): Promise<[number, unknown]> {
+    const { sessionId, number, hash, again } = a
+    const payments = deps.payments!
+    // Its way: the session's, opened by this payment, or, signed again within its hour, kept with it.
+    const kind: IdKey = (again ? store.kindOf(sessionId) : store.openedAs(sessionId)?.kind) === 'strong' ? 'strong' : 'id'
+    const decision = await decided(kind, sessionId, number)
+    const document = decision.document!
+    // The country picked: the session's own; signed again, the one its document showed, as it was then.
+    const country = again ? (document.issuing_state ?? '') : (store.openedAs(sessionId)?.expected?.country ?? '')
+    if (document.issuing_state !== country) throw refuse(sessionId, decision, 'wrong_country')
+    const confirmedBy = kind === 'strong' ? governmentStep(country, decision) : PHOTO
+    if (confirmedBy === null) throw refuse(sessionId, decision, 'government_mismatch')
+    // Signed again within its hour, the session's scrambled copies are kept already.
+    const person = again ? null : personOf(decision, now())
+    if (!again && !person) throw refuse(sessionId, decision, 'id_unclear')
+    // Slow on purpose, and on its own thread, outside the queue below.
+    const copy = person ? await copyOf(deps.hashKeys.fingerprint, person) : undefined
+    const numbers = again ? [] : await numbersOf(deps.hashKeys.fingerprint, decision)
+    if (!again && numbers.length === 0) throw refuse(sessionId, decision, 'id_unclear')
+    const { photo, embedded } = await selfie(kind, sessionId, decision)
+    if (!again) await sameFace(sessionId, number, decision, photo)
+    const salts = saltsOf(deps.hashKeys.salt, sessionId)
+    const list = idList(embedder.model, embedded, document, confirmedBy, salts)
+    // An ID check is a face check and a document, and the strong way is the photo way and the
+    // government: its session gives the number the signatures it holds none of beside its own, with
+    // the same salts, under no rule of their own and with no gift.
+    const lead = sign(kind, number, list)
+    const id = kind === 'strong' ? sign('id', number, list) : undefined
+    const face = sign('face', number, faceList(embedder.model, embedded, salts))
+    return settle(async () => {
+      // Checked again: another request may have signed for this session or this payment meanwhile.
+      kept(store.check({ sessionId, number, since: since(), payment: hash }))
+      const held = store.signatures(number)
+      // Here, one at a time, so two checks of one person or one document at once never both pass.
+      if (!again) {
+        if (copy && held.id.length === 0 && held.strong.length === 0 && seenBefore(copy, decision)) throw refuse(sessionId, decision, 'known_person')
+        if (numbers.some((copy) => store.holders(copy).some((vendorData) => vendorData !== decision.vendorData))) throw refuse(sessionId, decision, 'known_document')
+      }
+      const signatures = { [kind]: toKept(lead), ...(id && held.id.length === 0 && { id: toKept(id) }), ...(!held.face && { face: toKept(face) }) }
+      // New: its document not yet signed for this number under its own key. Only a new signature takes
+      // the hold and carries a gift; one beside it never does. A document already signed under this
+      // key was signed with those beside it, so a check that is not new gives nothing new.
+      const fresh = again ? store.gave(sessionId) : !store.holdsDocument(decision.vendorData, kind, numbers)
+      const takes = !again && fresh
+      if (takes) {
+        let taken: boolean
+        try {
+          taken = await payments.capture(a.payment)
+        } catch (error) {
+          throw unavailable('payment_unavailable', error)
+        }
+        // The hold was cancelled, by the hourly search or at Stripe: this payment gives nothing more.
+        if (!taken) {
+          store.useUp(hash)
+          throw new HttpError(409, 'payment_used')
+        }
+      }
+      kept(store.remember({ sessionId, number, vendorData: decision.vendorData, kind, since: since(), signedAt: now(), faceUntil: now() + FACE_KEPT_MS, signatures, gift: fresh, copy, numbers, payment: hash }))
+      if (!again && !takes) await cancel(payments, a.payment)
+      // Read after `remember`: a signature beside the lead goes with the answer only when it is the one
+      // N holds from this session, now or within its hour. The same facts mean the same session.
+      const after = store.signatures(number)
+      const answer: Record<string, unknown> = {
+        face: after.face?.facts === BigInt(face.facts) ? face : null,
+        id: kind === 'id' ? lead : id && after.id.some((kept) => kept.facts === BigInt(id.facts)) ? id : null,
+        strong: kind === 'strong' ? lead : null,
+      }
+      if (a.gift) answer.gift = fresh ? giveGift('id', sessionHash(sessionId), a.gift.reference) : { error: 'given' }
+      return [200, answer]
+    })
+  }
+
+  /**
+   * The ID check cancelled, for a payment that gave no signature: its hold cancelled at Stripe at
+   * once, and the payment used up, so it opens no more sessions and gives no signature. In the same
+   * queue as an ID check's last steps (`settle`), so a cancel and a signature never both win. A
+   * payment whose price was taken gave a signature, `payment_used`; one that holds nothing, unpaid or
+   * unknown to Stripe, `not_paid`. Cancelled before, by the verifier or this route, it is cancelled:
+   * the same answer.
+   */
+  async function cancelId(body: Record<string, unknown>): Promise<[number, unknown]> {
+    const payments = forSale()
+    const { payment } = openPayment(deps.paymentKey, fields(body, ['payment']).payment!)
+    return settle(async () => {
+      let outcome
+      try {
+        outcome = await payments.cancel(payment)
+      } catch (error) {
+        throw unavailable('payment_unavailable', error)
+      }
+      if (outcome === 'taken') throw new HttpError(409, 'payment_used')
+      if (outcome === 'none') throw new HttpError(402, 'not_paid')
+      store.useUp(paymentHash(payment))
+      return [200, { cancelled: true }]
+    })
+  }
+
+  /** A day as the app is told it: its UTC date, YYYY-MM-DD. */
+  const day = (at: number) => new Date(at).toISOString().slice(0, 10)
+
+  /** What became of the number's ask to delete its face, as the app is told it, or null. */
+  function deletionOf(number: bigint): Record<string, string> | null {
+    const deletion = store.deletion(vendorData(number))
+    if (!deletion) return null
+    return deletion.state === 'requested' ? { state: deletion.state, runsOn: day(deletion.runsAt) } : { state: deletion.state, doneOn: day(deletion.doneAt) }
+  }
+
+  /**
+   * What is kept for a number: its face signature, the first the face key signed for it, or null;
+   * every ID and strong signature; each without its list; how many free face tries it has left; and
+   * what became of its ask to delete its face, or null. A signature is no use without the seed behind
+   * its number.
+   */
+  async function signatureBack(body: Record<string, unknown>): Promise<[number, unknown]> {
+    const number = numberOf(fields(body, ['number']).number)
+    const held = store.signatures(number)
+    return [
+      200,
+      {
+        face: held.face ? keptToJson('face', number, held.face) : null,
+        id: held.id.map((kept) => keptToJson('id', number, kept)),
+        strong: held.strong.map((kept) => keptToJson('strong', number, kept)),
+        faceTriesLeft: Math.max(0, FACE_TRIES - store.faceTries(number)),
+        deletion: deletionOf(number),
+      },
+    ]
+  }
+
+  /**
+   * The person asks to delete their face, for a number that holds a signature: in 28 days the sweep
+   * erases every session Didit holds of it and deletes its Didit user (`sweep`). Asked again while it
+   * waits, the same day; after it ran, it waits again.
+   */
+  async function deleteFace(body: Record<string, unknown>): Promise<[number, unknown]> {
+    const number = numberOf(fields(body, ['number']).number)
+    const held = store.signatures(number)
+    if (!held.face && held.id.length === 0 && held.strong.length === 0) throw new HttpError(409, 'nothing_to_delete')
+    store.askDeletion(vendorData(number), now() + DELETE_AFTER_MS)
+    return [200, { deletion: deletionOf(number) }]
+  }
+
+  /** The person no longer asks to delete their face, while the deletion waits. */
+  async function undoDelete(body: Record<string, unknown>): Promise<[number, unknown]> {
+    const number = numberOf(fields(body, ['number']).number)
+    if (!store.undoDeletion(vendorData(number))) throw new HttpError(409, 'nothing_to_undo')
+    return [200, { deletion: { state: 'undone' } }]
+  }
+
+  const routes: Record<string, Route> = {
+    '/face/session': openFace,
+    '/face/signature': faceSignature,
+    '/id/payment': pay,
+    '/id/session': openId,
+    '/id/signature': idSignature,
+    '/id/cancel': cancelId,
+    '/signature': signatureBack,
+    '/delete': deleteFace,
+    '/delete/undo': undoDelete,
+  }
+
+  return (req, res) => {
+    void (async () => {
+      try {
+        if (req.method === 'OPTIONS') return send(res, 204)
+        const path = req.url ?? ''
+        if (path === '/') {
+          if (req.method !== 'GET') throw new HttpError(405, 'get_only')
+          res.writeHead(200, { ...CORS, 'cache-control': 'no-cache', 'content-type': 'application/json' })
+          return void res.end(deps.about())
+        }
+        if (path === '/id/pay') {
+          if (req.method !== 'GET') throw new HttpError(405, 'get_only')
+          if (!page) throw new HttpError(503, 'not_for_sale')
+          res.writeHead(200, page.headers)
+          return void res.end(page.html)
+        }
+        if (!Object.hasOwn(routes, path)) throw new HttpError(404, 'not_found')
+        const route = routes[path]!
+        if (req.method !== 'POST') throw new HttpError(405, 'post_only')
+        const [status, body] = await route(await readBody(req))
+        send(res, status, body)
+      } catch (error) {
+        if (error instanceof HttpError) return send(res, error.status, { error: error.message })
+        log(`verifier: request failed (${errorKind(error)})`)
+        send(res, 500, { error: 'internal' satisfies Code })
+      }
+    })()
+  }
+}

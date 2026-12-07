@@ -15,7 +15,7 @@ The end-to-end test ([`e2e/`](e2e/README.md)) runs two people through the verifi
 
 ## The pins
 
-A pin is the one commit of another repo that every service here uses: `STANDARD` holds the standard's, `MARKETS` the markets'. A change upstream reaches the services only when a pin moves, in a pull request of its own.
+A pin is the one commit of another repo that every service here uses: `STANDARD` holds the standard's, `MARKETS` the markets'. A change upstream reaches the services only when a pin moves, in a pull request of its own. `STANDARD_NEXT` holds a newer commit of the standard, for the services built on it beside the ones that run: [`verifier-next/`](verifier-next/README.md), the verifier on the new standard, which takes the verifier's place at the switch.
 
 `MARKETS` moves by itself once a day, when the markets' main passes every check here ([`markets.yml`](.github/workflows/markets.yml)); to move it now, Run workflow on [its page](https://github.com/foundationforest/services/actions/workflows/markets.yml).
 

@@ -8,7 +8,11 @@
 # it, fetches foundationforest/markets at that commit into markets/ (not committed), the same way,
 # and installs and builds its package, markets/build: a service reads the markets through it, from
 # there, never over the network at run time. An image that copies no MARKETS reads no markets, so it
-# skips them. Moving a pin is a one-line change to STANDARD or MARKETS. Needs git and the network.
+# skips them. When STANDARD_NEXT is beside it, it fetches the standard at that commit too, into
+# standard-next/ (not committed), and installs and builds it the same way: the services that have
+# moved to the new standard link to it there, the others to standard/. An image that copies no
+# STANDARD_NEXT skips it. Moving a pin is a one-line change to STANDARD, STANDARD_NEXT or MARKETS.
+# Needs git and the network.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -28,6 +32,11 @@ pinned() {
 
 pinned standard "${STANDARD_REPO:-https://github.com/foundationforest/standard}" "$(tr -d '[:space:]' < STANDARD)"
 (cd standard && npm ci --no-audit --no-fund && npm run build)
+
+if [ -f STANDARD_NEXT ]; then
+  pinned standard-next "${STANDARD_REPO:-https://github.com/foundationforest/standard}" "$(tr -d '[:space:]' < STANDARD_NEXT)"
+  (cd standard-next && npm ci --no-audit --no-fund && npm run build)
+fi
 
 if [ -f MARKETS ]; then
   pinned markets "${MARKETS_REPO:-https://github.com/foundationforest/markets}" "$(tr -d '[:space:]' < MARKETS)"

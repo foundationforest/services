@@ -1,0 +1,18 @@
+{
+  "ARG": { "register": "arg_renaper" },
+  "BRA": { "register": "bra_unico_idcloud" },
+  "NGA": { "register": "nga_national_id" },
+  "PAN": { "register": "pan_cedula_sib" },
+  "ZAF": { "register": "zaf_africa_national_id", "tries": 1 },
+  "BEL": { "wallets": ["smart_id"] },
+  "CZE": { "wallets": ["bankid_cz"] },
+  "DEU": { "wallets": ["personalausweis"] },
+  "DNK": { "wallets": ["mitid"] },
+  "EST": { "wallets": ["smart_id", "mobile_id"] },
+  "FIN": { "wallets": ["ftn"] },
+  "LTU": { "wallets": ["smart_id", "mobile_id"] },
+  "LVA": { "wallets": ["smart_id"] },
+  "NLD": { "wallets": ["idin"] },
+  "NOR": { "wallets": ["bankid_no"] },
+  "SWE": { "wallets": ["bankid_se"] }
+}

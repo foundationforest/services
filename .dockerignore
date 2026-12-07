@@ -3,6 +3,7 @@
 # hand.
 .git
 standard/
+standard-next/
 markets/
 **/node_modules
 e2e/
@@ -13,3 +14,6 @@ mcp/data
 verifier/data
 verifier/models
 verifier/test/faces
+verifier-next/data
+verifier-next/models
+verifier-next/test/faces
