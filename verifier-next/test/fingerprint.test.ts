@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { randomBytes, scryptSync } from 'node:crypto'
 import { test } from 'node:test'
 
-import { SCRYPT, clean, copyOf, numbersOf, personOf, scrambled } from '../src/fingerprint.ts'
+import { SCRYPT, clean, copyOf, markOf, nationalOf, numbersOf, personOf, scrambled } from '../src/fingerprint.ts'
 import { doc, passedId } from './fakes.ts'
 
 const NOW = Date.UTC(2026, 10, 25)
@@ -88,4 +88,26 @@ test('the numbers’ copies: one for each number Didit read on the document, its
   const { document_number: _, ...numberless } = ine
   assert.deepEqual(await copies(numberless), [])
   assert.deepEqual(await copies({ ...ine, document_number: ' ' }), [])
+})
+
+test('the mark of a national number: the ID’s country and type, as Didit read them, trimmed, scrambled with its number’s keyed hash, so two people’s marks never look alike; none without a personal number, a country or a type', async () => {
+  const card = doc('Ruiz', { issuing_state: ' MEX ', document_type: 'Identity Card ', document_number: 'IDMEX1234567', personal_number: 'RUPA900512MDFZXN09' })
+  const national = (read: Record<string, string>) => nationalOf(passedId('ana', read))
+  assert.deepEqual(national(card), { country: 'MEX', type: 'Identity Card' })
+  // Its personal number alone makes it one; Didit's other numbers never do.
+  for (const name of ['personal_number', 'issuing_state', 'document_type']) {
+    assert.equal(national({ ...card, [name]: '  ' }), null, `${name} blank`)
+    const { [name]: _, ...without } = card
+    assert.equal(national(without), null, `no ${name}`)
+  }
+  const [mine, theirs] = ['a'.repeat(64), 'b'.repeat(64)]
+  const mark = hex(await markOf(key, mine, { country: 'MEX', type: 'Identity Card' }))
+  const cost = { N: 65536, r: 8, p: 1, maxmem: 134217728 }
+  assert.equal(mark, scryptSync(`personal\0${mine}\0MEX\0Identity Card`, key, 32, cost).toString('hex'))
+  assert.equal(hex(await markOf(key, mine, { country: 'MEX', type: 'Identity Card' })), mark, 'the same every time')
+  // Another person, another country or another type: another mark; and never a number's copy.
+  for (const [who, country, type] of [[theirs, 'MEX', 'Identity Card'], [mine, 'GTM', 'Identity Card'], [mine, 'MEX', 'Passport']] as const) {
+    assert.notEqual(hex(await markOf(key, who, { country, type })), mark, `${who.slice(0, 1)} ${country} ${type}`)
+  }
+  assert.notEqual(hex(await scrambled(key, 'number', [mine, 'MEX', 'Identity Card'])), mark, 'its label is inside the scramble')
 })

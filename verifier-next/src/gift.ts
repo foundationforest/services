@@ -6,7 +6,9 @@
 // a salt the app keeps (host-next's `giftReference`). The verifier's sponsor key signs a ticket for it
 // (ticket.ts): that host, that reference, that many credits. The app redeems the ticket at the host
 // with the folder and the salt, and the host adds the credits to that folder. The verifier sees the
-// reference, never the folder. It pays nothing and holds no money: the host lists the verifier's
+// reference, never the folder, and keeps its hash only for the hour of the session the gift came with
+// (store.ts), as the host sees the same reference beside the folder when it redeems the ticket, and so
+// could tie that folder to a check. It pays nothing and holds no money: the host lists the verifier's
 // sponsor key and counts what its tickets gave.
 
 import { createHash } from 'node:crypto'
@@ -41,9 +43,8 @@ export function ticketFor(gift: Gift, kind: GiftKind, reference: unknown, sponso
 }
 
 /**
- * What the file keeps of the reference a gift was given for: its SHA-256. The name, and the `buy`
- * column it goes in, are from when a reference named a buy at the host; the column keeps its name so
- * the file's layout stays as it is.
+ * What the file keeps of the reference a gift was given for, for its session's hour: its SHA-256. The
+ * name, and the `buy` column it goes in, are from when a reference named a buy at the host.
  */
 export function buyOf(reference: string): Uint8Array {
   return createHash('sha256').update(reference).digest()

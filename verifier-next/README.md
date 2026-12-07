@@ -2,21 +2,22 @@
 
 The verifier on the new standard: it checks that you are one real person, by your face or your ID,
 and signs you a verifier's signature for your number at it (a number your device makes from your
-seed, the secret on your device that all your keys come from, and the verifier's name). Your profiles
-then prove they're verified without saying who you are, or which of your other profiles they go
-with. The Forest Foundation builds it here, beside the verifier it runs ([verifier/](../verifier/README.md)),
-whose place it takes at the switch; this copy is not deployed. Anyone can sign for people; the main
-way is a verifier like this one, and each reader decides which verifiers count. It keeps your number,
-which check gave it, the signatures and how many free face tries it used, and, from the ID check, a
-scrambled copy of your first name, first last name and birth date, and one of each number on your ID,
+seed, the secret on your device that all your keys come from, and the verifier's name). Your
+profiles then prove they're verified without saying who you are, or which of your other profiles
+they go with. The Forest Foundation builds it here, beside the verifier it runs
+([verifier/](../verifier/README.md)), whose place it takes at the switch; this copy is not deployed.
+Anyone can sign for people; the main way is a verifier like this one, and each reader decides which
+verifiers count. It keeps your number, which check gave it, the signatures and how many free face
+tries it used, and, from the ID check, a scrambled copy of your first name, first last name and
+birth date, one of each number on your ID, and one of a national number's country and the ID's type,
 so no other number of yours gets an ID signature until five years after Didit first kept your face;
 of the ID check's payment, a hash for 30 days, never beside your signature. Your face, and from the
 ID check your ID's photos and what is read on it, go to Didit, its check provider, which decides who
 is the same person; an hour after your signature Didit keeps only a template of your face, with your
 name, birth date and ID's country after an ID check, until you delete your face or five years pass.
-How you paid stays with Stripe. Every check is for people 18 and older. The face check is free, once;
-the ID check holds $5, taken only if it gives you a new signature, on the photo way, or on the strong
-way, where your government confirms you too. No key of yours, no account.
+How you paid stays with Stripe. Every check is for people 18 and older. The face check is free,
+once; the ID check holds $5, taken only if it gives you a new signature, on the photo way, or on the
+strong way, where your government confirms you too. No key of yours, no account.
 
 ## How it works
 
@@ -145,6 +146,7 @@ copies](#the-scrambled-copies)).
 |---|---|---|
 | `known_person` | Another number holds a scrambled copy that matches this ID's name and birth date, and is the same person ([The scrambled copies](#the-scrambled-copies)) | None: only the verifier says it, never Didit |
 | `known_document` | Another number holds a copy of a number on this document, with its country | None: only the verifier |
+| `known_name` | Another number whose person deleted their face holds a scrambled copy that matches this ID's name and birth date, and no national number tells them apart ([The scrambled copies](#the-scrambled-copies)) | None: only the verifier |
 | `different_face` | The number holds a face signature, and the selfie is not that face at 90 or more ([The same face](#the-same-face)) | None: only the verifier |
 | `known_face` | Another person's face | `DUPLICATED_FACE`, `POSSIBLE_DUPLICATED_FACE`, `DUPLICATED_FACE_NAME_MISMATCH`, `DUPLICATED_FACE_DOCUMENT_MISMATCH`, `FRONT_CAMERA_DUPLICATED_FACE`, `POSSIBLE_FRONT_CAMERA_DUPLICATED_FACE`, `FRONT_CAMERA_DUPLICATED_FACE_NAME_MISMATCH`, `FRONT_CAMERA_DUPLICATED_FACE_DOCUMENT_MISMATCH` |
 | `too_young` | A face Didit estimates under the face check's minimum; on the ID check, a birth date Didit read that shows under 18, while one it could not read is `id_unclear` | `AGE_BELOW_MINIMUM`, `MINIMUM_AGE_NOT_MET` |
@@ -199,22 +201,25 @@ face, and of no other number's.
 
 Didit keeps no ID check ([The sweep](#the-sweep)), so the verifier counts each person and each
 document once itself, and Didit compares their faces. Every ID and strong signature keeps, beside its
-number's keyed hash, scrambled copies of two kinds, and nothing else of the ID:
+number's keyed hash, scrambled copies of three kinds, and nothing else of the ID:
 
 | Kind | Its details |
 |---|---|
 | `name`, one a signature | The first given name and the first family name, from the document's machine-readable zone when it has one, as passports and most ID cards do, else what Didit read on its face; the birth date, Didit's `date_of_birth`, never the zone's, which writes the year in two digits |
 | `number`, one for each number Didit read on the document | Its `document_number`, and its `personal_number` when Didit read one, each beside the document's `issuing_state` |
+| `personal`, when Didit read a `personal_number`, the ID's national number | The document's `issuing_state` and `document_type`, beside the number's keyed hash, so two people's never look alike: that this number's person showed a national number on such an ID |
 
 - **Cleaned:** a name in capitals, no accents, an apostrophe dropped and anything else that is not a
-  letter a space, single spaces; then each name is its first word. A number trimmed, as Didit read it.
+  letter a space, single spaces; then each name is its first word. A number, a country and a type
+  trimmed, as Didit read them.
 - **One value each,** made by scrypt, a scramble made slow on purpose (N = 2^16, r = 8, p = 1: 64 MB
   and about a fifth of a second each), with a key derived from the verifier's secret as its salt
   ([Its keys](#its-keys)), of the kind's label and its details, joined by 0 bytes: keyed, one-way, and
   the same details always the same value, so a check finds a match by its own value alone. The
-  label is inside the scramble, so a copy of one kind never matches the other.
+  label is inside the scramble, so a copy of one kind never matches another.
 - **What it can tell:** only whether a given name and birth date, or a given document number and
-  country, match. Without the secret no guess can be tested at all; with it, one guess at a time:
+  country, match, or whether a number's person showed a national number on an ID of a given country
+  and type. Without the secret no guess can be tested at all; with it, one guess at a time:
   every birth date in a hundred years for one known name is about two hours of one machine's time,
   the whole table thousands of years.
 - **The name the same for every ID:** no rule of any country is in it, and nothing else of the ID is
@@ -227,7 +232,7 @@ number's keyed hash, scrambled copies of two kinds, and nothing else of the ID:
 |---|---|---|
 | A copy of a number on the document, held by another number | Any | Refused, `known_document` |
 | The name copy, held by another number | Held at Didit | Didit compares faces: its match list (`matches[]`) names that number's `vendor_data`: refused, `known_person`; it does not: it passes, a stranger who shares a name and a birth date, and both are kept |
-| | Deleted by its person ([Deleting a face](#deleting-a-face)) | Refused, `known_person` |
+| | Deleted by its person ([Deleting a face](#deleting-a-face)) | Both IDs of one country and one type show national numbers, and they differ (the same one is the first row's): it passes, two people, and both are kept; otherwise refused, `known_name` |
 | | Its five years over | Its copies are gone, so nothing matches |
 
 - **Five years:** the copies of a number, and the mark that its person deleted their face, are
@@ -291,7 +296,8 @@ The hold is cancelled, and the payment used up:
   payment_used`, and one that holds nothing, not yet paid, `402 not_paid`;
 - when its newest session, its last try, is refused as a session that will never pass: any `403` but
   `not_approved`, `unknown_session` and `wrong_workflow`, a face not the number's, `different_face`,
-  among them. An older session refused later ends nothing, since the newest may still pass;
+  and a name no national number tells apart, `known_name`, among them. An older session refused
+  later ends nothing, since the newest may still pass;
 - by the hourly search: every hour, the sweep asks Stripe for the holds it made two days ago or more
   that still hold the money (`status:'requires_capture' AND metadata['check']:'id' AND created<…`),
   checks each one's own status, since a search can lag a minute behind, and cancels it.
@@ -443,7 +449,7 @@ Every minute (`DELETE /v3/session/{id}/delete/` to delete one):
 | Refused, Declined or In Review | Deletes it in Didit at once, face and all: the sweep asks Didit what every session opened that gave no signature came to, so it goes whether the app asked or not |
 | Any other, unfinished or never asked about | Deletes it in Didit a day after it opened, face and all |
 | A face its person asked to delete | 28 days after the ask, erases every session Didit holds of its number and deletes its Didit user ([Deleting a face](#deleting-a-face)) |
-| A face's five years | Five years after Didit first kept it, deletes its Didit user, so the name, birth date and country Didit keeps with it never outlive the face, and with it its number's scrambled copies and the mark that its person deleted the face; for a face already deleted, only what the file keeps of it |
+| A face's five years | On the UTC day five years after Didit first kept it, deletes its Didit user, so the name, birth date and country Didit keeps with it never outlive the face, and with it its number's scrambled copies and the mark that its person deleted the face; for a face already deleted, only what the file keeps of it |
 
 - **Within the hour** since its first signing, the same session and number give the same
   signatures, as Didit still has its decision and selfie. After it: `session_used`, with no question
@@ -481,10 +487,11 @@ on, the UTC date; asked again while it waits, the same date. Till then `POST /de
    birth date and countries Didit keeps on it go too. A step Didit does not answer is tried at the
    next sweep.
 3. **Kept:** the signatures, and, until five years after Didit first kept the face, the scrambled
-   copies and that its person deleted the face, so a match of the name copy then refuses, and a
-   match of a number copy as always ([The scrambled copies](#the-scrambled-copies)); then they are
-   deleted. `POST /signature` answers `{"state":"done","doneOn":"<YYYY-MM-DD>"}` for 90 days, then the
-   file forgets the deletion's days.
+   copies and that its person deleted the face, so a match of the name copy then refuses, unless a
+   national number tells two people apart, and a match of a number copy as always ([The scrambled
+   copies](#the-scrambled-copies)); then they are deleted. `POST /signature` answers
+   `{"state":"done","doneOn":"<YYYY-MM-DD>"}` for 90 days, then the file forgets the deletion's
+   days.
 
 Its next check that gives a signature keeps a new template, as Didit holds none of that number's,
 and its face is held again; until then [the same face](#the-same-face) has nothing to compare.
@@ -502,10 +509,10 @@ refused at start, not moved ([FAQ](#faq)). Thirteen tables:
 | `opened` | The id of each session opened that gave no signature, till its day: its check, when it opened; for an ID session which of its payment's tries it is, the SHA-256 of that payment while it is not used up, and the country and document type it was opened for; for a face session whether it counted as a free try | The day, the sweep, a payment's signatures from its own sessions only, its last try, the country picked, and a face try counted once. It goes with its day, or moves to `to_delete` |
 | `refused` | The id of each opened session refused, its code, whether Didit has deleted it, and the SHA-256 of its `vendor_data` with its id, which tells its number from any other and ties no two sessions together | The app gets the code when it asks, for that number alone, and the sweep deletes the session in Didit at once. It goes with its session in `opened` |
 | `face_tries` | Each number one of whose face sessions Didit finished without giving it a signature, and how many | One free face check a number |
-| `gifts`, `id_gifts` | Each number given its face signature's gift, and each session given its new ID or strong signature's, with a hash of the gift's reference | One face gift a person, one gift a new ID or strong signature; the same reference gets the same ticket |
+| `gifts`, `id_gifts` | Each number given its face signature's gift, and each session given its new ID or strong signature's, with a hash of the gift's reference and when its session was first signed, for that session's hour; then a face gift keeps only its number, and an ID check's row goes | One face gift a person, one gift a new ID or strong signature; the same reference gets the same ticket within the hour |
 | `payments` | The SHA-256 of each payment that opened an ID session, how many sessions it opened, whether it is used up, and when it opened its first, for 30 days | One payment, three sessions at most and one ID check's signatures |
 | `country_tries` | For each payment's SHA-256, its sessions on the strong way of a country `ways.json` limits, and how many; it goes with its payment | South Africa's strong way once a payment |
-| `fingerprints` | Each ID and strong signature's scrambled copies: each value, its kind, `name` or `number`, and the key that signed, beside its number's keyed hash; the same value kept once. It goes with the number's face in `faces` | No other number gets an ID signature for the same person or document, and a document signed again under the same key is not new ([The scrambled copies](#the-scrambled-copies)) |
+| `fingerprints` | Each ID and strong signature's scrambled copies: each value, its kind, `name`, `number` or `personal`, and the key that signed, beside its number's keyed hash; the same value kept once. It goes with the number's face in `faces` | No other number gets an ID signature for the same person or document, and a document signed again under the same key is not new ([The scrambled copies](#the-scrambled-copies)) |
 | `faces` | Each number's keyed hash whose face template Didit holds, and the day its five years end, when the sweep deletes its Didit user, its copies and what `faces` keeps of it; and whether its person deleted the face, which keeps the same day | One template a number; whose face the copies and the face search can compare, and whose was deleted; nothing kept for good |
 | `deletions` | Each number's keyed hash whose person asked to delete their face, when it runs and, once it has, when it ran, for 90 days | Its day, its undo, and `POST /signature` saying so |
 
@@ -556,11 +563,12 @@ host lists its sponsor key and counts what its tickets gave.
    folder the credits are for (`giftReference`, in `host-next/client/`); it keeps the salt.
 2. It sends `"gift": "<the reference>"` with `POST /face/signature` or `POST /id/signature`.
 3. Once per number for a face signature, once per session for a new ID or strong one, the verifier
-   keeps a hash of the reference and signs a ticket with its sponsor key (`ticketMessage`,
-   `src/ticket.ts`): that host, that reference, that many credits.
+   keeps a hash of the reference, for the hour of the session it came with, and signs a ticket with
+   its sponsor key (`ticketMessage`, `src/ticket.ts`): that host, that reference, that many credits.
 4. The answer adds `"gift": {"ticket": …}`, or `{"error": …}`: `bad_gift` for anything but a
-   reference, `given` for another reference than this one's, or for a check that gave no new
-   signature. The same reference again gets the same ticket. The gift never holds back the signature.
+   reference, `given` for another reference than this one's, for a check that gave no new signature,
+   or once that hour is over. The same reference again within the hour gets the same ticket. The gift
+   never holds back the signature.
 5. The app redeems the ticket at the host with the folder and the salt, and the host adds the credits
    to that folder: the main way, its Profiles folder.
 
@@ -599,10 +607,10 @@ an app can import. Errors are `{"error": "<code>"}`:
 - **`402`:** `not_paid` (no money held, held a day ago or more, no payment Stripe has, or not the
   payment that opened the session).
 - **`403`, the check does not count:** the verifier's own refusals and Didit's, the first that
-  applies ([Didit decides](#didit-decides)): `known_person`, `known_document`, `different_face`,
-  `known_face`, `too_young`, `wrong_country`, `face_mismatch`, `id_unclear`, `face_unclear`,
-  `government_mismatch`, `other`; and `unknown_session`, `wrong_workflow` (another workflow's
-  session, or an approved one without a step its check needs), `expired`, `not_approved`.
+  applies ([Didit decides](#didit-decides)): `known_person`, `known_document`, `known_name`,
+  `different_face`, `known_face`, `too_young`, `wrong_country`, `face_mismatch`, `id_unclear`,
+  `face_unclear`, `government_mismatch`, `other`; and `unknown_session`, `wrong_workflow` (another
+  workflow's session, or an approved one without a step its check needs), `expired`, `not_approved`.
 - **`409`:** `session_used` (opened for or given to another number, or its hour is over),
   `payment_used` (it gave its signatures, opened its three sessions, or its hold was cancelled),
   `strong_tries_used` (its country's strong tries on this payment are used), `face_tries_used` (the
@@ -724,11 +732,13 @@ check had its own:
 > answer, a day after it began at the latest, and one left unfinished a day after it began. To count
 > each person and each ID once, Forest's verifier keeps beside your signature a scrambled copy of
 > your first name, first last name and birth date, and one of each of your ID's numbers with its
-> country. They can't be read back: they can only tell whether a given name and birth date, or a
-> given ID number, match. Until five years after Didit first kept your face, an ID check on another
-> passkey that shows your ID's number is refused, and one that shows your name and birth date is
-> checked against your face: the same face is refused, a different face passes. If you have deleted
-> your face, such a match is refused. Five years after Didit first kept your face, the copies are
+> country, and for a national number its ID's type. They can't be read back: they can only tell
+> whether a given name and birth date, or a given ID number, match, and whether your ID of a given
+> country and type showed a national number. Until five years after Didit first kept your face, an
+> ID check on another passkey that shows your ID's number is refused, and one that shows your name
+> and birth date is checked against your face: the same face is refused, a different face passes. If
+> you have deleted your face, such a match is refused, unless both IDs are of one country and type
+> and show different national numbers. Five years after Didit first kept your face, the copies are
 > deleted. So if you lose this passkey, no new one can get an ID signature for you until then,
 > whether or not you delete your face. Your own check is refused the same way if it matches someone
 > already counted. Beside them, Forest keeps only the signatures it signed you, a one-way hash of
@@ -865,28 +875,30 @@ is paid in Stripe's test mode, with a test card; it refuses a live key.
 
 `test/` covers, against a stand-in Didit that models all three recipes and a stand-in Stripe, a real
 SQLite file and real HTTP: every check and way, the presets sent to Didit, each refusal of the
-verifier's and Didit's as its code and their order, the same face, the copies of names and numbers,
-the hold, its tries, its cancels and its clock, a hold taken only for a new signature, the gifts and
-when none is given, the payment page, the sweep, deleting a face, signatures asked back, the keys
-against pinned values, the facts lists and their vectors, verification proofs and a facts proof made
-from the signatures and checked against the published keys, `ways.json` and the strong recipe's graph
-printed from it, the face models on three portraits, and this README's consent screens and lines,
-codes and Stripe's page text, as the code has them.
+verifier's and Didit's as its code and their order, the same face, the copies of names and numbers
+and the marks of national numbers, the hold, its tries, its cancels and its clock, a hold taken only
+for a new signature, the gifts, when none is given and their hour, the payment page, the sweep,
+deleting a face, signatures asked back, the keys against pinned values, the facts lists and their
+vectors, verification proofs and a facts proof made from the signatures and checked against the
+published keys, `ways.json` and the strong recipe's graph printed from it, the face models on three
+portraits, and this README's consent screens and lines, codes and Stripe's page text, as the code
+has them.
 
 ## Promises
 
 - **It keeps which check session gave which number, the signatures it signed and how many free face
-  tries each number used, and for each ID and strong signature one scrambled value of its first name,
-  first last name and birth date and one of each number on its document with its country, made by
-  scrypt under a key from its secret, slow on purpose, and deleted five years after Didit first kept
-  the face, and nothing else of a check; of a payment, only a hash, how many sessions it opened and
-  whether it is used up, for 30 days, beside the sessions it opened only while it is open, a day at
-  most, and never beside a number.** No face, no embedding, no name, no birth date, no document, and
-  no session id in clear once a session is deleted in Didit, but a refused one's id and code, kept
-  till a day after it opened so the app still gets its code. Beside a number's keyed hash it keeps
-  only its scrambled copies, whether Didit holds its face, till when, whether its person deleted it,
-  and its face deletion's days. Deleted bytes are overwritten. A test reads the raw file for names,
-  birth dates, document numbers, embeddings, references, payment ids and session ids.
+  tries each number used, and for each ID and strong signature one scrambled value of its first
+  name, first last name and birth date and one of each number on its document with its country, and
+  for a national number one of its country and the document's type, made by scrypt under a key from
+  its secret, slow on purpose, and deleted five years after Didit first kept the face, and nothing
+  else of a check; of a payment, only a hash, how many sessions it opened and whether it is used up,
+  for 30 days, beside the sessions it opened only while it is open, a day at most, and never beside
+  a number.** No face, no embedding, no name, no birth date, no document, and no session id in clear
+  once a session is deleted in Didit, but a refused one's id and code, kept till a day after it
+  opened so the app still gets its code. Beside a number's keyed hash it keeps only its scrambled
+  copies, whether Didit holds its face, till when, whether its person deleted it, and its face
+  deletion's days. Deleted bytes are overwritten. A test reads the raw file for names, birth dates,
+  document numbers, embeddings, references, payment ids and session ids.
 - **It never logs a request, an address, a session, a number or a signature, and never writes down
   an address.** It logs an error's kind, never its message.
 - **It takes no key of the person's, has no sign-ups, and nothing it keeps ties a person to a
@@ -926,8 +938,9 @@ codes and Stripe's page text, as the code has them.
 - **The same face is Didit's similarity, at 90 or more:** a number's own face that changed a great
   deal, or a selfie in bad light on every try, is refused, `different_face`, and nobody reviews it.
 - **A person who shares a first name, first last name and birth date with someone who deleted their
-  face is refused** the ID check, `known_person`, until that person's five years end, and nobody
-  reviews it; the face check is still open to them, and gives them a face signature.
+  face is refused** the ID check, `known_name`, unless both their IDs are of one country and one
+  type and show national numbers, until that person's five years end, and nobody reviews it; the
+  face check is still open to them, and gives them a face signature.
 - **A twin or a look-alike is refused the face check,** `known_face`, and nobody reviews it; the ID
   check takes no action on a face seen before, so it is open to them, and gives them a face
   signature too; a twin who shares the name and a birth date is refused it, `known_person`, if Didit
@@ -976,7 +989,11 @@ codes and Stripe's page text, as the code has them.
 - **It trusts Didit's decisions,** and relies on the workflow settings above, which it cannot see.
 - **The answer that signs an ID or strong signature says who the person is:** keep it as a key is
   kept.
-- **A lost gift is lost:** another reference gets `given`.
+- **A lost gift is lost:** another reference gets `given`, and so does the same one once its
+  session's hour is over.
+- **For a gift's hour, whoever runs both our host and this verifier could tie a gifted folder to a
+  check,** by the hash of its reference; after it, the verifier holds nothing that can, and of a
+  check's time it keeps only the day its number's face was first kept.
 - **SFace's training data** (CASIA-WebFace, VGGFace2, MS-Celeb-1M) has research-only terms; no widely
   used face model's data is cleaner.
 - **The face test is three NASA portraits,** two of one person: it shows the model tells them apart,
@@ -1014,6 +1031,13 @@ that holds a face signature, which every number that passed a check does.
 There is nothing to compare with: Didit erased the face, and the verifier keeps none. Refusing
 instead would lock the person out of their own number for having deleted their face; the face check
 on any other number still finds nothing of theirs, so refusing here stops nobody else.
+
+**Why must the two IDs be of one country and one type for a national number to tell two people
+apart?** A national number is one country's, so two countries' tell nothing apart. And an ID card
+and a passport of one country do not always put the same number where Didit reads the personal
+number: across types, a person who deleted their face could come back with their other document and
+pass as a stranger, which is what the copies are there to stop. A namesake whose ID is another type
+stays refused.
 
 **Why 90?**
 Didit's face search calls 90 and above a strong match, 70 to 89 a possible one, and below 70 likely

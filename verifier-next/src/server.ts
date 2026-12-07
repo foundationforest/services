@@ -84,9 +84,13 @@
 //                    nobody
 //   known_person     another number holds the scrambled copy of its first name, first last name and
 //                    birth date (fingerprint.ts), and is the same person (`seenBefore`): while Didit
-//                    holds that number's face, when Didit's match list names it; once its person
-//                    deleted the face, always; only for a number that holds no ID or strong signature
+//                    holds that number's face, when Didit's match list names it; only for a number
+//                    that holds no ID or strong signature
 //   known_document   another number holds the scrambled copy of one of the document's numbers
+//   known_name       the same copy, held by another number whose person deleted the face, so no face
+//                    can tell them apart: refused unless both IDs are of one country and one type and
+//                    show different national numbers, two people. A try like any other, as another ID
+//                    that shows a national number may pass
 //
 // Five years after Didit first kept a face, its number's copies are deleted, and match nothing.
 //
@@ -105,7 +109,9 @@
 // its try like any other; the next may be on the photo way.
 //
 // The gifts (gift.ts): the face gift with N's first face signature, once; an ID check's gift with each
-// new ID or strong signature, once a session. A signature made beside another carries none.
+// new ID or strong signature, once a session. A signature made beside another carries none. The reference
+// a gift was given for is kept only for its session's hour: the same reference then gets the same
+// ticket.
 //
 // A session gives its signatures to one number. Sent again with it within the hour after it was first
 // signed, it gives the same signatures: Didit still has the decision. After that hour it is refused,
@@ -129,7 +135,7 @@ import { type Check, DOCUMENT_TYPES, type Decision, DiditUnavailable, type Expec
 import { type Embedder, FaceError } from './face.ts'
 import { type Gift, type GiftKind, buyOf, ticketFor } from './gift.ts'
 import { PHOTO, faceList, idList, saltsOf } from './facts.ts'
-import { copyOf, numbersOf, personOf } from './fingerprint.ts'
+import { copyOf, markOf, nationalOf, numbersOf, personOf } from './fingerprint.ts'
 import { fromBytes32, numberIn, toBytes32 } from './number.ts'
 import { payPage } from './page.ts'
 import type { Ed25519Key } from './secret.ts'
@@ -332,6 +338,13 @@ export const HOLDS_EVERY_MS = 3_600_000
 /** How long Didit keeps a face template, and when the sweep deletes its user, so its name and birth date never outlive the face. */
 export const FACE_KEPT_MS = FACE_RETENTION_DAYS * OPEN_FOR_MS
 
+/**
+ * When a face kept at `at` is deleted, with its Didit user and its number's copies: the start of the
+ * UTC day its FACE_KEPT_MS end, so the file keeps the day, never the time a number was first signed,
+ * which could be matched with the time a gift was used. So a face goes up to a day early, never late.
+ */
+export const faceUntil = (at: number) => Math.floor((at + FACE_KEPT_MS) / OPEN_FOR_MS) * OPEN_FOR_MS
+
 /** 28 days: how long after the person asks the sweep deletes their face, so they can undo it till then. */
 export const DELETE_AFTER_MS = 28 * OPEN_FOR_MS
 
@@ -367,10 +380,10 @@ export const SAME_FACE = 90
  * 28 days ago: every session Didit holds of its number erased, with every face template, and, once
  * Didit lists none, its user deleted, its name, birth date and countries with it; and, for each face
  * whose five years since Didit first kept it are over, its user deleted, and with it its number's
- * scrambled copies and the mark of its deletion. Then each deletion that ran 90 days ago, and each
- * payment first used 30 days ago, forgotten. Logs without the session: how many deletions and
- * questions failed and why the last did (`why`), and what Didit said it did with a face when it kept
- * no template it was asked to.
+ * scrambled copies and the mark of its deletion. Then each deletion that ran 90 days ago, each
+ * payment first used 30 days ago, and the reference of each gift whose session's hour is over, forgotten.
+ * Logs without the session: how many deletions and questions failed and why the last did (`why`), and
+ * what Didit said it did with a face when it kept no template it was asked to.
  */
 export async function sweep(deps: { store: Store; checks: Record<Check, FaceCheck>; vendorKey: Uint8Array; now?: () => number; log?: (line: string) => void }): Promise<void> {
   const log = deps.log ?? ((line) => console.log(line))
@@ -468,7 +481,7 @@ export async function sweep(deps: { store: Store; checks: Record<Check, FaceChec
       failed.usersWhy = why(error)
     }
   }
-  store.forget(now - DELETED_KEPT_MS, now - PAYMENT_KEPT_MS)
+  store.forget(now - DELETED_KEPT_MS, now - PAYMENT_KEPT_MS, now - SIGNED_FOR_MS)
 
   const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
   if (failed.sessions) log(`verifier: ${plural(failed.sessions, 'session')} could not be deleted in Didit, kept for the next sweep (${failed.sessionsWhy})`)
@@ -507,6 +520,7 @@ const UNFINISHED = new Set<string>([...NOT_A_TRY, 'expired'] satisfies string[])
  * light may pass on the next try.
  */
 const KNOWN = new Set<string>(['known_person', 'known_document', 'known_face', 'too_young'] satisfies Code[])
+// Not `known_name`: another ID, one that shows a national number, may pass.
 
 export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerResponse) => void {
   const { checks, store, embedder } = deps
@@ -742,14 +756,17 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
   }
 
   /**
-   * A gift for this reference: a ticket for it, and the reference kept, hashed, next to `key`: the
-   * number, for the face gift; the session, for an ID check's. The same reference asked for again gets
-   * the same ticket; another gets `given`. It rides with the signature, and never holds it back.
+   * A gift for this reference, asked with this session: a ticket for it, and the reference kept,
+   * hashed, next to `key`, for the hour of the session that got it: the number, for the face gift;
+   * the session, for an ID check's. The same reference asked for again within that hour gets the same
+   * ticket; another, or any once the hour is over, gets `given`. It rides with the signature, and
+   * never holds it back.
    */
-  function giveGift(kind: GiftKind, key: Uint8Array, reference: unknown): Record<string, string> {
+  function giveGift(kind: GiftKind, key: Uint8Array, reference: unknown, sessionId: string): Record<string, string> {
     const ticket = ticketFor(deps.gift!.gift, kind, reference, deps.gift!.sponsor)
     if (ticket === 'bad_gift') return { error: ticket }
-    if (store.giveGift(kind, key, buyOf(reference as string)) === 'other') return { error: 'given' }
+    const given = store.giveGift(kind, key, buyOf(reference as string), sessionId, since())
+    if (given === 'other' || given === 'over') return { error: 'given' }
     return { ticket }
   }
 
@@ -810,9 +827,9 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     }
     // Checked again, for good, inside one transaction: the session may have given a signature for
     // another number while this request waited for Didit.
-    kept(store.remember({ sessionId, number, vendorData: vendorData(number), kind: 'face', since: since(), signedAt: now(), faceUntil: now() + FACE_KEPT_MS, signatures: { face: toKept(signature) } }))
+    kept(store.remember({ sessionId, number, vendorData: vendorData(number), kind: 'face', since: since(), signedAt: now(), faceUntil: faceUntil(now()), signatures: { face: toKept(signature) } }))
     const answer: Record<string, unknown> = { signature }
-    if (gift) answer.gift = giveGift('face', toBytes32(number), gift.reference)
+    if (gift) answer.gift = giveGift('face', toBytes32(number), gift.reference, sessionId)
     return [200, answer]
   }
 
@@ -867,19 +884,38 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
    * Whether another number already holds an ID check for this person, by its scrambled copy
    * (fingerprint.ts): one that holds the same copy, and
    * - while Didit holds its face, Didit's match list names it (`knownFaces`): the same face is
-   *   refused, and a different face passes, a stranger who shares a name and a birth date, and both
-   *   are kept;
-   * - once its person deleted the face, always;
+   *   refused, `known_person`, and a different face passes, a stranger who shares a name and a birth
+   *   date, and both are kept;
+   * - once its person deleted the face, `known_name`, unless it is in `twoPeople`: its ID and this one
+   *   are of one country and one type, and show national numbers, which then differ, as the same one
+   *   is refused before, `known_document`;
    * - with nothing kept for its face, never: its five years are over, and its copy with them.
-   * A number that holds an ID or strong signature is never refused by it: another ID of the same
-   * person is always fine, as its face matched its document.
+   * `known_person` first, when both apply. A number that holds an ID or strong signature is never
+   * refused by it: another ID of the same person is always fine, as its face matched its document.
    */
-  function seenBefore(copy: Uint8Array, decision: Decision): boolean {
-    return store.holders(copy).some((vendorData) => {
-      if (vendorData === decision.vendorData) return false
+  function seenBefore(copy: Uint8Array, decision: Decision, twoPeople: Set<string>): 'known_person' | 'known_name' | undefined {
+    let seen: 'known_name' | undefined
+    for (const vendorData of store.holders(copy)) {
+      if (vendorData === decision.vendorData) continue
       const face = store.face(vendorData)
-      return face === 'deleted' || (face === 'held' && decision.knownFaces.includes(vendorData))
-    })
+      if (face === 'held' && decision.knownFaces.includes(vendorData)) return 'known_person'
+      if (face === 'deleted' && !twoPeople.has(vendorData)) seen = 'known_name'
+    }
+    return seen
+  }
+
+  /**
+   * The numbers whose person deleted the face that hold this name copy and the mark of a national
+   * number on an ID of this one's country and type: two people, if their numbers differ. Slow on
+   * purpose, one scramble each, so made before the queue; a number whose face is deleted meanwhile is
+   * not among them, and stays refused.
+   */
+  async function namesakes(copy: Uint8Array | undefined, decision: Decision): Promise<Set<string>> {
+    const national = nationalOf(decision)
+    if (!copy || !national) return new Set()
+    const deleted = store.holders(copy).filter((vendorData) => vendorData !== decision.vendorData && store.face(vendorData) === 'deleted')
+    const marked = await Promise.all(deleted.map(async (vendorData) => (store.holdsMark(vendorData, await markOf(deps.hashKeys.fingerprint, vendorData, national)) ? vendorData : null)))
+    return new Set(marked.filter((vendorData) => vendorData !== null))
   }
 
   /**
@@ -913,6 +949,9 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     if (!again && !person) throw refuse(sessionId, decision, 'id_unclear')
     // Slow on purpose, and on its own thread, outside the queue below.
     const copy = person ? await copyOf(deps.hashKeys.fingerprint, person) : undefined
+    const national = again ? null : nationalOf(decision)
+    const mark = national ? await markOf(deps.hashKeys.fingerprint, decision.vendorData, national) : undefined
+    const twoPeople = again ? new Set<string>() : await namesakes(copy, decision)
     const numbers = again ? [] : await numbersOf(deps.hashKeys.fingerprint, decision)
     if (!again && numbers.length === 0) throw refuse(sessionId, decision, 'id_unclear')
     const { photo, embedded } = await selfie(kind, sessionId, decision)
@@ -931,8 +970,10 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
       const held = store.signatures(number)
       // Here, one at a time, so two checks of one person or one document at once never both pass.
       if (!again) {
-        if (copy && held.id.length === 0 && held.strong.length === 0 && seenBefore(copy, decision)) throw refuse(sessionId, decision, 'known_person')
+        const seen = copy && held.id.length === 0 && held.strong.length === 0 ? seenBefore(copy, decision, twoPeople) : undefined
+        if (seen === 'known_person') throw refuse(sessionId, decision, seen)
         if (numbers.some((copy) => store.holders(copy).some((vendorData) => vendorData !== decision.vendorData))) throw refuse(sessionId, decision, 'known_document')
+        if (seen === 'known_name') throw refuse(sessionId, decision, seen)
       }
       const signatures = { [kind]: toKept(lead), ...(id && held.id.length === 0 && { id: toKept(id) }), ...(!held.face && { face: toKept(face) }) }
       // New: its document not yet signed for this number under its own key. Only a new signature takes
@@ -953,7 +994,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
           throw new HttpError(409, 'payment_used')
         }
       }
-      kept(store.remember({ sessionId, number, vendorData: decision.vendorData, kind, since: since(), signedAt: now(), faceUntil: now() + FACE_KEPT_MS, signatures, gift: fresh, copy, numbers, payment: hash }))
+      kept(store.remember({ sessionId, number, vendorData: decision.vendorData, kind, since: since(), signedAt: now(), faceUntil: faceUntil(now()), signatures, gift: fresh, copy, mark, numbers, payment: hash }))
       if (!again && !takes) await cancel(payments, a.payment)
       // Read after `remember`: a signature beside the lead goes with the answer only when it is the one
       // N holds from this session, now or within its hour. The same facts mean the same session.
@@ -963,7 +1004,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
         id: kind === 'id' ? lead : id && after.id.some((kept) => kept.facts === BigInt(id.facts)) ? id : null,
         strong: kind === 'strong' ? lead : null,
       }
-      if (a.gift) answer.gift = fresh ? giveGift('id', sessionHash(sessionId), a.gift.reference) : { error: 'given' }
+      if (a.gift) answer.gift = fresh ? giveGift('id', sessionHash(sessionId), a.gift.reference, sessionId) : { error: 'given' }
       return [200, answer]
     })
   }
