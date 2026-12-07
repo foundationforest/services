@@ -6,8 +6,10 @@ here, beside the host it runs ([host/](../host/README.md)), whose place it takes
 copy is not deployed. Anyone can run a host; the main way is this code, or their own that passes the
 standard's host check ([hosts](https://github.com/foundationforest/standards/blob/main/hosts/README.md#hosts)).
 It keeps, as they came, each folder's entries that count, the files they and the conversations'
-items name, every conversation's items and each folder's knocks, for as long as it runs, and
-nothing else. Everything here is free. No key of yours, no account.
+items name, every conversation's items and each folder's knocks, for as long as it runs; and the
+balances that pay for them, and nothing else. Each write is paid by its size: an entry or a file
+from a folder's balance, an item from its conversation's, a knock with a piece of a credit. No key of
+yours, no account.
 
 ## How it works
 
@@ -57,14 +59,16 @@ are a list in the host's order, which a flag moves; a remove drops a knock and c
 for good.
 
 **The hooks**, in `src/choices.ts`, one for each write that costs the host: each answers take, or
-refuse with a reason, which the host answers as `refused` with it. Here each one takes (`FREE`).
+refuse with a reason, which the host answers as `refused` with it. Here they are the money's, which
+charge ([Money](#money)); a host made without it takes every write (`FREE`), as the tests of the host
+API alone do.
 
 | Hook | Asked with | Asked for |
 |---|---|---|
 | `entry` | The entry, its size, the size of the one it replaces, and whether its folder joins (holds no profile entry here, or a delete) | Every entry that passed every check, but a profile entry for a folder held here, no larger than the one held: that one is never asked, so a person can always update and leave |
 | `file` | Its hash, type and size, the folders whose current entries name it, and the addresses of the conversations whose items do | Bytes that passed every check, once written; refused, they are deleted |
 | `item` | The item and its size | Every item that passed every check |
-| `knock` | The knock and its size | Every knock that passed every check |
+| `knock` | The knock, its size, and its place in the request, from 0 | Every knock that passed every check |
 
 Each is given the request's `forest-payment` header, and is asked inside the write's transaction, so
 a hook that charges does it in the same commit that keeps, and one that fails leaves nothing of the
@@ -80,6 +84,9 @@ request written. A flag, a read, a list or a remove asks none.
 | `pending`, `doomed` | Bytes being written, and bytes nothing names any more, until they are deleted: what a stop leaves, the next start deletes |
 | `items` | Each conversation's items, numbered, with the host's time |
 | `knocks`, `closed` | Each folder's knocks, with when each came and when its flag last rose; and the knock ids removed |
+| `folder_balances`, `conversation_balances` | Each balance, in millionths of a credit; a folder's with the largest profile entry it has paid for here |
+| `spent`, `buys`, `used` | Each piece spent, by its nonce; each buy paid, by its reference; each gift's reference and card payment redeemed, by its id. Each table keyed by what it lists, with no row number and no time, so none shows when, or in which order, its rows came |
+| `bill` | How many credits each sponsor's tickets gave |
 
 - It writes with a rollback journal and syncs each commit, so a copy of the volume taken at any
   moment opens, as it was before any write it caught halfway.
@@ -87,10 +94,68 @@ request written. A flag, a read, a list or a remove asks none.
   only while a write runs, is deleted after each.
 - A file in any other layout, the host's `host.sqlite` among them, is refused and left as it is.
 
+The piece key is `DATA_DIR/credits/key.der`, RSA-2048, made at the first start and readable by the
+host's user alone.
+
+### Money
+
+| Word | What it is |
+|---|---|
+| credit | What a write here is priced in. Amounts are kept and sent in millionths of a credit, so the fractions a write costs add up |
+| balance | Credits the host keeps for a folder, by its folder id, or for a conversation, by its address. It pays their writes, and a folder's buys; credits leave it no other way |
+| gift | Credits a sponsor's ticket adds to a folder. A sponsor is a key in `SPONSORS`; the main way is the verifier's, which gives credits with a signature |
+| pack | Credits a card payment adds to a folder |
+| piece | A twentieth of a credit that names nobody: a Privacy Pass token of type 2 (RFC 9578), an RSA signature this host made blind. It spends here only, once |
+| buy | Pieces a folder buys with credits from its balance |
+| spend | Pieces added to a balance, by anyone |
+
+**Credits come in by folder.**
+
+| Way | How | What the host keeps |
+|---|---|---|
+| A gift | The app makes a salt, 32 random bytes, and sends the sponsor the gift's reference: SHA-256 of the folder id's 32 bytes and the salt's, in base58. The sponsor signs a ticket with Ed25519 over `forest credit ticket\n<origin>\n<reference>\n<credits>`. The app redeems it with the folder and the salt; the host finds the same reference, checks the ticket, and adds its credits | The reference, as used, and nothing beside it; the sponsor's bill |
+| A pack | The app asks for a pack for a folder, with a page of its own to come back to, on an origin in `APP_ORIGINS`. The host makes a Stripe Checkout page for it, marked with the folder and the credits. The app keeps the payment's id before it opens the page, and redeems it when it comes back or at its next start; once Stripe says it is paid, the host adds the pack | The payment's id, as used |
+
+Gifts, packs and buys take whichever folder the app names, since the host cannot tell which is a
+Profiles folder. Our app always names its Profiles folder: in no market, so nothing it pays ties to
+a market profile, and back from the seed with its credits. Of a Stripe page the host reads its id,
+its address, whether it is paid and its mark; the payer's details Stripe answers with are dropped as
+the answer is read.
+
+**Pieces move credits without naming whose they were.** A folder buys up to 100 at a time: the app
+makes a Privacy Pass batched request, blinded so the host never sees what it signs, and a key the
+folder's profile entry here lists with `write` and no end signs
+`forest credit buy\n<origin>\n<folder>\n<reference>\n<count>`, the reference being SHA-256 of the
+request, in base58. The host takes 0.05 credits a piece from the
+folder's balance and signs each request blind. A buy is paid once: sent again after a lost answer,
+it gets the same answer, and nothing more is taken. A piece is spent into any balance, a folder's or
+a conversation's, held here or not, up to 100 at once, all of them or none; or it pays a knock. The
+host keeps each piece spent, by its nonce, which it first sees then.
+
+**What each write costs.** A price is the write's size at its rate ([Its choices](#its-choices)),
+rounded up to a millionth, with no minimum, taken in the transaction that stores it: both commit, or
+neither.
+
+| Write | Paid |
+|---|---|
+| An entry | From its folder's balance |
+| A profile entry | From its folder's balance, only for its bytes above the largest profile entry its folder has paid for here. That mark is kept with the balance and outlives a delete, so updating, leaving and coming back cost nothing more |
+| A delete | Nothing over a live entry; over nothing, or over a delete, as an entry |
+| A file | Once, at its upload: from the first that can pay of the folders whose current entries name it, newest first, then of the conversations whose items do. Refused, its bytes are deleted |
+| An item, a start or a message | From its conversation's balance |
+| A knock | One piece, in the request's `forest-payment` header as `piece <piece> …`, one for each knock, in order. A knock refused, or already here, spends nothing. Eight a request at most, so the header stays under 4 KB; more are `batch`, and the standard's client sends halves |
+
+- **Free:** reads, flags, lists and removes, and a profile entry no larger than the one held.
+- **Short of the price,** a write is `refused`, its message the price and never the balance.
+- **A folder's balance** is read by a key its profile entry here lists with `write` and no end, over
+  `forest balance\n<origin>\n<folder>\n<time>`, within ten minutes of the host's clock. **A
+  conversation's** is read by its address alone, as anyone who knows the address can write there.
+
 ## Its API
 
-The standard's eleven requests, and `GET /`. Each code is the standard's, answered in the order its
-host API gives.
+The standard's eleven requests, `GET /`, and the money's. A host API code is the standard's,
+answered in the order its host API gives; a money route's is this host's own (`MONEY_CODES` in
+`src/money.ts`), answered `{ error, detail? }`.
 
 | Request | Answer | Codes |
 |---|---|---|
@@ -106,12 +171,22 @@ host API gives.
 | `POST /v1/flags` | NDJSON, one `{i, ok, error?, message?}` a flag | `shape`, `closed`, `unknown` |
 | `POST /v1/knocks/list?after=` | A folder's knocks after the cursor, each after the host's `{ time, flag? }`, or, flagged only since, `{ knock, flag }` | `canonical`, `shape`, `version`, `key`, `time`, `elsewhere`, `unlisted`, `signature` |
 | `POST /v1/knocks/remove` | `{ok, error?, message?}` | `canonical`, `shape`, `version`, `key`, `time`, `elsewhere`, `unlisted`, `signature` |
+| `GET /.well-known/private-token-issuer-directory` | Privacy Pass's directory: the piece key, and `forest-credit`, `{ unit, piece, packs: [{ credits, price }] }`, a price `{ amount, currency }`, or null until Stripe has given it | |
+| `POST /credits/redeem` | `{ folder, salt, ticket }`, a gift, or `{ card }`, a pack once paid: `{ added }` | `bad_request`, `not_signed`, `used`, `not_paid`, `expired`, `unknown`, `not_for_sale`, `payment_unavailable` |
+| `POST /credits/card` | `{ folder, credits, returnUrl }`: `{ payment, url }`, Stripe's page for that pack | `bad_request`, `bad_return_url`, `not_for_sale`, `payment_unavailable` |
+| `POST /credits/buy` | `{ folder, key, request, signature }`, the request and the signature in base64url: the blind signatures, as `application/private-token-generic-batch-response` | `bad_request`, `not_a_buy`, `too_many`, `not_signed`, `not_paid` |
+| `POST /credits/spend` | `{ folder, pieces }` or `{ conversation, pieces }`: `{ added }` | `bad_request`, `too_many`, `piece`, `spent` |
+| `POST /credits/balance` | `{ folder, key, time, signature }` or `{ conversation }`: `{ balance }` | `bad_request`, `not_signed` |
 
 - A page's `forest-cursor` is the last number on it, or the one asked with on an empty page.
 - 413 for a body larger than the request takes; 400 for blocks that do not add up, a read with a
   field it does not know or no folder or address, or a list or remove it refuses (with its code);
   404 and 405 for a path or a method that is not here.
 - A refusal whose error is not the standard's is `invalid`.
+- Amounts are in millionths of a credit. A money code's status: 400 for `bad_request`, `not_a_buy`,
+  `too_many`, `piece` and `bad_return_url`; 402 `not_paid`; 403 `not_signed`; 404 `unknown`, a card
+  payment this host did not make; 409 `spent` and `used`; 410 `expired`, a page that expired unpaid;
+  502 `payment_unavailable`, Stripe failing; 503 `not_for_sale`, a host with no packs.
 - Every answer carries `access-control-allow-origin: *` and exposes `forest-cursor`, so an app in a
   browser reads it; a preflight allows `content-type` and `forest-payment`.
 
@@ -137,9 +212,37 @@ All in `src/choices.ts`.
 | A page, at most | `pageCount` | 1,000 entries, items or knocks, but always one while there is one |
 | A page, at most | `pageBytes` | 4,194,304 bytes, but always one while there is one |
 | A link to a file in a bucket | `linkSeconds` | 300 seconds |
-| What it charges | the hooks | Nothing: `FREE` takes every write |
+| 1,000 bytes of an entry or an item | `dataPerKB` | 0.0036 credits |
+| 1,000 bytes of a file | `filePerKB` | 0.00037 credits |
+| A piece | `piece` | 0.05 credits |
+| Pieces a buy | `maxBuy` | 100, 5 credits |
+| Pieces a spend | `maxSpend` | 100 |
+| Knocks a request, each with its piece | `maxPaidKnocks` | 8 |
 | How long it keeps a conversation, its files and a folder's knocks | | As long as it runs |
-| What it logs | | Only a request it failed on (500): its path and the error's message, with every folder id, address, knock id and key id taken out |
+| What it logs | | Only a request it failed on (500), or Stripe failed on (502): its path and the error's message, with every folder id, address, knock id and key id taken out, and Stripe's status and codes |
+
+### Prices
+
+A credit is a US cent. What a write costs, at the sizes the standard's library makes them:
+
+| A write | About | Credits |
+|---|---|---|
+| A profile entry with one access key, the first time | 61 kB | 0.22 |
+| A listing | 5 kB | 0.019 |
+| A conversation's start | 5 kB | 0.019 |
+| A short message | 420 bytes | 0.0015 |
+| A knock | | 0.05, a piece |
+| A 200 kB photo | | 0.074 |
+
+So one piece in a conversation's balance pays its start and about 20 short messages. A knock, about
+2 kB, pays about seven times what its bytes would cost as data: a piece is the least it can carry.
+
+- **Gifts:** `SPONSORS` holds the verifier's sponsor key, whose tickets give 10 credits with a face
+  signature and 100 with a new ID or strong one, by verifier-next's settings.
+- **Packs:** none until `STRIPE_SECRET_KEY` and `STRIPE_PACKS` are set; the directory shows each
+  pack's price as Stripe gives it, asked at the start and each minute until it answers.
+- **A chargeback** takes the payment back from us; the credits it added stay where they went, and we
+  chase nothing.
 
 ### Settings
 
@@ -153,6 +256,10 @@ All in `src/choices.ts`.
 | `FILES_ACCESS_KEY_ID`, `FILES_SECRET_ACCESS_KEY` | required with `s3` | The bucket's key. A secret |
 | `FILES_REGION` | `us-east-1` | |
 | `FILES_STYLE` | `path` | Or `virtual`: `bucket.endpoint/key` |
+| `SPONSORS` | none | The sponsors whose tickets it takes: Ed25519 public keys in base58, by commas |
+| `STRIPE_SECRET_KEY` | none: no packs | A Stripe secret key, or a restricted one with Prices: Read and Checkout Sessions: Write. A secret |
+| `STRIPE_PACKS` | required with Stripe | The packs it sells, each its credits and its Stripe Price: `500:price_…`, by commas |
+| `APP_ORIGINS` | required with Stripe | The apps' origins Stripe's page may send a person back to, `https://<host>`, by commas |
 
 A bucket serves a page in a browser only with its own CORS setting allowing it.
 
@@ -175,46 +282,77 @@ It uses `@foundationforest/hosts` and `/keys` through `file:` links into `standa
 what they export. Moving `STANDARD_NEXT` can change their dependencies, so `npm install` here writes
 the lockfile again. By hand, what it keeps goes in `data/`, which `.gitignore` covers.
 
-`npm run bench`, on one core of a 4-core Intel Xeon at 2.30 GHz, Node 22.23, over loopback with
-everything signed before the clock starts:
+`npm run bench`, on one core of a 4-core Intel Xeon at 2.10 GHz, Node 22.23, over loopback,
+charging, with everything signed before the clock starts:
 
 | What | A second |
 |---|---|
-| Entries checked and stored, 100 a request | about 135 |
-| Entries served, the feed in pages of 1,000 | about 20,000 |
-| Items taken, 100 a request | about 13,000 |
+| Entries checked and stored, 100 a request | about 110 |
+| Entries served, the feed in pages of 1,000 | about 17,000 |
+| Items taken, 100 a request | about 10,000 |
 
 `test/` covers, on loopback, against a real SQLite file and real HTTP: the standard's host check
 twice with one seed, with files on disk and in a stand-in S3 that checks every signature; what it
 keeps across a restart, byte for byte; what it drops, gone from the database file's bytes and from
 the disk or bucket; its folders against the standard's test host after random sequences of writes;
 a copy of the database taken mid-write; each file step, the redirect, and what a stop leaves; the
-hooks, what each is asked and never asked; and this README's choices and codes, as the code has
-them.
+hooks, what each is asked and never asked; the money: each write's price, what stays free, buys,
+spends, balance reads, gifts, and card packs through a stand-in Stripe, the client against
+Cloudflare's own Privacy Pass code, and the money tables read raw; and this README's choices and
+codes, as the code has them.
 
 ## Promises
 
-- **The standard's host check passes against it, every check ok.** `test/` runs it twice with one
-  seed, with files on disk and in a bucket; anyone runs it against any copy with the standard's
-  `npm run check-host -- <origin>`.
+- **The standard's host check passes against it, charging, every check ok.** `test/` runs it twice
+  with one seed, with files on disk and in a bucket, the check's folders funded and its items and
+  knocks paid; anyone runs the standard's `checkHost` the same way against any copy, with a seed
+  whose folders hold credits there and a payment.
 - **It keeps only what counts, and deletes the rest from its database and its disk or bucket:** what
   an entry replaces, what a delete at `profile`, a later `start` or an earlier `end` leaves out, and
   every file nothing here names any more. What it drops is overwritten in the database file, and a
   test reads the raw file for it.
-- **No sign-up, no login, and no network address logged or kept.** It logs only a request it failed
-  on, by its path, with every id taken out.
-- **A person can always update and leave:** a profile entry for a folder held here, no larger than
-  the one held, a delete at `profile` among them, is never refused by this host's choice; no hook is
-  asked.
-- **It opens nothing locked.** It holds no key that opens anything, and reads only a profile entry's
-  body and, of everything else, what is outside: an entry's fields, an item's address and files, a
-  knock's folder, id and count.
+- **No sign-up, no login, and no network address logged or kept; and nothing it keeps ties a knock
+  to the folder whose credits bought its piece, or a gift to the folder it credited.** It logs only
+  a request it, or Stripe, failed on, by its path, with every id taken out. A spent piece is kept by
+  its nonce alone, and a gift by its reference alone.
+- **A person can always update and leave, for free, and taking their own things down is free too:**
+  a profile entry for a folder held here, no larger than the one held, a delete at `profile` among
+  them, is never refused by this host's choice and never charged; a delete over a live entry costs
+  nothing.
+- **It opens nothing locked, and a piece says nothing about who paid for it.** It holds no key that
+  opens anything, and reads only a profile entry's body and, of everything else, what is outside: an
+  entry's fields, an item's address and files, a knock's folder, id and count. It signs a piece
+  blind, under the one key its directory publishes, and first sees its nonce when it is spent.
 
 ## Limits
 
-- **Free, so anyone can fill its disk or bucket:** it takes every entry, file, item and knock that
-  passes the checks, and keeps conversations and knocks as long as it runs.
-- **Reads, flags, lists and removes have no limit:** anyone can keep it busy.
+- **What the host can tell:** which folder buys pieces, and where pieces are spent. Amounts and
+  timing can tie a buy to its spends, so our app keeps a small stock, bought at random times, never
+  right before a spend.
+- **A gift's redeem shows the host its reference beside the folder, and the verifier keeps a hash of
+  that reference with the person's number there:** whoever runs both and watches redeems can tie the
+  folder to that number. A gift's size shows its check too: 10 credits a face signature, 100 an ID
+  or strong one.
+- **A card payment names its folder at Stripe:** the page's mark holds the folder id, beside what
+  Stripe keeps of the payer.
+- **Pieces spend only here, and whoever holds one can spend it:** pieces on a lost device are lost,
+  and twenty are a cent.
+- **One piece key, as far as an app can tell:** a host could give one person a key of their own, and
+  blinding hides only among those given the same key; an app can compare the directory's key with
+  others'.
+- **The piece key is RSA-2048,** not post-quantum like the standard's keys: a large quantum computer
+  could make pieces, though never tie a spend to its buy.
+- **Batched buys follow a draft:** `draft-ietf-privacypass-batched-tokens` is not an RFC; its
+  encoding is `privacypass-ts` 0.9.0's.
+- **No refunds:** credits leave a balance only to pay a write or a buy.
+- **Anyone who knows a conversation's address can spend its balance** on items there, a member taken
+  out among them.
+- **A refused upload shows** that none of the folders and conversations naming it could pay its price
+  then.
+- **Copies of the database taken at two times show which balances changed between them.**
+- **A database restored from an older copy forgets every credit move since:** balances go back, and
+  pieces, buys, gifts and card payments used since can be used again.
+- **Reads, flags, lists and removes are free and have no limit:** anyone can keep it busy.
 - **One process:** a request of entries holds every other request while its signatures are checked,
   about 7 ms an entry on one core.
 - **A profile entry over 1,000,000 bytes is refused:** about 110 live keys past the first, or 240
@@ -237,6 +375,33 @@ on elsewhere, send the delete to this host alone.
 Taking an entry and dropping what it replaces, across the folder, its files and its knocks, is one
 transaction, and a hook that charges does it in the same commit. A copy of one file taken at any
 moment opens whole; copies of many files taken one after another need not agree.
+
+**Why balances, and not a piece for every write?**
+A write costs a fraction of a cent, often less than a thousandth of one; a piece is a twentieth. A
+balance takes each write's exact price in the transaction that stores it, and pieces move credits
+into a balance without naming whose they were.
+
+**Why is a file paid at its upload, not with the entry that names it?**
+An entry names bytes that may never come. Paid at its upload, a file costs only once it is kept,
+and once, however many folders and conversations name it.
+
+**Why does a knock pay with a piece, not from a balance?**
+A knock is left for another person's folder by a member of a conversation. Paid from the member's
+folder, it would show the host which folder knocked which; a piece names nobody.
+
+**Why Privacy Pass type 2?**
+A piece is then a published format (RFC 9578), blind RSA (RFC 9474), checked with the host's public
+key alone, with a client Cloudflare maintains, `privacypass-ts`: an app checks each piece it holds
+against the key the directory publishes.
+
+**Why are credits never refunded?**
+A refund pays someone back, so the host would need to know whom; a balance names a folder, never a
+person.
+
+**Why no Stripe webhook?**
+The app keeps each card payment's id from before its page opens, and redeems it when it comes back
+or at its next start, so the host asks Stripe then: there is no route for Stripe to call, and no
+secret to check its calls with.
 
 **Why 1,000,000 bytes, not 1 MiB?**
 A reader skips anything over 1 MiB (1,048,576 bytes) unless told otherwise, and an item on a page

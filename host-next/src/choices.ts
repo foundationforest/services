@@ -1,7 +1,8 @@
 // The host's choices, in one place: how large an entry, an item, a knock and a file it takes, which
-// file types, how many a request carries, how large a request and a page are; and the four hooks,
-// one for each request that may cost money (entries, files, items, knocks), each answering take, or
-// refuse with a reason. README.md, How we run it, says each number in words.
+// file types, how many a request carries, how large a request and a page are, what a write costs and
+// what a piece is worth; and the four hooks, one for each request that may cost money (entries,
+// files, items, knocks), each answering take, or refuse with a reason. README.md, How we run it, says
+// each number in words.
 //
 // The sizes are in decimal bytes on purpose: a reader takes an entry, and a page's item or knock with
 // the host's own block in front, up to the standard's MAX_ENTRY_READ, 1,048,576 bytes, unless told
@@ -35,6 +36,23 @@ export const CHOICES = {
   pageBytes: 4 * 1024 * 1024,
   /** Seconds a link to a file in the bucket works: long enough to follow it at once, never to keep it. */
   linkSeconds: 300,
+  /** What 1,000 bytes of an entry or an item cost, in millionths of a credit: 0.0036 credits. */
+  dataPerKB: 3_600,
+  /** What 1,000 bytes of a file cost, in millionths of a credit: 0.00037 credits. */
+  filePerKB: 370,
+  /** What a piece is worth, in millionths of a credit: 0.05 credits, a twentieth. */
+  piece: 50_000,
+  /** The most pieces one buy may ask for: 5 credits, and a hundred blind signatures, about 45 ms. */
+  maxBuy: 100,
+  /** The most pieces one spend carries. */
+  maxSpend: 100,
+  /**
+   * Knocks one request carries on a host that charges: each is paid with a piece in the request's
+   * forest-payment header, 472 characters, so eight keep the header under 4 KB, well inside the
+   * 16 KB Node takes for every header together. More are refused `batch`, and the standard's client
+   * sends halves.
+   */
+  maxPaidKnocks: 8,
 }
 
 export type Choices = typeof CHOICES
@@ -54,8 +72,8 @@ export type EntryAsk = { entry: Entry; size: number; replaces?: number; joining:
 export type FileAsk = { sha256: string; type: string; size: number; folders: string[]; conversations: string[] }
 /** An item that passed every check, before it is numbered. */
 export type ItemAsk = { item: Item; size: number }
-/** A knock that passed every check, before it is stored. */
-export type KnockAsk = { knock: Knock; size: number }
+/** A knock that passed every check, before it is stored, and its place in the request, from 0: a payment by position names it so. */
+export type KnockAsk = { knock: Knock; size: number; i: number }
 
 /**
  * The hooks. Each is synchronous and runs inside the transaction that stores what it takes, so a
