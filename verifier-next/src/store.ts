@@ -30,9 +30,9 @@
 //   face_tries     for each number a face session of which Didit finished without giving it a
 //                  signature: how many such sessions, so it opens no face session after FACE_TRIES
 //   gifts          each number given its face signature's gift (gift.ts), so a person gets one; with
-//                  a hash of the buy it was given for and when its session was first signed, so the
-//                  same buy asked again gets the same ticket, only for that session's hour: then both
-//                  go (`forget`), as the host could make the same hash from what it sees
+//                  a hash of the reference it was given for and when its session was first signed, so
+//                  the same reference asked again gets the same ticket, only for that session's hour:
+//                  then both go (`forget`), as the host could make the same hash from what it sees
 //   id_gifts       the same for an ID check's gift, one a session: the SHA-256 of the session's id,
 //                  so each new ID or strong signature gets one; the row goes after the session's hour,
 //                  when the session gives nothing more
@@ -59,7 +59,7 @@
 //                  after the ask, and when it ran, so the app can say so; it goes 90 days after it ran
 //
 // Nothing else: no face, no embedding, no name, no birth date, no document, none of the list beside a
-// signature, of a gift only a hash of its buy for its session's hour, and of a payment nothing of who paid or with what, no
+// signature, of a gift only a hash of its reference for its session's hour, and of a payment nothing of who paid or with what, no
 // amount, and nothing beside a number. A session id is kept as its hash; in clear only in
 // `to_delete`, `opened` and `refused`, with a time in the first two, for a day at most, so then the
 // file names no Didit session. A payment sits beside the sessions it opened only there, and only until
@@ -137,9 +137,9 @@ export class Store {
   readonly #signaturesOf: StatementSync
   readonly #numbers: StatementSync
   readonly #dropSignature: StatementSync
-  /** Each gift: give one, and the buy one was given for and when its session was first signed. */
+  /** Each gift: give one, and the reference one was given for, hashed, and when its session was first signed. */
   readonly #gifts: Record<'face' | 'id', { give: StatementSync; given: StatementSync }>
-  readonly #forgetFaceBuys: StatementSync
+  readonly #forgetFaceReferences: StatementSync
   readonly #forgetIdGifts: StatementSync
   readonly #signedAt: StatementSync
   readonly #addToDelete: StatementSync
@@ -225,7 +225,7 @@ export class Store {
     })
     this.#gifts = { face: gifts('gifts', 'number'), id: gifts('id_gifts', 'session') }
     // After its session's hour, a face gift keeps only its number, and an ID check's nothing.
-    this.#forgetFaceBuys = this.#db.prepare('UPDATE gifts SET buy = NULL, at = NULL WHERE at <= ?')
+    this.#forgetFaceReferences = this.#db.prepare('UPDATE gifts SET buy = NULL, at = NULL WHERE at <= ?')
     this.#forgetIdGifts = this.#db.prepare('DELETE FROM id_gifts WHERE at <= ?')
     this.#signedAt = this.#db.prepare('SELECT signed_at FROM to_delete WHERE session_id = ?')
     this.#addToDelete = this.#db.prepare('INSERT OR IGNORE INTO to_delete (session_id, kind, signed_at, keep_face) VALUES (?, ?, ?, ?)')
@@ -471,16 +471,16 @@ export class Store {
 
   /**
    * Forgets each deletion that ran at `deletionsBefore` or earlier; each payment first used at
-   * `paymentsBefore` or earlier, with its country tries; and the buy of each gift whose session was
-   * first signed at `buysBefore` or earlier, its hour over: of a face gift its number stays, of an ID
-   * check's nothing.
+   * `paymentsBefore` or earlier, with its country tries; and the reference of each gift whose session
+   * was first signed at `giftsBefore` or earlier, its hour over: of a face gift its number stays, of an
+   * ID check's nothing.
    */
-  forget(deletionsBefore: number, paymentsBefore: number, buysBefore: number): void {
+  forget(deletionsBefore: number, paymentsBefore: number, giftsBefore: number): void {
     this.#forgetDeletions.run(deletionsBefore)
     this.#forgetPayments.run(paymentsBefore)
     this.#forgetCountryTries.run()
-    this.#forgetFaceBuys.run(buysBefore)
-    this.#forgetIdGifts.run(buysBefore)
+    this.#forgetFaceReferences.run(giftsBefore)
+    this.#forgetIdGifts.run(giftsBefore)
   }
 
   /** Every number that holds a signature, of any key. */
@@ -642,12 +642,13 @@ export class Store {
   }
 
   /**
-   * Marks a gift given for this buy, asked with `sessionId`: the face gift once a number (`key`, its
-   * 32 bytes), an ID check's once a session (`key`, its `sessionHash`). The buy is kept for the hour
-   * of the session that got the gift, from its first signing: `given` the first time, `again` for the
-   * same buy within that hour, `other` for another; `over` once that hour, or the asking session's,
-   * is over (first signed at `since` or earlier), as the buy is then forgotten. The asking session's
-   * own hour is checked here too, since the sweep may forget a buy while its request waits for Didit.
+   * Marks a gift given for this reference, hashed, asked with `sessionId`: the face gift once a number
+   * (`key`, its 32 bytes), an ID check's once a session (`key`, its `sessionHash`). The hash is kept for
+   * the hour of the session that got the gift, from its first signing: `given` the first time, `again`
+   * for the same reference within that hour, `other` for another; `over` once that hour, or the asking
+   * session's, is over (first signed at `since` or earlier), as the hash is then forgotten. The asking
+   * session's own hour is checked here too, since the sweep may forget a hash while its request waits
+   * for Didit.
    */
   giveGift(kind: 'face' | 'id', key: Uint8Array, buy: Uint8Array, sessionId: string, since: number): 'given' | 'again' | 'other' | 'over' {
     const { give, given } = this.#gifts[kind]

@@ -14,7 +14,7 @@ facts, verification, People, market profile, badge, trust, Judgment, voice, New,
 reports list, trust list, signing, reports proof, trust proof, check, folder, file, host, host API,
 service key, MCP server, end-to-end test, connection, private, envelope, encrypted (an envelope),
 locked, message, inbox, pay address, pay key, escrow, schedule, window, stop, payer, recipient,
-sponsor, receipt, deal, credit, credits, wallet, ticket, evidence, index, app, market, role, ramp.
+sponsor, receipt, deal, credit, credits, piece, ticket, evidence, index, app, market, role, ramp.
 Plain words, no em-dashes.
 
 - entry: anything in a folder, the standard's word.
@@ -55,8 +55,8 @@ Plain words, no em-dashes.
   its public encryption key and its access keys. A pay address is one of a profile's `pay` addresses,
   `{ solana, evm }`, each from its pay key.
 - Check, never verify: a reader checks a proof or a signature. Main key, never profile key;
-  address, never wallet, for a key ("a wallet app" is fine). The wallet is an app's Profiles
-  folder's balance at a host: gifts and buys land there, and the app funds each folder from it.
+  address, never wallet, for a key ("a wallet app" is fine). An app keeps its credits in its
+  Profiles folder's balance at a host.
 - Never: record, signer, permission, inbox key, blob, pull, tag, stamp proof, issuer, attributes,
   sealed, write key, read key, account (but in "no account"), card, registry, row, tier, standing,
   policy, seed scalar, keyed path, a signature's prefix, plug (it is the host API), mix (derive),
@@ -70,7 +70,7 @@ Plain words, no em-dashes.
   it. Other projects' own words stay too (Privacy Pass's `issuer_name`, snarkjs's verifier).
 - encrypted is for an envelope: what is locked to a key's public encryption key. Locked, never
   sealed.
-- A sponsor pays for someone else's credit buy with a ticket, or fronts an escrow's rent.
+- A sponsor pays for someone else's credits with a ticket, or fronts an escrow's rent.
 - Whoever makes a token is "the dollar's maker", never its issuer.
 - A folder is a profile's entries on a host, signed by its main key or an access key its profile
   entry lists. A folder of code is a directory.
@@ -78,7 +78,8 @@ Plain words, no em-dashes.
   a folder is at its folder id, and its profile entry lists its access keys with their rights
   (`read`, `write`, `read-conversations`, `write-conversations`) and its knock key; a conversation is
   at its address, its items a start and messages; a knock is left for a folder under its knock id,
-  and a flag raised on it. It has no inbox. The old words stay for the services still on `STANDARD`.
+  and a flag raised on it. It has no inbox. The old words stay for the services still on `STANDARD`,
+  wallet among them.
 - The seed is only a person's: the secret on their device. A service's own is its secret.
 - The foundation runs every service here, never Soil; the app is the Forest app. In prose it is the
   Forest Foundation; its registered name, the Open Forest Foundation, is only in legal text: the

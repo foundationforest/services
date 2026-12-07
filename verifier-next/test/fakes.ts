@@ -440,7 +440,7 @@ export type Kept = {
   /** By keyed hash, how many marks of a national number each number holds. */
   marks?: [string, number][]
   deletions?: [string, 'requested' | 'done'][]
-  /** Text, or bytes such as a buy's hash, that is nowhere in the file. */
+  /** Text, or bytes such as a reference's hash, that is nowhere in the file. */
   never: (string | Uint8Array)[]
 }
 
@@ -450,10 +450,10 @@ export type Kept = {
  * not yet deleted in Didit, by id; each number's face tries; the sessions opened that gave no
  * signature and are not yet deleted, by id, each with the hash of the payment that opened it or none,
  * and those refused, with their codes; the numbers given the face gift and the sessions given an ID
- * check's, each with a hash of its buy; each payment as the hash of its id, with its tries and whether
+ * check's, each with a hash of its reference while its hour lasts; each payment as the hash of its id, with its tries and whether
  * it is used up, and when; by the number's keyed hash, whose faces Didit holds, its scrambled copies
  * and its face deletions; and nothing else. None of `never` (names, birth dates, document numbers,
- * embeddings, a gift's buy) is anywhere in its bytes, no payment id and no other session id is in the
+ * embeddings, a gift's reference) is anywhere in its bytes, no payment id and no other session id is in the
  * clear, and no journal is left beside it.
  */
 export function assertKept(path: string, expected: Kept): void {
@@ -522,13 +522,13 @@ export function assertKept(path: string, expected: Kept): void {
       .all()
       .map((r) => fromBytes32(r.number as Uint8Array))
       .sort()
-    assert.deepEqual(faceGifts, [...(expected.gifts ?? [])].sort(), 'the numbers given the face gift, and of the gift only a hash of its buy')
+    assert.deepEqual(faceGifts, [...(expected.gifts ?? [])].sort(), 'the numbers given the face gift, and of the gift only a hash of its reference')
     const idGifts = db
       .prepare('SELECT session FROM id_gifts')
       .all()
       .map((r) => Buffer.from(r.session as Uint8Array).toString('hex'))
       .sort()
-    assert.deepEqual(idGifts, (expected.idGifts ?? []).map((id) => Buffer.from(sessionHash(id)).toString('hex')).sort(), 'the sessions given an ID check’s gift, hashed, and of the gift only a hash of its buy')
+    assert.deepEqual(idGifts, (expected.idGifts ?? []).map((id) => Buffer.from(sessionHash(id)).toString('hex')).sort(), 'the sessions given an ID check’s gift, hashed, and of the gift only a hash of its reference')
     const paid = db
       .prepare('SELECT hash, tries, used FROM payments')
       .all()

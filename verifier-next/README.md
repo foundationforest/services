@@ -509,7 +509,7 @@ refused at start, not moved ([FAQ](#faq)). Thirteen tables:
 | `opened` | The id of each session opened that gave no signature, till its day: its check, when it opened; for an ID session which of its payment's tries it is, the SHA-256 of that payment while it is not used up, and the country and document type it was opened for; for a face session whether it counted as a free try | The day, the sweep, a payment's signatures from its own sessions only, its last try, the country picked, and a face try counted once. It goes with its day, or moves to `to_delete` |
 | `refused` | The id of each opened session refused, its code, whether Didit has deleted it, and the SHA-256 of its `vendor_data` with its id, which tells its number from any other and ties no two sessions together | The app gets the code when it asks, for that number alone, and the sweep deletes the session in Didit at once. It goes with its session in `opened` |
 | `face_tries` | Each number one of whose face sessions Didit finished without giving it a signature, and how many | One free face check a number |
-| `gifts`, `id_gifts` | Each number given its face signature's gift, and each session given its new ID or strong signature's, with a hash of the buy and when its session was first signed, for that session's hour; then a face gift keeps only its number, and an ID check's row goes | One face gift a person, one gift a new ID or strong signature; the same buy gets the same ticket within the hour |
+| `gifts`, `id_gifts` | Each number given its face signature's gift, and each session given its new ID or strong signature's, with a hash of the gift's reference and when its session was first signed, for that session's hour; then a face gift keeps only its number, and an ID check's row goes | One face gift a person, one gift a new ID or strong signature; the same reference gets the same ticket within the hour |
 | `payments` | The SHA-256 of each payment that opened an ID session, how many sessions it opened, whether it is used up, and when it opened its first, for 30 days | One payment, three sessions at most and one ID check's signatures |
 | `country_tries` | For each payment's SHA-256, its sessions on the strong way of a country `ways.json` limits, and how many; it goes with its payment | South Africa's strong way once a payment |
 | `fingerprints` | Each ID and strong signature's scrambled copies: each value, its kind, `name`, `number` or `personal`, and the key that signed, beside its number's keyed hash; the same value kept once. It goes with the number's face in `faces` | No other number gets an ID signature for the same person or document, and a document signed again under the same key is not new ([The scrambled copies](#the-scrambled-copies)) |
@@ -552,26 +552,25 @@ weights is one any other verifier can run.
 
 ### The gifts
 
-With `HOST_URL`, a signature asked with a gift comes with the host's credits (prepaid units of its
-writes, [host](../host/README.md#credits)): `FACE_CREDITS` with a face signature, once per number;
-`ID_CREDITS` with each new ID signature and with each new strong signature, with no limit. A
+With `HOST_URL`, a signature asked with a gift comes with credits at that host (what its writes are
+priced in, [host-next](../host-next/README.md#money)): `FACE_CREDITS` with a face signature, once per
+number; `ID_CREDITS` with each new ID signature and with each new strong signature, with no limit. A
 signature made beside another carries no gift, and a check that gives no new signature carries none.
-The host signs them blind, so the verifier never sees them, and pays nothing: the host lists its
-sponsor key and counts what its tickets paid for.
+The verifier sees the gift's reference, never the folder the credits go to, and pays nothing: the
+host lists its sponsor key and counts what its tickets gave.
 
-1. The app reads the gift in `GET /`, makes one buy at the host for exactly the check's credits
-   (`buy`, in `host/client/`), and keeps what finishes it.
-2. It sends `"gift": "<the buy's reference>"` with `POST /face/signature` or `POST /id/signature`.
+1. The app reads the gift in `GET /`, makes a salt, and makes the gift's reference from it and the
+   folder the credits are for (`giftReference`, in `host-next/client/`); it keeps the salt.
+2. It sends `"gift": "<the reference>"` with `POST /face/signature` or `POST /id/signature`.
 3. Once per number for a face signature, once per session for a new ID or strong one, the verifier
-   keeps a hash of the buy, for the hour of the session it came with, and signs a ticket with its
-   sponsor key (`ticketMessage`,
-   `src/ticket.ts`): that host, that buy, that many credits.
-4. The answer adds `"gift": {"ticket": …}`, or `{"error": …}`: `bad_gift` for anything but a buy's
-   reference, `given` for another buy than this one's, for a check that gave no new signature, or
-   once that hour is over. The same buy again within the hour gets the same ticket. The gift never
-   holds back the signature.
-5. The app collects the buy with the ticket and finishes its credits: the main way, into its wallet,
-   the Profiles folder's balance.
+   keeps a hash of the reference, for the hour of the session it came with, and signs a ticket with
+   its sponsor key (`ticketMessage`, `src/ticket.ts`): that host, that reference, that many credits.
+4. The answer adds `"gift": {"ticket": …}`, or `{"error": …}`: `bad_gift` for anything but a
+   reference, `given` for another reference than this one's, for a check that gave no new signature,
+   or once that hour is over. The same reference again within the hour gets the same ticket. The gift
+   never holds back the signature.
+5. The app redeems the ticket at the host with the folder and the salt, and the host adds the credits
+   to that folder: the main way, its Profiles folder.
 
 ## Its API
 
@@ -643,7 +642,7 @@ their face templates with them; this one starts with a new secret and a file of 
 | `STRIPE_SECRET_KEY` | none: the ID check is not for sale | Stripe's secret key, `sk_…`, or a restricted one, `rk_…`. A secret | the running verifier's |
 | `STRIPE_PUBLISHABLE_KEY` | required with the key | Its publishable key, `pk_…`, of the same mode, test or live, for the payment page. Public | the running verifier's |
 | `STRIPE_ID_PRICE` | required with the key | The Stripe Price of an ID check, of either way, `price_…` | "Forest ID check", $5, `price_1UXRbDILoxkbMfX4cfwRfCOI` |
-| `HOST_URL` | none: no gift | The host whose credits the gifts pay for, `https://<host>` | https://host.forest.foundation |
+| `HOST_URL` | none: no gift | The host whose credits the gifts give, `https://<host>` | https://host.forest.foundation |
 | `FACE_CREDITS`, `ID_CREDITS` | `10`, `100` | How many with a face signature, and a new ID or strong signature; 0 for none | the defaults, a cent of writes each |
 | `DATABASE_PATH` | `./data/verifier.sqlite` | The one file; its secret's file, `verifier-secret.json`, is beside it | on the running verifier's volume, in a directory of its own, where it makes its secret at its first start |
 | `PORT` | `8080` | | |
@@ -833,7 +832,7 @@ with `STANDARD_NEXT`, `npm ci`, `npm run fetch -- models`, then `npm start`.
 
 ```
 ./standard.sh                     # from the repo root: the standard at STANDARD and at STANDARD_NEXT
-(cd host && npm ci)               # the host's credits client and seller, for the gifts' tests
+(cd host-next && npm ci)          # host-next, whose client and money the gifts' tests use
 cd verifier-next && npm ci        # the standard's packages, linked by name from ../standard-next/
 npm run fetch                     # the face models and the three test portraits, checked by SHA-256
 npm run check && npm test
@@ -990,11 +989,11 @@ has them.
 - **It trusts Didit's decisions,** and relies on the workflow settings above, which it cannot see.
 - **The answer that signs an ID or strong signature says who the person is:** keep it as a key is
   kept.
-- **A lost gift is lost:** another buy gets `given`, and so does the same buy once its session's
-  hour is over.
+- **A lost gift is lost:** another reference gets `given`, and so does the same one once its
+  session's hour is over.
 - **For a gift's hour, whoever runs both our host and this verifier could tie a gifted folder to a
-  check,** by the hash of its buy; after it, the verifier holds nothing that can, and of a check's
-  time it keeps only the day its number's face was first kept.
+  check,** by the hash of its reference; after it, the verifier holds nothing that can, and of a
+  check's time it keeps only the day its number's face was first kept.
 - **SFace's training data** (CASIA-WebFace, VGGFace2, MS-Celeb-1M) has research-only terms; no widely
   used face model's data is cleaner.
 - **The face test is three NASA portraits,** two of one person: it shows the model tells them apart,

@@ -20,6 +20,7 @@
     "noEmit": true
   },
   "include": [
+    "client",
     "src",
     "test",
     "bench"
