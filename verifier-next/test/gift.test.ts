@@ -10,10 +10,10 @@ import { buy, finish, serviceOf } from '../../host/client/client.ts'
 import { keyFrom, seller } from '../../host/credits/seller.ts'
 
 import { buyOf, ticketFor } from '../src/gift.ts'
-import { INFO, seedFrom } from '../src/seed.ts'
+import { INFO, secretFrom } from '../src/secret.ts'
 import { secretJson } from './fakes.ts'
 
-const sponsor = await seedFrom(secretJson().bytes).ed25519(INFO.sponsor)
+const sponsor = await secretFrom(secretJson().bytes).ed25519(INFO.sponsor)
 const gift = { origin: 'https://host.example', credits: { face: 2, id: 3 } }
 const s = seller({
   origin: gift.origin,

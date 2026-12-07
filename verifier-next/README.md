@@ -145,7 +145,7 @@ copies](#the-scrambled-copies)).
 |---|---|---|
 | `known_person` | Another number holds a scrambled copy that matches this ID's name and birth date, and is the same person ([The scrambled copies](#the-scrambled-copies)) | None: only the verifier says it, never Didit |
 | `known_document` | Another number holds a copy of a number on this document, with its country | None: only the verifier |
-| `different_face` | The number holds a face signature, and the selfie is not that face ([The same face](#the-same-face)) | None: only the verifier |
+| `different_face` | The number holds a face signature, and the selfie is not that face at 90 or more ([The same face](#the-same-face)) | None: only the verifier |
 | `known_face` | Another person's face | `DUPLICATED_FACE`, `POSSIBLE_DUPLICATED_FACE`, `DUPLICATED_FACE_NAME_MISMATCH`, `DUPLICATED_FACE_DOCUMENT_MISMATCH`, `FRONT_CAMERA_DUPLICATED_FACE`, `POSSIBLE_FRONT_CAMERA_DUPLICATED_FACE`, `FRONT_CAMERA_DUPLICATED_FACE_NAME_MISMATCH`, `FRONT_CAMERA_DUPLICATED_FACE_DOCUMENT_MISMATCH` |
 | `too_young` | A face Didit estimates under the face check's minimum; on the ID check, a birth date Didit read that shows under 18, while one it could not read is `id_unclear` | `AGE_BELOW_MINIMUM`, `MINIMUM_AGE_NOT_MET` |
 | `wrong_country` | The document is of another country than the one picked; the verifier also compares the document's `issuing_state` itself, on any session Didit approved | `COUNTRY_MISMATCH_WITH_PROVIDED` |
@@ -184,10 +184,12 @@ face, and of no other number's.
 - **The verifier sends the selfie to Didit's face search** (`POST /v3/face-search/`, the image alone,
   with `save_api_request` false, so Didit keeps nothing of the search), which answers the faces its
   application holds that are like it, five at most.
-- **It passes** when one of them, at a similarity of 70 or more, is this number's own: the template
-  Didit kept of its face, or a session that gave it a signature. A session of the number that gave
-  no signature is not its face: anyone who knows the number can open one. Otherwise,
-  `different_face`.
+- **It passes** when one of them, at a similarity of 90 or more, Didit's strong match, is this
+  number's own: the template Didit kept of its face, or a session that gave it a signature. A
+  session of the number that gave no signature is not its face: anyone who knows the number can open
+  one. Otherwise, `different_face`.
+- **A refusal is a try:** on the ID check it uses one of the payment's three, and ends the payment
+  only as its last, so a person in bad light tries again; on the face check it is the free try.
 - **Only while Didit holds the number's face:** once its person deleted it, or its five years are
   over, there is no face to compare, and the check passes as for a number with none ([FAQ](#faq)).
 - **A session asked again within its hour** is not searched again: it was the number's face then.
@@ -280,16 +282,16 @@ ID signature for takes the hold.
 
 The hold is cancelled, and the payment used up:
 
-- when its check is refused as a person, a document or a face already counted, or a face not the
-  number's, `known_person`, `known_document`, `known_face` or `different_face`, or as a birth date read
-  under 18, `too_young`, since no other try can pass;
+- when its check is refused as a person, a document or a face already counted, `known_person`,
+  `known_document` or `known_face`, or as a birth date read under 18, `too_young`, since no other try
+  can pass;
 - when its check gives no new signature, as above;
 - when the person cancels the check, `POST /id/cancel` with the payment, while it gave no signature:
   at once, and the payment opens no more sessions; one that gave a signature answers `409
   payment_used`, and one that holds nothing, not yet paid, `402 not_paid`;
 - when its newest session, its last try, is refused as a session that will never pass: any `403` but
-  `not_approved`, `unknown_session` and `wrong_workflow`. An older session refused later ends
-  nothing, since the newest may still pass;
+  `not_approved`, `unknown_session` and `wrong_workflow`, a face not the number's, `different_face`,
+  among them. An older session refused later ends nothing, since the newest may still pass;
 - by the hourly search: every hour, the sweep asks Stripe for the holds it made two days ago or more
   that still hold the money (`status:'requires_capture' AND metadata['check']:'id' AND created<…`),
   checks each one's own status, since a search can lag a minute behind, and cancels it.
@@ -415,21 +417,21 @@ screens](#didit)); and with gifts,
   price. `null` without a key, and until Stripe has said it: the verifier starts without it and asks
   Stripe at once and at every sweep, so the face check never waits for Stripe.
 - **Three keys, one per check,** so a reader can trust or weigh them apart.
-- **One secret,** 32 random bytes made on its own machine at the first start that finds none (the
-  standard's `newSeed`), kept in `verifier-seed.json` beside its database, on the same volume,
-  readable by its own user only: the running verifier's, at the switch. A copy locked with a
-  passphrase is kept off the volume ([The image and the commands](#the-image-and-the-commands)); no
-  variable holds it, and nothing prints or logs it.
-- **Derived from its own secret** with HKDF-SHA256 (a standard way to make many keys from one secret:
-  an empty salt, the text as info, 32 bytes), as the running verifier derives its own: under
-  `face-key`, the face key; `id-key`, the ID key; `strong-key`, the strong key, each a verifier key
-  (the standard's `verifierKey`); `sponsor`, the sponsor key, an Ed25519 key that signs the gifts'
-  tickets; `vendor-data`, the key of a number's hash in `vendor_data`; `fact-salt`, the key of the
-  facts' salts; `payment`, the key a payment's number is locked under; `fingerprint`, the key of the
-  scrambled copies. The texts never change, since a new text would derive a new key; a new recipe
-  takes new ones, and `face-facts`, `id-facts`, `face`, `id` and `id-fields`, the texts of the keys
-  of the recipes before, are never used again. The five texts it shares with the running verifier
-  give the same keys, byte for byte. None of the keys holds money.
+- **One secret,** 32 random bytes made on its own machine at the first start that finds none, kept
+  in `verifier-secret.json`, `{"secret":"<64 hex>"}`, beside its database, on the same volume,
+  readable by its own user only. A copy locked with a passphrase is kept off the volume ([The image
+  and the commands](#the-image-and-the-commands)); no variable holds it, and nothing prints or logs
+  it.
+- **Derived from its secret** with [the standard's
+  recipe](https://github.com/foundationforest/standard/blob/main/keys/README.md#the-recipe)
+  (HKDF-SHA512, an empty salt, the text as info), 32 bytes each: under `face-key`, the face key;
+  `id-key`, the ID key; `strong-key`, the strong key, each a verifier key (the standard's
+  `verifierKey`); `sponsor`, the sponsor key, an Ed25519 key that signs the gifts' tickets;
+  `vendor-data`, the key of a number's hash in `vendor_data`; `fact-salt`, the key of the facts'
+  salts; `payment`, the key a payment's number is locked under; `fingerprint`, the key of the
+  scrambled copies. The texts never change, since a new text would derive a new key; `face-facts`,
+  `id-facts`, `face`, `id` and `id-fields`, the texts of the running verifier's keys, are never
+  used. None of the keys holds money.
 
 ### The sweep
 
@@ -613,8 +615,9 @@ an app can import. Errors are `{"error": "<code>"}`:
 ## How we run it
 
 Nothing runs this copy: this section is what the foundation sets at the switch, when it takes the
-running verifier's place at https://verifier.forest.foundation, with that one's name, secret and
-Didit application.
+running verifier's place at https://verifier.forest.foundation, with that one's name and Didit
+application. The switch deletes what the running verifier kept, and every user Didit holds for it,
+their face templates with them; this one starts with a new secret and a file of its own.
 
 ### Settings
 
@@ -633,7 +636,7 @@ Didit application.
 | `STRIPE_ID_PRICE` | required with the key | The Stripe Price of an ID check, of either way, `price_…` | "Forest ID check", $5, `price_1UXRbDILoxkbMfX4cfwRfCOI` |
 | `HOST_URL` | none: no gift | The host whose credits the gifts pay for, `https://<host>` | https://host.forest.foundation |
 | `FACE_CREDITS`, `ID_CREDITS` | `10`, `100` | How many with a face signature, and a new ID or strong signature; 0 for none | the defaults, a cent of writes each |
-| `DATABASE_PATH` | `./data/verifier.sqlite` | The one file; its secret's file, `verifier-seed.json`, is beside it | on the running verifier's volume, in a directory of its own, with the running verifier's `verifier-seed.json` copied beside it |
+| `DATABASE_PATH` | `./data/verifier.sqlite` | The one file; its secret's file, `verifier-secret.json`, is beside it | on the running verifier's volume, in a directory of its own, where it makes its secret at its first start |
 | `PORT` | `8080` | | |
 
 **Another app** uses the checks as the Forest app does. The ID check needs a page on an origin in
@@ -642,7 +645,7 @@ ask at support@forest.foundation, or open a pull request adding it to `APP_ORIGI
 
 It refuses to start without a required variable, so never without Didit: every signature it signs
 counts with every reader that trusts its keys, and a stand-in that passed everyone would sign for
-anyone. It also refuses a `verifier-seed.json` that does not hold a secret (quoting none of it), a
+anyone. It also refuses a `verifier-secret.json` that does not hold a secret (quoting none of it), a
 database the running verifier wrote, `FACE_MODEL=stand-in` with a Didit off this machine, a host or
 app that is not an origin, a `ways.json` it cannot read as ways ([The ways](#the-ways)), and a
 Stripe key or Price that is not one (quoting no key), or a key without its Price and a publishable key
@@ -651,10 +654,13 @@ keys](#its-keys)).
 
 ### Didit
 
-- **The foundation pays per check,** on Didit's list: $0.10 a face check, $0.30 an ID check, and,
-  on the strong way, Didit's price for its government step, which its public list does not name; a
-  face search, for a number that holds a face signature, $0.05. The cost is capped at Didit by a
-  prepaid balance with no auto-refill. The ID check's price is in [Stripe](#stripe).
+- **The foundation pays per check:** $0.10 a face check and $0.30 an ID check, on Didit's list; a
+  face search, for a number that holds a face signature, $0.048; and, on the strong way, its
+  government step, at its price in Didit's catalog of ID methods, which the public list does not
+  name: the registers of Argentina $0.19, Brazil $0.38, Nigeria $0.34, Panama $1.20 and South Africa
+  $2.63; the wallets MitID $0.25, BankID Sweden $0.20, BankID Norway $0.35, iDIN $0.95, FTN $0.25,
+  Personalausweis $0.49, Smart-ID and Mobile-ID $0.21, and Bank iD Czechia $0.20. The cost is capped
+  at Didit by a prepaid balance with no auto-refill. The ID check's price is in [Stripe](#stripe).
 - **One free face check a number:** each costs the foundation at Didit, so a person whose face check
   fails takes the ID check, which they pay for.
 - **One application,** "forest id", with all three workflows.
@@ -762,8 +768,8 @@ setting; nothing here does them. The consent screens above are this code's, and 
 - **Three tries a payment, in its first day, of either way:** a real person's ID check fails mostly
   to glare, blur or a moved face, which a second or third try fixes. Three keep Didit's share of the
   photo way, up to $0.30 a session, under a fifth of the price after Stripe's fee; more would mostly
-  help someone trying fake documents on Didit. South Africa's register is asked on one of them at
-  most, as `ways.json` says.
+  help someone trying fake documents on Didit. South Africa's register, $2.63 at Didit, is asked on
+  one of them at most, as `ways.json` says.
 - **By the Pay button.** Stripe's page says "You are charged only if the check passes.", its
   `custom_text[submit][message]`.
 - **How a person pays:** as the key's payment settings at Stripe allow, among the methods that can
@@ -824,8 +830,23 @@ npm run strong-graph              # the strong recipe's Didit graph, from ways.j
 npm start                         # with the settings above
 ```
 
-**The secret's locked copy** is the running verifier's ([verifier](../verifier/README.md#the-image-and-the-commands)):
-the same secret, the same file name, the same commands, with this service's `DATABASE_PATH`.
+**The secret's locked copy,** made once, by hand, by the foundation, on a computer with
+[age](https://age-encryption.org) and Railway's command line: the secret goes from the volume
+through a pipe into `age`, which locks it with a passphrase it asks for without showing it, one the
+foundation's password manager made and keeps; the locked file is kept beside it there. The secret
+never shows on a screen, in a log or in a chat. `DATABASE_PATH` is the service's own setting, read
+on its machine:
+
+```
+railway ssh -- sh -c 'cat "$(dirname "$DATABASE_PATH")/verifier-secret.json"' | age -p -a > verifier-secret.age
+```
+
+On a new volume, to bring it back: the verifier has made a new secret there at its first start, so
+the copy is written over it, and the service restarted; a signature signed between the two is lost.
+
+```
+age -d verifier-secret.age | railway ssh -- sh -c 'umask 077 && cat > "$(dirname "$DATABASE_PATH")/verifier-secret.json"'
+```
 
 It uses `@foundationforest/keys`, `/verifiers` and `/hosts` through `file:` links into
 `standard-next/`; moving `STANDARD_NEXT` can change their dependencies, so `npm install` here writes
@@ -902,8 +923,8 @@ codes and Stripe's page text, as the code has them.
 - **A document on which Didit reads no document number is refused,** `id_unclear`.
 - **Didit lists only its closest face matches,** five at most, in a check and in a face search: a
   face like more than five others' can miss the one that counts, there or here.
-- **The same face is Didit's similarity, at 70 or more:** a number's own face that changed a great
-  deal can be refused, `different_face`, and nobody reviews it.
+- **The same face is Didit's similarity, at 90 or more:** a number's own face that changed a great
+  deal, or a selfie in bad light on every try, is refused, `different_face`, and nobody reviews it.
 - **A person who shares a first name, first last name and birth date with someone who deleted their
   face is refused** the ID check, `known_person`, until that person's five years end, and nobody
   reviews it; the face check is still open to them, and gives them a face signature.
@@ -932,10 +953,6 @@ codes and Stripe's page text, as the code has them.
 - **A lost volume and a lost locked copy** mean a new secret and keys, with no signed handover, and
   a new hash for every number, so Didit refuses each person it knows as another user's, until the
   checks move to an application that has none. The name, and so the numbers, stay.
-- **At the switch, every person's number is new,** as the new standard derives it, so no number
-  here holds a signature, a copy or a face template, while Didit still holds faces kept for the
-  running verifier: a person it signed for is refused this one's face check, `known_face`, while
-  Didit keeps that face, and takes the ID check, which takes no action on a face seen before.
 - **Didit keeps a face template up to five years:** then a returning face is new to Didit, and the
   scrambled copies are deleted with it, so its person's next ID check on another seed counts as new.
 - **Didit's age estimate can be off by years:** a person 18 to 20 whose face looks under 21 uses
@@ -990,18 +1007,19 @@ good as random; whoever holds it already holds every facts number the verifier s
 
 **Why compare a later check's selfie with the number's own face?**
 So a number someone else learned, or a seed shared between two people, gets no signature for a
-second face. The face search answers it for $0.05, with no session and nothing kept, and only for a
-number that holds a face signature, which every number that passed a check does.
+second face. The face search answers it with no session and nothing kept, and only for a number
+that holds a face signature, which every number that passed a check does.
 
 **Why does a deleted face skip that comparison?**
 There is nothing to compare with: Didit erased the face, and the verifier keeps none. Refusing
 instead would lock the person out of their own number for having deleted their face; the face check
 on any other number still finds nothing of theirs, so refusing here stops nobody else.
 
-**Why 70?**
-Didit's face search calls 90 and above a strong match and 70 to 89 a possible one. The question here
-is whether the selfie is this number's own face, which only passes, so a possible match of the
-number's own is enough; a match of another number's face is no pass at any similarity.
+**Why 90?**
+Didit's face search calls 90 and above a strong match, 70 to 89 a possible one, and below 70 likely
+two people. The comparison is there to catch a second person checking on someone's number, so only a
+strong match passes. A selfie of the number's own face found below 90, in bad light, is refused as
+`different_face`, which uses one try and ends no payment but on its last, so the person tries again.
 
 **Why must a one-word name match a one-word name?**
 A register may hold more of a person's names than their document, so every word of the shorter name

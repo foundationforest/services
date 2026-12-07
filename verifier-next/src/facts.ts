@@ -17,7 +17,7 @@
 //
 // The salts are the standard's kind, each a number below BN254's order, but derived rather than drawn
 // (`saltsOf`): the first 31 bytes, read big-endian, of HMAC-SHA256, under the key the verifier's
-// secret derives under `fact-salt` (seed.ts), of the session's id, a 0 byte and the fact's name. The
+// secret derives under `fact-salt` (secret.ts), of the session's id, a 0 byte and the fact's name. The
 // standard takes any salt below that order, drawn or not. So a session signed again within its hour
 // (server.ts) gives the same list, the same facts and the same signature, as the person's app lost
 // the first answer; the signatures one session gives, face, ID and strong, take the same session's

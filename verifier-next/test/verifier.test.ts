@@ -38,7 +38,7 @@ import * as hostCredits from '../../host/credits/seller.ts'
 import { PAYMENT_DONE } from '../src/codes.ts'
 import { DiditClient, DiditUnavailable, type Decision, numberHash } from '../src/didit.ts'
 import { ID_FACTS, PHOTO, RECIPE, faceList, idList, saltsOf } from '../src/facts.ts'
-import { INFO, SEED_FILE, parseSeed, seedFrom } from '../src/seed.ts'
+import { INFO, SECRET_FILE, parseSecret, secretFrom } from '../src/secret.ts'
 import { DELETE_AFTER_MS, DELETED_KEPT_MS, FACE_KEPT_MS, HOLDS_EVERY_MS, OPEN_FOR_MS, PAYMENT_KEPT_MS, SAME_FACE, SIGNED_FOR_MS, lockPayment } from '../src/server.ts'
 import { AGREE, CANCEL_RIGHT, CONSENT, DELETION, FACE_CONSENT, readConfig, startVerifier, type Verifier } from '../src/service.ts'
 import { FACE_TRIES, ID_TRIES, Store } from '../src/store.ts'
@@ -82,8 +82,8 @@ const ARTIFACTS = setupOf('verification')
 /** ways.json, as the file says it. */
 const WAYS_FILE = JSON.parse(readFileSync(join(here, '../ways.json'), 'utf8'))
 
-/** What the verifier's secret derives under `text`: HKDF-SHA256, an empty salt, 32 bytes, as seed.ts says, written here again. */
-const derived = (secret: Uint8Array, text: string) => new Uint8Array(hkdfSync('sha256', secret, new Uint8Array(0), text, 32))
+/** What the verifier's secret derives under `text`: HKDF-SHA512, an empty salt, 32 bytes, the standard's recipe as secret.ts says, written here again. */
+const derived = (secret: Uint8Array, text: string) => new Uint8Array(hkdfSync('sha512', secret, new Uint8Array(0), text, 32))
 /** The verifier key the secret derives under `text`, as `GET /` names it. */
 const keyFrom = (secret: Uint8Array, text: string) => verifierKey(derived(secret, text)).key
 
@@ -151,7 +151,7 @@ type Harness = {
  */
 async function start(options: { env?: Record<string, string | undefined>; secret?: string; dbPath?: string; forSale?: boolean; payments?: Payments; priceDown?: boolean } = {}): Promise<Harness> {
   const dbPath = options.dbPath ?? join(tempDir(), 'verifier.sqlite')
-  if (options.secret) writeFileSync(join(dirname(dbPath), SEED_FILE), options.secret, { mode: 0o600 })
+  if (options.secret) writeFileSync(join(dirname(dbPath), SECRET_FILE), options.secret, { mode: 0o600 })
   const config = readConfig({
     VERIFIER_NAME,
     DIDIT_API_KEY: 'not-used',
@@ -695,9 +695,10 @@ test('wrong country: a document of another country than the one picked is refuse
   }
 })
 
-test('the same face: a number that holds a face signature gets another signature only for a selfie Didit’s face search finds like that face, a session it signed or the template Didit kept, and no other number’s', async () => {
+test('the same face: a number that holds a face signature gets another signature only for a selfie Didit’s face search finds like that face, at 90 or more, a session it signed or the template Didit kept, and no other number’s; a refusal is a try that ends no payment', async () => {
   const h = await start()
   try {
+    assert.equal(SAME_FACE, 90, 'Didit’s strong match')
     assert.ok(SAME >= SAME_FACE && OTHER < SAME_FACE, 'the stand-in’s two likenesses, either side of the threshold')
     const [n, m] = [await aNumber(), await aNumber()]
     await face(h, 'alice', n)
@@ -708,12 +709,23 @@ test('the same face: a number that holds a face signature gets another signature
     const own = await idSignature(h, await h.idSession(passedId('alice', doc('Liddell')), n), n)
     assert.equal(own.status, 200, JSON.stringify(own.body))
     assert.deepEqual(h.faces.searched, ['alice'])
-    // With another person's selfie, of no number or of m's: different_face, the hold cancelled, as no try of the payment can pass.
+    // With another person's selfie, of no number or of m's: different_face. It uses its try, and ends
+    // no payment: the next session of the same payment opens, and its last try refused ends it.
+    const payment = await h.paid(n)
     for (const who of ['mallory', 'bob']) {
-      const k = await h.idSession(passedId(who, doc('Liddell', { issuing_state: 'IRL' })), n)
+      const k = await h.idSession(passedId(who, doc('Liddell', { issuing_state: 'IRL' })), n, payment)
       assert.deepEqual(await idSignature(h, k, n), { status: 403, body: { error: 'different_face' } }, who)
-      assert.equal(h.payments.state(h.paidFor.get(k)!), 'cancelled')
+      assert.equal(h.payments.state(payment), 'held', 'the hold stays for the next try')
     }
+    // Her own face in bad light, found only a possible match, 89: refused the same, its last try, which ends the payment.
+    h.faces.likeness = SAME_FACE - 1
+    const dim = await h.idSession(passedId('alice', doc('Liddell', { issuing_state: 'IRL' })), n, payment)
+    assert.deepEqual(await idSignature(h, dim, n), { status: 403, body: { error: 'different_face' } })
+    assert.equal(h.payments.state(payment), 'cancelled', 'its last try')
+    // In good light, at 90, on a new payment: hers.
+    h.faces.likeness = SAME_FACE
+    assert.equal((await idSignature(h, await h.idSession(passedId('alice', doc('Liddell', { issuing_state: 'IRL' })), n), n)).status, 200)
+    h.faces.likeness = SAME
     // A session of n's that gave no signature is not n's face: anyone who knows the number can open one.
     await h.session(passed('mallory'), n)
     const sneaky = await h.idSession(passedId('mallory', doc('Liddell', { issuing_state: 'FRA' })), n)
@@ -781,7 +793,7 @@ test('a known document: an ID check whose document shows a number another number
 
 test('the hold is taken only for a new signature: a document already signed for the number under the same key gives its signature, the hold cancelled and no gift; under the other key it is new', async () => {
   const secret = secretJson()
-  const sponsor = (await seedFrom(secret.bytes).ed25519(INFO.sponsor)).address
+  const sponsor = (await secretFrom(secret.bytes).ed25519(INFO.sponsor)).address
   const host = await hostSeller(sponsor)
   const h = await start({ secret: secret.json, env: { HOST_URL: 'https://host.example' } })
   try {
@@ -2275,7 +2287,7 @@ async function hostSeller(sponsor: string) {
 
 test('the gifts: with a number’s first face signature, and with each new ID or strong signature, a sponsor’s ticket for the app’s host buy, which the host collects; a signature made alongside another carries none; the verifier pays nothing', async () => {
   const secret = secretJson()
-  const sponsor = (await seedFrom(secret.bytes).ed25519(INFO.sponsor)).address
+  const sponsor = (await secretFrom(secret.bytes).ed25519(INFO.sponsor)).address
   const host = await hostSeller(sponsor)
   const h = await start({ secret: secret.json, env: { HOST_URL: 'https://host.example', FACE_CREDITS: '5', ID_CREDITS: '7' } })
   try {
@@ -2400,29 +2412,28 @@ test('with no gift, a signature asked for with one is refused; so is one from a 
 test('the verifier’s secret: made on the first start beside the database, kept there, the same on every start after; its three keys derived from it', async () => {
   const dir = tempDir()
   const dbPath = join(dir, 'verifier.sqlite')
-  const file = join(dir, SEED_FILE)
+  const file = join(dir, SECRET_FILE)
   const first = await start({ dbPath })
   let published: string
   try {
-    assert.equal(first.verifier.madeSeed, true, 'no secret beside the database: one is made')
+    assert.equal(first.verifier.madeSecret, true, 'no secret beside the database: one is made')
     published = await (await fetch(first.verifier.url + '/')).text()
   } finally {
     await first.verifier.close()
   }
   assert.equal(statSync(file).mode & 0o777, 0o600, 'readable by this user only')
   const contents = readFileSync(file, 'utf8')
-  // The running verifier's file name and shape, so the same secret carries over at the switch.
-  assert.equal(SEED_FILE, 'verifier-seed.json')
-  assert.match(contents, /^\{"seed":"[0-9a-f]{64}"\}$/)
-  parseSeed(contents, 'the secret file')
-  const bytes = new Uint8Array(Buffer.from(JSON.parse(contents).seed, 'hex'))
+  assert.equal(SECRET_FILE, 'verifier-secret.json')
+  assert.match(contents, /^\{"secret":"[0-9a-f]{64}"\}$/)
+  parseSecret(contents, 'the secret file')
+  const bytes = new Uint8Array(Buffer.from(JSON.parse(contents).secret, 'hex'))
   const { face, id, strong } = JSON.parse(published)
   assert.deepEqual([face.key, id.key, strong.key], [keyFrom(bytes, 'face-key'), keyFrom(bytes, 'id-key'), keyFrom(bytes, 'strong-key')], 'GET / names the three keys derived from it')
   assert.deepEqual(first.logs, [], 'and the secret is never logged')
 
   const second = await start({ dbPath })
   try {
-    assert.equal(second.verifier.madeSeed, false)
+    assert.equal(second.verifier.madeSecret, false)
     assert.equal(await (await fetch(second.verifier.url + '/')).text(), published, 'the same verifier')
   } finally {
     await second.verifier.close()
@@ -2430,11 +2441,11 @@ test('the verifier’s secret: made on the first start beside the database, kept
   assert.equal(readFileSync(file, 'utf8'), contents, 'the file is never written again')
 
   // A file that holds no secret stops the verifier, with a message that quotes none of it.
-  const hexText = JSON.parse(contents).seed as string
-  for (const text of [contents.slice(0, 40), JSON.stringify({ seed: hexText.slice(0, 62) }), JSON.stringify({ seed: hexText, more: 1 }), JSON.stringify({ seed: hexText.toUpperCase() })]) {
+  const hexText = JSON.parse(contents).secret as string
+  for (const text of [contents.slice(0, 40), JSON.stringify({ secret: hexText.slice(0, 62) }), JSON.stringify({ secret: hexText, more: 1 }), JSON.stringify({ secret: hexText.toUpperCase() }), JSON.stringify({ seed: hexText })]) {
     await assert.rejects(
       () => start({ secret: text }),
-      (error: Error) => /is not the verifier's seed/.test(error.message) && !error.message.includes(hexText.slice(4, 20)),
+      (error: Error) => /is not the verifier's secret/.test(error.message) && !error.message.includes(hexText.slice(4, 20)),
     )
   }
 })

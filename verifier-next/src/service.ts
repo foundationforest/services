@@ -13,7 +13,7 @@ import { type Check, DiditClient, type FaceCheck } from './didit.ts'
 import { type Embedder, sface, standIn } from './face.ts'
 import type { Gift } from './gift.ts'
 import { FACE_FACTS, ID_FACTS, RECIPE } from './facts.ts'
-import { INFO, SEED_FILE, loadOrMakeSeed } from './seed.ts'
+import { INFO, SECRET_FILE, loadOrMakeSecret } from './secret.ts'
 import { HOLDS_EVERY_MS, SWEEP_EVERY_MS, errorKind, handler, sweep, sweepHolds, why } from './server.ts'
 import { ID_TRIES, Store } from './store.ts'
 import { type Payments, type Price, StripeClient } from './stripe.ts'
@@ -66,7 +66,7 @@ export type Config = {
    * way. Unset: the ID check is not for sale.
    */
   stripe?: { secretKey: string; publishableKey: string; price: string }
-  /** The one file; the verifier's seed file sits beside it (`SEED_FILE`). */
+  /** The one file; the verifier's secret file sits beside it (`SECRET_FILE`). */
   databasePath: string
   port: number
 }
@@ -102,8 +102,8 @@ function whole(name: string, value: string, min: number): number {
 }
 
 /**
- * Reads the variables `README.md` lists. Fails naming every required one that is missing. The seed is
- * no variable: it is the seed file beside the database (`SEED_FILE`).
+ * Reads the variables `README.md` lists. Fails naming every required one that is missing. The secret
+ * is no variable: it is the secret file beside the database (`SECRET_FILE`).
  */
 export function readConfig(env: Record<string, string | undefined> = process.env): Config {
   const missing = ['DIDIT_API_KEY', 'DIDIT_FACE_WORKFLOW_ID', 'DIDIT_ID_WORKFLOW_ID', 'DIDIT_STRONG_WORKFLOW_ID'].filter((name) => !env[name])
@@ -159,8 +159,8 @@ export type Verifier = {
   keys: Record<Check, string>
   /** The sponsor key's address, with a gift. */
   sponsor?: string
-  /** Whether this start made the verifier's seed, finding none beside the database. */
-  madeSeed: boolean
+  /** Whether this start made the verifier's secret, finding none beside the database. */
+  madeSecret: boolean
   /**
    * What the sweep does every minute: deletes in Didit the sessions signed an hour ago or more, and
    * those that gave no signature and opened a day ago or more; an hour after its last answered search,
@@ -189,12 +189,12 @@ export async function startVerifier(
   } = {},
 ): Promise<Verifier> {
   mkdirSync(dirname(config.databasePath), { recursive: true })
-  const { seed, made: madeSeed } = loadOrMakeSeed(join(dirname(config.databasePath), SEED_FILE))
-  const verifierKeys = { face: verifierKey(await seed.derive(INFO.face)), id: verifierKey(await seed.derive(INFO.id)), strong: verifierKey(await seed.derive(INFO.strong)) }
+  const { secret, made: madeSecret } = loadOrMakeSecret(join(dirname(config.databasePath), SECRET_FILE))
+  const verifierKeys = { face: verifierKey(await secret.derive(INFO.face)), id: verifierKey(await secret.derive(INFO.id)), strong: verifierKey(await secret.derive(INFO.strong)) }
   const keys = { face: verifierKeys.face.key, id: verifierKeys.id.key, strong: verifierKeys.strong.key }
-  const sponsor = await seed.ed25519(INFO.sponsor)
-  const hashKeys = { vendorData: await seed.derive(INFO.vendorData), salt: await seed.derive(INFO.salt), fingerprint: await seed.derive(INFO.fingerprint) }
-  const paymentKey = await seed.derive(INFO.payment)
+  const sponsor = await secret.ed25519(INFO.sponsor)
+  const hashKeys = { vendorData: await secret.derive(INFO.vendorData), salt: await secret.derive(INFO.salt), fingerprint: await secret.derive(INFO.fingerprint) }
+  const paymentKey = await secret.derive(INFO.payment)
   const baseUrl = config.diditBaseUrl
   const apiKey = config.diditApiKey
   const faceCheck = overrides.faceCheck ?? new DiditClient({ apiKey, baseUrl, workflowId: config.diditFaceWorkflowId })
@@ -301,7 +301,7 @@ export async function startVerifier(
     store,
     keys,
     sponsor: gift ? sponsor.address : undefined,
-    madeSeed,
+    madeSecret,
     sweep: sweepNow,
     async close() {
       clearInterval(sweeper)

@@ -13,7 +13,7 @@
 //            document always gives the same copies, so a document checked again matches itself.
 //
 // Each is one value, scrambled by scrypt (RFC 7914), a scramble made slow on purpose, with the key the
-// verifier's secret derives under `fingerprint` (seed.ts) as its salt: keyed, one-way, and the same
+// verifier's secret derives under `fingerprint` (secret.ts) as its salt: keyed, one-way, and the same
 // details always the same value, so a check finds a match by its own value alone. Nothing else of the
 // ID is kept, and no copy holds a rule of any country: the same for every ID. The copies go five years
 // after Didit first kept their number's face (store.ts, server.ts's `sweep`).

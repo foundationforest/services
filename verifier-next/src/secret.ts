@@ -1,18 +1,14 @@
 // The verifier's secret: 32 random bytes that every key the verifier uses is derived from. The
-// secret itself signs nothing. The code's names for it, `Seed` and the standard's `newSeed`, and the
-// file's name stay as they are.
+// secret itself signs nothing.
 //
-// It is made on the verifier's own machine, the first time the verifier starts without one (the
-// standard's `newSeed`), and kept in one file beside its database (`verifier-seed.json` in
-// DATABASE_PATH's directory), on the same volume. The file is `{"seed":"<64 hex>"}`, readable by the
-// verifier's own user only. Nothing prints or logs it. A copy of the file, locked with a passphrase,
-// is kept away from the volume, so a lost volume does not lose it (README.md, "The image and the
-// commands"); this code does not make it.
+// It is made on the verifier's own machine, the first time the verifier starts without one, and kept
+// in one file beside its database (`verifier-secret.json` in DATABASE_PATH's directory), on the same
+// volume. The file is `{"secret":"<64 hex>"}`, readable by the verifier's own user only. Nothing
+// prints or logs it. A copy of the file, locked with a passphrase, is kept away from the volume, so a
+// lost volume does not lose it (README.md, "The image and the commands"); this code does not make it.
 //
-// What is derived from it, the same every time: HKDF-SHA256 (RFC 5869) with an empty salt, the
-// text's UTF-8 bytes as info, 32 bytes (`derive`). The old standard's `hkdf` did exactly this; the new
-// standard's derives with SHA-512, so the verifier derives its keys itself, and every key it kept from
-// before is the same key, byte for byte (test/seed.test.ts holds them to known values).
+// What is derived from it, the same every time: the standard's recipe, its `hkdf` (HKDF-SHA512, an
+// empty salt, the text's UTF-8 bytes as info), 32 bytes (`derive`).
 //
 //   face-key      the face key: a verifier key (the standard's `verifierKey`) from these 32 bytes,
 //                 which `signPerson` takes, and which signs every face signature: its facts are the
@@ -33,14 +29,14 @@
 // here. Never `face-facts`, `id-facts`, `face`, `id` or `id-fields`, the texts of the running
 // verifier's keys and of the recipes before them. None of these keys holds money.
 
-import { createPrivateKey, createPublicKey, hkdfSync, sign } from 'node:crypto'
+import { createPrivateKey, createPublicKey, randomBytes, sign } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 
-import { newSeed } from '@foundationforest/keys'
+import { hkdf } from '@foundationforest/keys'
 import { base58, hex } from '@scure/base'
 
-/** The seed file's name, in the database's directory. */
-export const SEED_FILE = 'verifier-seed.json'
+/** The secret file's name, in the database's directory. */
+export const SECRET_FILE = 'verifier-secret.json'
 
 /** The texts each key is derived under. */
 export const INFO = {
@@ -51,16 +47,14 @@ export const INFO = {
   vendorData: 'vendor-data',
   salt: 'fact-salt',
   payment: 'payment',
-  // The text of an earlier version's key of the same kind, whose table it dropped: what this one keeps
-  // under it is its own, and none of that version's is left.
   fingerprint: 'fingerprint',
 } as const
 
 /** An Ed25519 key: its address (the public key in base58), and its signature of a message. */
 export type Ed25519Key = { address: string; sign(message: Uint8Array): Uint8Array }
 
-export type Seed = {
-  /** 32 bytes derived from the seed under `info` (`derive`). */
+export type Secret = {
+  /** 32 bytes derived from the secret under `info` (`derive`). */
   derive(info: string): Promise<Uint8Array>
   /** The Ed25519 key whose secret is `derive(info)`. */
   ed25519(info: string): Promise<Ed25519Key>
@@ -77,44 +71,43 @@ export function ed25519(secret: Uint8Array): Ed25519Key {
   return { address: base58.encode(publicKey), sign: (message) => new Uint8Array(sign(null, message, key)) }
 }
 
-/** HKDF-SHA256 of the secret, an empty salt, `info` as its UTF-8 bytes: 32 bytes. */
-export function derive(secret: Uint8Array, info: string): Uint8Array {
-  return new Uint8Array(hkdfSync('sha256', secret, new Uint8Array(0), info, 32))
-}
+/** 32 bytes the standard's recipe derives from the secret under `info`. */
+export const derive = (secret: Uint8Array, info: string): Promise<Uint8Array> => hkdf(secret, info, 32)
 
-/** The seed from its 32 bytes. The bytes stay inside, for deriving. */
-export function seedFrom(bytes: Uint8Array): Seed {
+/** The secret from its 32 bytes. The bytes stay inside, for deriving. */
+export function secretFrom(bytes: Uint8Array): Secret {
   const secret = new Uint8Array(bytes)
   return {
-    derive: async (info) => derive(secret, info),
-    ed25519: async (info) => ed25519(derive(secret, info)),
+    derive: (info) => derive(secret, info),
+    ed25519: async (info) => ed25519(await derive(secret, info)),
   }
 }
 
 /**
- * The seed from its file's text. On anything else it throws a message that quotes none of the
- * text, since the text is the seed and an error message ends up in a log (JSON's own parse errors
+ * The secret from its file's text. On anything else it throws a message that quotes none of the
+ * text, since the text is the secret and an error message ends up in a log (JSON's own parse errors
  * quote the text they fail on).
  */
-export function parseSeed(text: string, source: string): Seed {
+export function parseSecret(text: string, source: string): Secret {
   let value: unknown
   try {
     value = JSON.parse(text)
   } catch {
     value = undefined
   }
-  const seed = (value as { seed?: unknown } | undefined)?.seed
-  const valid = typeof value === 'object' && value !== null && Object.keys(value).join() === 'seed' && typeof seed === 'string' && /^[0-9a-f]{64}$/.test(seed)
-  if (!valid) throw new Error(`${source} is not the verifier's seed: {"seed":"<64 lowercase hex>"}`)
-  return seedFrom(hex.decode(seed as string))
+  const secret = (value as { secret?: unknown } | undefined)?.secret
+  const valid = typeof value === 'object' && value !== null && Object.keys(value).join() === 'secret' && typeof secret === 'string' && /^[0-9a-f]{64}$/.test(secret)
+  if (!valid) throw new Error(`${source} is not the verifier's secret: {"secret":"<64 lowercase hex>"}`)
+  return secretFrom(hex.decode(secret as string))
 }
 
 /**
- * The seed from its file at `path`; with no file there, a new seed made here and written to `path`
- * first, readable by this user only and never over a file that exists. `made` says which.
+ * The secret from its file at `path`; with no file there, a new secret of 32 random bytes made here
+ * and written to `path` first, readable by this user only and never over a file that exists. `made`
+ * says which.
  */
-export function loadOrMakeSeed(path: string): { seed: Seed; made: boolean } {
+export function loadOrMakeSecret(path: string): { secret: Secret; made: boolean } {
   const made = !existsSync(path)
-  if (made) writeFileSync(path, JSON.stringify({ seed: hex.encode(newSeed()) }), { flag: 'wx', mode: 0o600 })
-  return { seed: parseSeed(readFileSync(path, 'utf8'), `the seed file ${path}`), made }
+  if (made) writeFileSync(path, JSON.stringify({ secret: hex.encode(randomBytes(32)) }), { flag: 'wx', mode: 0o600 })
+  return { secret: parseSecret(readFileSync(path, 'utf8'), `the secret file ${path}`), made }
 }

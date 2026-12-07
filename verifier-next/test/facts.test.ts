@@ -16,7 +16,7 @@ import { base64urlnopad, hex } from '@scure/base'
 
 import { DOCUMENT_FIELDS, numberHash } from '../src/didit.ts'
 import { FACE_FACTS, ID_FACTS, PHOTO, faceList, idList, saltsOf } from '../src/facts.ts'
-import { INFO, derive } from '../src/seed.ts'
+import { INFO, derive } from '../src/secret.ts'
 
 const vectors = JSON.parse(readFileSync(new URL('vectors.json', import.meta.url), 'utf8'))
 const secret = hex.decode(vectors.secret)
@@ -32,7 +32,7 @@ test("the vendor_data hash: HMAC-SHA256 of the number's 32 bytes, under the key 
   const v = vectors.vendorData
   // The number at the verifier is the standard's, keys/'s own test vector.
   assert.equal((await verifierNumber(hex.decode(v.seed), v.verifier)).toString(), v.number)
-  const key = derive(secret, INFO.vendorData)
+  const key = await derive(secret, INFO.vendorData)
   assert.equal(INFO.vendorData, 'vendor-data')
   assert.equal(hex.encode(key), v.key)
   const bytes = Buffer.from(BigInt(v.number).toString(16).padStart(64, '0'), 'hex')
@@ -42,12 +42,12 @@ test("the vendor_data hash: HMAC-SHA256 of the number's 32 bytes, under the key 
   // Every session's vendor_data, of any recipe: that hash, 64 hex characters, under Didit's 128.
   assert.match(numberHash(key, BigInt(v.number)), /^[0-9a-f]{64}$/)
   assert.notEqual(numberHash(key, BigInt(v.number) + 1n), v.hash, 'another number, another hash')
-  assert.notEqual(numberHash(derive(secret, 'another'), BigInt(v.number)), v.hash, 'another key, another hash')
+  assert.notEqual(numberHash(await derive(secret, 'another'), BigInt(v.number)), v.hash, 'another key, another hash')
 })
 
-test("the salts: the first 31 bytes of HMAC-SHA256 of the session's id, a 0 byte and the fact's name, under the key derived as fact-salt", () => {
+test("the salts: the first 31 bytes of HMAC-SHA256 of the session's id, a 0 byte and the fact's name, under the key derived as fact-salt", async () => {
   const v = vectors.salts
-  const key = derive(secret, INFO.salt)
+  const key = await derive(secret, INFO.salt)
   assert.equal(INFO.salt, 'fact-salt')
   assert.equal(hex.encode(key), v.key)
   const salts = saltsOf(key, v.sessionId)
@@ -60,9 +60,9 @@ test("the salts: the first 31 bytes of HMAC-SHA256 of the session's id, a 0 byte
   assert.notEqual(salts('modelx'), v.salts.model)
 })
 
-test("the face key's list: the face model's name and the selfie's embedding as base64url text, and its facts the standard's factsNumber", () => {
+test("the face key's list: the face model's name and the selfie's embedding as base64url text, and its facts the standard's factsNumber", async () => {
   const v = vectors.face
-  const salts = saltsOf(derive(secret, INFO.salt), vectors.salts.sessionId)
+  const salts = saltsOf(await derive(secret, INFO.salt), vectors.salts.sessionId)
   const embedding = base64urlnopad.decode(v.embedding)
   assert.equal(embedding.length, 512)
   const byHand = FACE_FACTS.map((name) => ({ name, value: name === 'model' ? v.model : v.embedding, salt: saltByHand(hex.decode(vectors.salts.key), vectors.salts.sessionId, name) }))
@@ -78,8 +78,8 @@ test("the face key's list: the face model's name and the selfie's embedding as b
   assert.equal(checkSignature({ ...signature, factList: v.list.slice(0, 1) }), false, 'a list its facts are not')
 })
 
-test("the ID key's list, the strong key's the same: those two, then every field Didit read on the document, under Didit's names, in the order of the names, then how the identity was confirmed", () => {
-  const salts = saltsOf(derive(secret, INFO.salt), vectors.salts.sessionId)
+test("the ID key's list, the strong key's the same: those two, then every field Didit read on the document, under Didit's names, in the order of the names, then how the identity was confirmed", async () => {
+  const salts = saltsOf(await derive(secret, INFO.salt), vectors.salts.sessionId)
   const embedding = base64urlnopad.decode(vectors.face.embedding)
   for (const v of vectors.id) {
     const fields = v.fields as Record<string, string>
@@ -107,8 +107,8 @@ test("the ID key's list, the strong key's the same: those two, then every field 
   assert.equal(ID_FACTS.indexOf('extra_fields.<its key>'), ID_FACTS.indexOf('expiration_date') + 1)
 })
 
-test('the fields: their order does not matter, a missing one is simply absent, and no more than the list holds', () => {
-  const salts = saltsOf(derive(secret, INFO.salt), vectors.salts.sessionId)
+test('the fields: their order does not matter, a missing one is simply absent, and no more than the list holds', async () => {
+  const salts = saltsOf(await derive(secret, INFO.salt), vectors.salts.sessionId)
   const embedding = base64urlnopad.decode(vectors.face.embedding)
   const { fields } = vectors.id[0] as { fields: Record<string, string> }
   const list = (document: Record<string, string>) => idList('m', embedding, document, PHOTO, salts)

@@ -184,6 +184,8 @@ export class FakeFaceCheck implements FaceCheck {
   /** Each face searched for, by the person its photo shows; with `searchDown`, Didit does not answer a search. */
   readonly searched: string[] = []
   searchDown = false
+  /** How like their own face a person's selfie is found, in percent: SAME unless a test sets it, as for a selfie in bad light. */
+  likeness = SAME
   #gate: Promise<void> | undefined
 
   constructor(application: FakeApplication = new FakeApplication()) {
@@ -272,13 +274,13 @@ export class FakeFaceCheck implements FaceCheck {
 
   /**
    * Every face in the application like the photo's: each session's selfie, of any check, and each
-   * template kept, the same person at SAME percent, anyone else at OTHER.
+   * template kept, the same person at `likeness` percent, anyone else at OTHER.
    */
   async faceSearch(photo: Uint8Array): Promise<FaceMatch[]> {
     if (this.searchDown) throw this.fail
     const who = new TextDecoder().decode(photo)
     this.searched.push(who)
-    const like = (other: string) => (other === who ? SAME : OTHER)
+    const like = (other: string) => (other === who ? this.likeness : OTHER)
     return [
       ...[...this.sessions].filter(([, d]) => d.faceImage).map(([sessionId, d]) => ({ sessionId, source: 'session', vendorData: d.vendorData, similarity: like(personIn(d.faceImage)) })),
       ...this.#application.templates.map((t) => ({ sessionId: '', source: 'retained_template', vendorData: t.vendorData, similarity: like(t.person) })),
@@ -387,8 +389,8 @@ export const checkoutOf = (payment: string) => payment.split('.')[0]!
 /** A fresh verifier secret as its file holds it, and its 32 bytes. */
 export function secretJson(): { json: string; bytes: Uint8Array } {
   const bytes = new Uint8Array(randomBytes(32))
-  // `seed`: the file's one field, as the running verifier's is written (seed.ts).
-  return { json: JSON.stringify({ seed: hex.encode(bytes) }), bytes }
+  // `secret`: the file's one field (secret.ts).
+  return { json: JSON.stringify({ secret: hex.encode(bytes) }), bytes }
 }
 
 /** Every file SQLite may have written next to the database. */

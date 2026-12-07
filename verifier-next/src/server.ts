@@ -76,7 +76,8 @@
 // verifier refuses, with codes of its own:
 //
 //   different_face   N holds a face signature and Didit still holds its face, and Didit's face search
-//                    finds the selfie like no face of N's (`sameFace`)
+//                    finds the selfie like no face of N's, at SAME_FACE or more (`sameFace`): a try
+//                    like any other, which ends a payment only as its last
 //   wrong_country    the document's issuing country is not the one the session was opened for
 //   government_mismatch  on the strong way, the government step is not the country's in ways.json
 //   id_unclear       a document with no birth date, no name, or no document number: it would count
@@ -98,7 +99,7 @@
 // signatures of one of the sessions it opened. Its price is only held until then: taken when that
 // session's ID or strong signature is new, its document not yet signed for N under that key, or it
 // gives a signature N held none of; cancelled when it is not; cancelled too when its check is refused
-// as a person, a document or a face seen before, a face not N's, or a birth date under 18 (KNOWN), when
+// as a person, a document or a face seen before, or a birth date under 18 (KNOWN), when
 // its newest session, its last try, is refused, when the person cancels the check (`POST /id/cancel`),
 // and by the hourly search two days after it was held (`sweepHolds`). A strong session refused uses
 // its try like any other; the next may be on the photo way.
@@ -131,7 +132,7 @@ import { PHOTO, faceList, idList, saltsOf } from './facts.ts'
 import { copyOf, numbersOf, personOf } from './fingerprint.ts'
 import { fromBytes32, numberIn, toBytes32 } from './number.ts'
 import { payPage } from './page.ts'
-import type { Ed25519Key } from './seed.ts'
+import type { Ed25519Key } from './secret.ts'
 import { FACE_TRIES, type IdKey, type KeptSignature, type Store, paymentHash, sessionHash } from './store.ts'
 import { PAYMENT, PaymentUnavailable, type Payments, type Price } from './stripe.ts'
 import { COUNTRY, type Way } from './ways.ts'
@@ -216,7 +217,7 @@ const LOCKED = /^[A-Za-z0-9_-]{80}$/
 
 /**
  * A payment as the verifier answers it: its Checkout Session's id, a dot, and the number it was made
- * for, locked with AES-256-GCM under the payment key (seed.ts), the id bound in, so it opens ID
+ * for, locked with AES-256-GCM under the payment key (secret.ts), the id bound in, so it opens ID
  * sessions for that number only and can be moved to no other. The app holds it, as it holds the
  * number; nothing else keeps the two side by side, and Stripe never sees the number.
  */
@@ -288,7 +289,7 @@ export type VerifierDeps = {
   embedder: Embedder
   /** The three verifier keys: the face key, the ID key and the strong key. */
   verifierKeys: Record<Check, VerifierKey>
-  /** The keys of a number's hash in `vendor_data`, of the facts' salts and of the scrambled copies, derived from the verifier's secret (seed.ts). */
+  /** The keys of a number's hash in `vendor_data`, of the facts' salts and of the scrambled copies, derived from the verifier's secret (secret.ts). */
   hashKeys: { vendorData: Uint8Array; salt: Uint8Array; fingerprint: Uint8Array }
   /** The key a payment's number is locked under (`lockPayment`), derived the same way. */
   paymentKey: Uint8Array
@@ -347,10 +348,11 @@ export const PAYMENT_KEPT_MS = 30 * OPEN_FOR_MS
 /**
  * How like a face of N's, in Didit's percent, a selfie is to count as N's face (`sameFace`). Didit
  * leaves the threshold to its customer: its Face Search documents read 90 and above as a strong
- * likelihood of one person, 70 to 89 as possible, and below 70 as likely two. The verifier refuses
- * only a selfie below 70, likely another person, so a person's own face in other light is not refused.
+ * likelihood of one person, 70 to 89 as possible, and below 70 as likely two. The rule is there to
+ * catch a second person checking on someone's number, so only a strong match passes; a refusal uses
+ * one try and ends no payment, so a person in bad light tries again.
  */
-export const SAME_FACE = 70
+export const SAME_FACE = 90
 
 /**
  * Every minute: each session whose signature was first signed an hour ago or more deleted in Didit,
@@ -501,9 +503,10 @@ const UNFINISHED = new Set<string>([...NOT_A_TRY, 'expired'] satisfies string[])
 
 /**
  * The refusals no other try of the same payment can pass: a person, a document or a face seen under
- * another number, a face not the number's own, and a birth date read that shows under 18.
+ * another number, and a birth date read that shows under 18. Not `different_face`: a selfie in bad
+ * light may pass on the next try.
  */
-const KNOWN = new Set<string>(['known_person', 'known_document', 'known_face', 'different_face', 'too_young'] satisfies Code[])
+const KNOWN = new Set<string>(['known_person', 'known_document', 'known_face', 'too_young'] satisfies Code[])
 
 export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerResponse) => void {
   const { checks, store, embedder } = deps
@@ -835,10 +838,10 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
    * An ID check's signatures for this number, from an ID session Didit approved, opened by the
    * payment sent, which gave no signature yet. The session that signed them, sent again within its
    * hour, gives them again with their lists beside them, using nothing. A refusal that ends the
-   * payment cancels its hold: a person, a document or a face seen before, or a face not the number's
-   * (KNOWN), always; any other refusal of a session that will never pass, only for the payment's
-   * newest session, its last try, so an older one asked about later never cancels a hold whose newest
-   * session may still pass.
+   * payment cancels its hold: a person, a document or a face seen before, or a birth date under 18
+   * (KNOWN), always; any other refusal of a session that will never pass, a face not the number's
+   * among them, only for the payment's newest session, its last try, so an older one asked about
+   * later never cancels a hold whose newest session may still pass.
    */
   async function idSignature(body: Record<string, unknown>): Promise<[number, unknown]> {
     const payments = forSale()
@@ -867,7 +870,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
    *   refused, and a different face passes, a stranger who shares a name and a birth date, and both
    *   are kept;
    * - once its person deleted the face, always;
-   * - with no row for its face, never: its five years are over, and its copy with them.
+   * - with nothing kept for its face, never: its five years are over, and its copy with them.
    * A number that holds an ID or strong signature is never refused by it: another ID of the same
    * person is always fine, as its face matched its document.
    */

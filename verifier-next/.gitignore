@@ -3,7 +3,7 @@ data/
 *.sqlite
 *.sqlite-journal
 # The verifier's secret never enters the repo
-verifier-seed.json
+verifier-secret.json
 
 # The face models and the test portraits (npm run fetch)
 models/

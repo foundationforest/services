@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto'
 
 import { base58 } from '@scure/base'
 
-import type { Ed25519Key } from './seed.ts'
+import type { Ed25519Key } from './secret.ts'
 import { ticket, ticketMessage } from './ticket.ts'
 
 /** Which gift: the face signature's, or an ID check's, either way. */
