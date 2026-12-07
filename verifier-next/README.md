@@ -23,9 +23,9 @@ way, where your government confirms you too. No key of yours, no account.
 | Word | What it is |
 |---|---|
 | verifier key | The key a verifier signs with, published; this verifier has three, one for each check: the face key, the ID key and the strong key |
-| number at a verifier | A number your device makes from your seed and the verifier's name, the same every time ([keys](https://github.com/foundationforest/standard/blob/main/keys/README.md#the-recipe)); "your number" below |
+| number at a verifier | A number your device makes from your seed and the verifier's name, the same every time ([keys](https://github.com/foundationforest/standards/blob/main/keys/README.md#the-recipe)); "your number" below |
 | facts list | The list of what a check saw of you, each fact a name, a value and a salt; its facts are one number made from it, by the standard's recipe: any change to the list changes it |
-| verifier's signature | One signature by a verifier key over the verifier's name, your number and its facts, with the facts list beside it ([the standard's](https://github.com/foundationforest/standard/blob/main/verifiers/README.md#the-verifiers-signature)); "a signature" below |
+| verifier's signature | One signature by a verifier key over the verifier's name, your number and its facts, with the facts list beside it ([the standard's](https://github.com/foundationforest/standards/blob/main/verifiers/README.md#the-verifiers-signature)); "a signature" below |
 | verification proof | What a profile shows: a proof, made on your device, that its seed holds a signature from this verifier key, without the signature, the seed or who you are |
 
 Signing the number and the facts together says the check was for whoever holds the seed behind that
@@ -334,7 +334,7 @@ locked in the payment, on a Checkout Session made with `ui_mode=embedded_page` a
 
 The verifier signs the number and the facts with the standard's `signPerson`, and answers the
 signature in the standard's JSON, with the facts list its facts were made from beside it, under
-`factList` ([the standard's facts list](https://github.com/foundationforest/standard/blob/main/verifiers/README.md#the-facts-list)):
+`factList` ([the standard's facts list](https://github.com/foundationforest/standards/blob/main/verifiers/README.md#the-facts-list)):
 
 ```
 {"key":"<its verifier key>","name":"<its name>","number":"<decimal>","facts":"<decimal>",
@@ -405,7 +405,7 @@ screens](#didit)); and with gifts,
 `"gift":{"face":<n>,"host":"<origin>","id":<n>,"sponsor":"<address>","strong":<n>}`.
 
 - **The name** never changes: everyone's number here is derived from it
-  ([keys](https://github.com/foundationforest/standard/blob/main/keys/README.md#the-recipe)). It is
+  ([keys](https://github.com/foundationforest/standards/blob/main/keys/README.md#the-recipe)). It is
   the running verifier's.
 - **`forSale` and `testPayments`,** each `true` or `false`, say whether the ID check is for sale,
   which it is with `STRIPE_SECRET_KEY`, and whether its payments run on a test key, `sk_test_…` or
@@ -423,7 +423,7 @@ screens](#didit)); and with gifts,
   and the commands](#the-image-and-the-commands)); no variable holds it, and nothing prints or logs
   it.
 - **Derived from its secret** with [the standard's
-  recipe](https://github.com/foundationforest/standard/blob/main/keys/README.md#the-recipe)
+  recipe](https://github.com/foundationforest/standards/blob/main/keys/README.md#the-recipe)
   (HKDF-SHA512, an empty salt, the text as info), 32 bytes each: under `face-key`, the face key;
   `id-key`, the ID key; `strong-key`, the strong key, each a verifier key (the standard's
   `verifierKey`); `sponsor`, the sponsor key, an Ed25519 key that signs the gifts' tickets;

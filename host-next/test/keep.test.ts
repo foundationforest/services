@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { newKey as newConversationKey } from '@foundationforest/keys'
 import { type Entry, type ProfileBody, endKey, entry, fileOf, isDelete, knock, listRequest, profileEntry, readEntry, startItem } from '@foundationforest/hosts'
+import { TestHost } from '@foundationforest/hosts/test-host'
 import { Host } from '../src/host.ts'
 import { Store } from '../src/store.ts'
 import { CREDENTIALS, type S3Stub, s3Stub } from './s3.ts'
@@ -53,10 +54,10 @@ describe('what the host keeps', () => {
       assert.ok(results.every((r) => r.ok), JSON.stringify(results))
       assert.equal((await put(host.url, photo, 'image/png')).status, 200)
       const key = newConversationKey()
-      const start = await startItem(a.writer, key, [a.id, b.id], t + 3)
+      const start = await startItem(a.writer, key, ORIGIN, [a.id, b.id], t + 3)
       conversation = start.fields.address
       assert.ok((await post(host.url, '/v1/items', start.bytes))[0]!.ok)
-      const k = await knock(a.writer, key, ORIGIN, pb, t + 4)
+      const k = await knock(key, ORIGIN, pb)
       assert.ok((await post(host.url, '/v1/knocks', k.bytes))[0]!.ok)
       assert.ok((await post(host.url, '/v1/flags', JSON.stringify([{ to: b.id, knock: k.fields.knock }])))[0]!.ok)
       listed = listRequest(b.writer, Date.now())
@@ -99,7 +100,7 @@ describe('what the host keeps', () => {
         assert.ok(results.every((r) => r.ok), JSON.stringify(results))
         assert.equal((await put(host.url, one, 'image/png')).status, 200)
         assert.equal((await put(host.url, two, 'image/jpeg')).status, 200)
-        const k = await knock(b.writer, newConversationKey(), ORIGIN, (await host.store.profile(a.id))!.entry, t + 2)
+        const k = await knock(newConversationKey(), ORIGIN, host.store.profile(a.id)!.entry)
         assert.ok((await post(host.url, '/v1/knocks', k.bytes))[0]!.ok)
         await host.idle()
         assert.deepEqual(await held(), [sha256Hex(one), sha256Hex(two)].sort())
@@ -131,10 +132,6 @@ describe('what the host keeps', () => {
   }
 
   test('the same entries as the standard’s own test host, after any sequence of writes', async () => {
-    // The standard's test host is no export of its package: loaded from its source, by a path the
-    // type-check does not follow.
-    const testHost = '../../standard-next/hosts/test/host.ts'
-    const { TestHost } = (await import(testHost)) as { TestHost: new (o: { now: () => number; origin: string }) => { accept(bytes: Uint8Array): Promise<Array<{ ok: boolean; error?: string; message?: string }>>; held(folder: string): Entry[]; read(): { entries: Entry[] } } }
     let t = Date.now()
     const now = () => t
     const ours = new Host({ dataDir: scratch(), origin: ORIGIN, now })

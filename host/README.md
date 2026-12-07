@@ -7,7 +7,7 @@ prepaid units of this host's writes; a message is paid from its sender's folder.
 are a gift from the verifier. The Forest Foundation runs this copy, at
 https://host.forest.foundation. Anyone can run another; the main way is this code, or their own that
 passes the standard's host check
-([folders](https://github.com/foundationforest/standard/blob/main/folders/README.md#hosts)). It
+([folders](https://github.com/foundationforest/standards/blob/e61a9ae9e2c2c7032e569514393e8f7e8146daeb/folders/README.md#hosts)). It
 keeps copies: the entries signed for each profile (a locked one as an envelope only the keys it was
 locked to open), its inbox entries, locked too, and the files its current entries name. Anyone can
 copy a folder out; the main way is the person's app reading every entry and file and writing them to

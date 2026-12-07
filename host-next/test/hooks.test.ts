@@ -51,7 +51,7 @@ describe('the hooks', () => {
       // A file a folder's entry names, and a locked one a conversation's message names: the file
       // hook is told which folders and which conversations name it.
       const key = newConversationKey()
-      const start = await startItem(f.writer, key, [f.id], t + 2)
+      const start = await startItem(f.writer, key, host.origin, [f.id], t + 2)
       const locked = await lockFile(crypto.getRandomValues(new Uint8Array(300)), 'image/jpeg')
       const message = await messageItem(f.writer, key, body('look'), t + 3, { files: [locked.file] })
       assert.deepEqual((await post(host.url, '/v1/items', Buffer.concat([start.bytes, message.bytes]), pay)).map((r) => r.number), [1, 2])
@@ -70,7 +70,7 @@ describe('the hooks', () => {
       asks.length = 0
       const again = await messageItem(f.writer, key, body('again'), t + 4)
       await post(host.url, '/v1/items', again.bytes)
-      const k = await knock(f.writer, key, host.origin, p, t + 5)
+      const k = await knock(key, host.origin, p)
       await post(host.url, '/v1/knocks', k.bytes, pay)
       assert.deepEqual(
         asks.map((a) => [a.kind, (a.ask as ItemAsk | KnockAsk).size, a.payment]),

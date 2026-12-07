@@ -1,5 +1,5 @@
 This repo is `services`: the foundation's copy of each service Forest's standard needs
-(github.com/foundationforest/standard, used here at the commit in `STANDARD`, with the markets,
+(github.com/foundationforest/standards, used here at the commit in `STANDARD`, with the markets,
 github.com/foundationforest/markets, at the commit in `MARKETS`), and the end-to-end test that runs
 them together (`e2e/`). Read `README.md` and the README of the directory you work in before any
 task.

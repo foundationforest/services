@@ -268,7 +268,7 @@ so this index cannot add up the reports on all of them itself, and it adds none:
 them. This index publishes the reports list, each address with counted reports with what they
 weigh, and the person's device proves, from the seed, what the list holds on every profile of
 theirs, walking every market label, and shows that total on their People profile: a reports proof
-([the standard's reports proof](https://github.com/foundationforest/standard/blob/main/proofs/README.md#the-reports-proof)).
+([the standard's reports proof](https://github.com/foundationforest/standards/blob/main/proofs/README.md#the-reports-proof)).
 It counts there when it names this index, the signing it was made on is the reports list's newest
 or one signed within 30 days, it walks exactly the labels that signing stood for, and it checks. No
 report counts in People, written by a People profile or about one: a report says what a deal showed,
@@ -281,7 +281,7 @@ people's Judgment, and its connections give no one anything.
 **What a market profile shows.** This index publishes the trust list, each person with numbers and
 their trust, voice and New, and the person's device copies theirs onto a market profile with a trust
 proof, which names neither profile
-([the standard's trust proof](https://github.com/foundationforest/standard/blob/main/proofs/README.md#the-trust-proof)).
+([the standard's trust proof](https://github.com/foundationforest/standards/blob/main/proofs/README.md#the-trust-proof)).
 It counts there when it names this index, copies from the label `people`, the signing it was made
 on is the trust list's newest or one signed within 30 days, and it checks. The market profile shows
 that trust, with New beside it while it says New, and its voice once New is gone. With no counted
@@ -388,7 +388,7 @@ signature stay.
 ### Its two lists
 
 After each pass, the index has its two lists in the standard's shape
-([the lists an index publishes](https://github.com/foundationforest/standard/blob/main/proofs/README.md#the-lists-an-index-publishes),
+([the lists an index publishes](https://github.com/foundationforest/standards/blob/main/proofs/README.md#the-lists-an-index-publishes),
 `src/signed.ts`), each served whole, so a person's app builds the list itself and proves from it on
 the device, and this index never learns which profiles are one person's:
 
@@ -627,7 +627,7 @@ end to end over HTTP, rebuilds and an older file included.
 - **Nothing here links two profiles of one person, but what its lists can show.** Nothing it serves
   ties a profile to a person, and no request asks it for one profile's place in a list; but in a
   small list a trust a person copies, or a reports total, can point at the one leaf it came from
-  ([the standard's proofs](https://github.com/foundationforest/standard/blob/main/proofs/README.md#limits)).
+  ([the standard's proofs](https://github.com/foundationforest/standards/blob/main/proofs/README.md#limits)).
 
 ## Limits
 

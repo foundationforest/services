@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetches foundationforest/standard at the commit in STANDARD into standard/ (not committed), then
+# Fetches foundationforest/standards at the commit in STANDARD into standard/ (not committed), then
 # installs and builds it at its root: the standard is one npm workspace, and `npm run build` there
 # builds each of its packages to its dist/. The circuits' setup files, the proving keys among them,
 # are committed there and pinned by SHA-256, so they come with it and nothing else downloads them.
@@ -30,11 +30,11 @@ pinned() {
   echo "$dir at $commit"
 }
 
-pinned standard "${STANDARD_REPO:-https://github.com/foundationforest/standard}" "$(tr -d '[:space:]' < STANDARD)"
+pinned standard "${STANDARD_REPO:-https://github.com/foundationforest/standards}" "$(tr -d '[:space:]' < STANDARD)"
 (cd standard && npm ci --no-audit --no-fund && npm run build)
 
 if [ -f STANDARD_NEXT ]; then
-  pinned standard-next "${STANDARD_REPO:-https://github.com/foundationforest/standard}" "$(tr -d '[:space:]' < STANDARD_NEXT)"
+  pinned standard-next "${STANDARD_REPO:-https://github.com/foundationforest/standards}" "$(tr -d '[:space:]' < STANDARD_NEXT)"
   (cd standard-next && npm ci --no-audit --no-fund && npm run build)
 fi
 

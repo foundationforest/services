@@ -1,12 +1,14 @@
-// The host: the eleven requests of the standard's host API (standard-next/hosts/README.md, Hosts),
-// each checked in the order the standard gives and by its hosts library, and nothing more. Its own
-// part is what it keeps (store.ts, files.ts) and what it chooses (choices.ts). The steps follow the
-// standard's own test host (standard-next/hosts/test/host.ts) one for one, so a reader can hold the
-// two side by side; where this host differs, a comment says why.
+// The host: the eleven requests of the standard's host API (the standard's hosts/README.md, Hosts),
+// each checked in the order the standard gives and by its hosts library, and nothing more: an entry,
+// a knock, and a list or remove request by the library's own intake checks, the ones its test host
+// (@foundationforest/hosts/test-host) runs. Its own part is what it keeps (store.ts, files.ts) and
+// what it chooses (choices.ts): its sizes, before those checks, and its hooks, after them. The steps
+// follow the test host one for one, so a reader can hold the two side by side; where this host
+// differs, a comment says why.
 //
 // Every write of entries, items, knocks or flags is one transaction, synchronous from its first check
 // to its commit: a later entry in a request sees an earlier one's profile entry, and a hook that
-// charges (task 2) charges in the same commit that stores.
+// charges does it in the same commit that stores.
 
 import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
@@ -14,44 +16,33 @@ import { type IncomingMessage, type Server, type ServerResponse, createServer } 
 import type { AddressInfo } from 'node:net'
 import { pipeline } from 'node:stream/promises'
 import { join } from 'node:path'
-import { check } from '@foundationforest/keys'
 import {
+  type Answer,
   type Entry,
+  type Here,
   HostError,
   type Item,
-  type Knock,
-  type KnocksRequestFields,
-  MAX_FUTURE_MS,
   PATH,
   PROFILE_PATH,
-  REQUEST_WINDOW_MS,
+  type Result,
+  blocks,
   canonical,
+  checkEntryIn,
   checkFlag,
-  checkProfileSignature,
-  checkSignedBy,
-  checkUpdate,
-  hostsOf,
+  checkKnockIn,
+  checkKnocksRequest,
   isDelete,
   isMediaType,
-  isNewer,
-  keysOf,
-  knockOf,
   normalizeOrigin,
   readEntry,
   readItem,
-  readKnock,
-  readKnocksRequest,
+  refusal,
   splitEntries,
-  startOf,
+  splitUnits,
 } from '@foundationforest/hosts'
 import { CHOICES, type Choices, FREE, type Hooks } from './choices.ts'
 import { type Files, type FilesAt, filesAt } from './files.ts'
-import { blocks, bytesOf, concat, splitUnits, u32, utf8 } from './standard.ts'
 import { type HeldProfile, type PageLimits, Store } from './store.ts'
-
-/** One result of a write: an entry's, an item's, a knock's, a flag's, or a file's. */
-export type Answer = { id?: string; number?: number; ok: boolean; error?: string; message?: string }
-type Result = Answer & { i: number }
 
 export type HostOptions = {
   /** Where the database lives, and the files when they are on disk. */
@@ -72,7 +63,6 @@ const SWEEP_MS = 60_000
 /** What GET / answers: what this is, true of any copy, whoever runs it. */
 const ABOUT = "A Forest host: it keeps each profile's folder, its files and the conversations at it, and answers the host API at /v1/. Its code: https://github.com/foundationforest/services/tree/main/host-next\n"
 
-const refusal = (err: unknown, id?: string): Answer => ({ ...(id && { id }), ok: false, error: err instanceof HostError ? err.code : 'invalid', message: (err as Error).message })
 const sha256Hex = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
 export class Host {
@@ -107,6 +97,25 @@ export class Host {
     return { count: this.choices.pageCount, bytes: this.choices.pageBytes }
   }
 
+  /**
+   * This host as the standard's intake checks ask it: its clock, its origin, and lookups into what it
+   * holds. A request of entries gives its own `profile` lookup, the profile entries it has read.
+   */
+  private here(now: number, profile = (folder: string) => this.store.profile(folder)?.entry): Here {
+    return {
+      now,
+      origin: this.origin,
+      profile,
+      holdsEntry: (id) => this.store.hasEntry(id),
+      entryAt: (folder, path) => {
+        const bytes = this.store.atPath(folder, path)
+        return bytes && readEntry(bytes)
+      },
+      holdsKnock: (folder, knock) => this.store.hasKnock(folder, knock),
+      closed: (folder, knock) => this.store.isClosed(folder, knock),
+    }
+  }
+
   // ------------------------------------------------------------------------------------------
   // Entries: Taking an entry in, in the host API's order.
 
@@ -114,13 +123,20 @@ export class Host {
   accept(bytes: Uint8Array, payment?: string): Result[] {
     const units = splitEntries(bytes)
     if (units.length > this.choices.maxBatch) return [{ i: 0, ok: false, error: 'batch', message: `at most ${this.choices.maxBatch} entries a request` }]
-    const now = this.now()
-    // The profile entries this request reads, each read once, and replaced as it takes a newer one.
+    // The profile entries this request reads, each read once, and replaced as it takes a newer one:
+    // the size step's, and the intake checks' `profile` lookup.
     const profiles = new Map<string, HeldProfile | undefined>()
-    return this.store.tx(() => units.map((one, i) => ({ i, ...this.acceptOne(one, now, profiles, payment) })))
+    const here = this.here(this.now(), (folder) => this.heldProfile(profiles, folder)?.entry)
+    return this.store.tx(() => units.map((one, i) => ({ i, ...this.acceptOne(one, here, profiles, payment) })))
   }
 
-  private acceptOne(bytes: Uint8Array, now: number, profiles: Map<string, HeldProfile | undefined>, payment?: string): Answer {
+  /** A folder's profile entry here, with its size, as the request has read it. */
+  private heldProfile(profiles: Map<string, HeldProfile | undefined>, folder: string): HeldProfile | undefined {
+    if (!profiles.has(folder)) profiles.set(folder, this.store.profile(folder))
+    return profiles.get(folder)
+  }
+
+  private acceptOne(bytes: Uint8Array, here: Here, profiles: Map<string, HeldProfile | undefined>, payment?: string): Answer {
     const size = bytes.length
     let e: Entry
     try {
@@ -129,44 +145,27 @@ export class Host {
       return size > this.choices.maxEntry ? this.tooLarge() : refusal(err)
     }
     const { folder, path } = e.fields
-    if (!profiles.has(folder)) profiles.set(folder, this.store.profile(folder))
-    const profile = profiles.get(folder)
+    const profile = this.heldProfile(profiles, folder)
     // Step 4's MUST NOT: a profile entry for a folder held here, no larger than the one held, is
     // never refused by this host's choice, its size included. Only such an entry gets past a size
     // the host would refuse, and only such an entry is never put to the hook.
     const owed = path === PROFILE_PATH && profile !== undefined && size <= profile.size
     if (size > this.choices.maxEntry && !owed) return { id: e.id, ...this.tooLarge() }
-    const refuse = (error: string, message: string): Answer => ({ id: e.id, ok: false, error, message })
-    if (e.fields.time > now + MAX_FUTURE_MS) return refuse('future', 'dated more than ten minutes ahead')
-    if (this.store.hasEntry(e.id)) return { id: e.id, ok: true, message: 'already here' }
+    const checked = checkEntryIn(e, here)
+    if (checked) return checked
     if (path === PROFILE_PATH) {
-      if (!checkProfileSignature(e)) return refuse('signature', 'the main key it names did not sign it')
-      if (profile) {
-        if (!isNewer(e, profile.entry)) return refuse('older', 'a newer profile entry is already here')
-        try {
-          checkUpdate(profile.entry, e)
-        } catch (err) {
-          return refusal(err, e.id)
-        }
-      }
       if (!owed) {
         const take = this.hooks.entry({ entry: e, size, ...(profile && { replaces: profile.size }), joining: !profile || isDelete(profile.entry) }, payment)
-        if (!take.take) return refuse('refused', take.reason)
+        if (!take.take) return { id: e.id, ok: false, error: 'refused', message: take.reason }
       }
       this.store.takeEntry(e)
       profiles.set(folder, { entry: e, size })
       return { id: e.id, ok: true }
     }
-    const body = profile?.entry.fields.body
-    if (!profile || !hostsOf(body).includes(this.origin)) return refuse('elsewhere', profile ? "the folder's profile entry here does not name this host" : 'no profile entry for this folder here')
-    const key = keysOf(body).find((k) => k.id === e.fields.key && k.rights.includes('write'))
-    if (!key || key.end !== undefined) return refuse('unlisted', 'the profile entry here lists no such key with write, not ended')
-    if (!checkSignedBy(e, bytesOf(key.signing)!)) return refuse('signature', 'the key it names did not sign it')
-    if (e.fields.time < startOf(body)) return refuse('older', 'dated before the folder started again')
-    const heldBytes = this.store.atPath(folder, path)
-    if (heldBytes && !isNewer(e, readEntry(heldBytes))) return refuse('older', 'a newer version is already here')
-    const take = this.hooks.entry({ entry: e, size, ...(heldBytes && { replaces: heldBytes.length }), joining: false }, payment)
-    if (!take.take) return refuse('refused', take.reason)
+    // The size of the entry it replaces at its path, if any, for the hook.
+    const replaces = this.store.atPath(folder, path)?.length
+    const take = this.hooks.entry({ entry: e, size, ...(replaces !== undefined && { replaces }), joining: false }, payment)
+    if (!take.take) return { id: e.id, ok: false, error: 'refused', message: take.reason }
     this.store.takeEntry(e)
     return { id: e.id, ok: true }
   }
@@ -310,29 +309,17 @@ export class Host {
   leaveKnocks(bytes: Uint8Array, payment?: string): Result[] {
     const units = splitUnits(bytes, 2)
     if (units.length > this.choices.maxBatch) return [{ i: 0, ok: false, error: 'batch', message: `at most ${this.choices.maxBatch} knocks a request` }]
-    const now = this.now()
-    return this.store.tx(() => units.map((one, i) => ({ i, ...this.leaveKnock(one, now, payment) })))
+    const here = this.here(this.now())
+    return this.store.tx(() => units.map((one, i) => ({ i, ...this.leaveKnock(one, here, payment) })))
   }
 
-  private leaveKnock(bytes: Uint8Array, now: number, payment?: string): Answer {
+  private leaveKnock(bytes: Uint8Array, here: Here, payment?: string): Answer {
     if (bytes.length > this.choices.maxKnock) return { ok: false, error: 'size', message: `larger than the ${this.choices.maxKnock} bytes this host takes` }
-    let k: Knock
-    try {
-      k = readKnock(bytes)
-    } catch (err) {
-      return refusal(err)
-    }
-    const { to, knock: id, count } = k.fields
-    const profile = this.store.profile(to)?.entry
-    if (!profile || !hostsOf(profile.fields.body).includes(this.origin)) return { ok: false, error: 'elsewhere', message: profile ? "the folder's profile entry here does not name this host" : 'no profile entry for this folder here' }
-    const listed = knockOf(profile.fields.body)
-    if (listed?.key === undefined) return { ok: false, error: 'closed', message: 'the folder takes no knocks: its profile entry lists no knock key' }
-    if (this.store.isClosed(to, id)) return { ok: false, error: 'closed', message: 'this knock id was removed here' }
-    if (this.store.hasKnock(to, id)) return { ok: true, message: 'already here' }
-    if (count !== listed.count) return { ok: false, error: 'count', message: `the profile entry here lists knock key ${listed.count}` }
+    const k = checkKnockIn(bytes, here)
+    if ('ok' in k) return k
     const take = this.hooks.knock({ knock: k, size: bytes.length }, payment)
     if (!take.take) return { ok: false, error: 'refused', message: take.reason }
-    this.store.addKnock(k, now)
+    this.store.addKnock(k, here.now)
     return { ok: true }
   }
 
@@ -358,28 +345,8 @@ export class Host {
    * A signed list or remove request, checked in the host API's order: its fields, then its time,
    * then the folder's profile entry here, the key it lists, and the signature. The request, or why not.
    */
-  knocksRequest(bytes: Uint8Array, request: 'list' | 'remove'): { value: KnocksRequestFields } | Answer {
-    let r: ReturnType<typeof readKnocksRequest>
-    try {
-      r = readKnocksRequest(bytes)
-    } catch (err) {
-      return refusal(err)
-    }
-    const { value } = r
-    if (value.request !== request) return { ok: false, error: 'shape', message: `this takes a ${request} request` }
-    if (Math.abs(value.time - this.now()) > REQUEST_WINDOW_MS) return { ok: false, error: 'time', message: 'dated more than ten minutes from this host’s clock' }
-    const profile = this.store.profile(value.folder)?.entry
-    if (!profile) return { ok: false, error: 'elsewhere', message: 'no profile entry for this folder here' }
-    const key = keysOf(profile.fields.body).find((k) => k.id === value.key && k.rights.includes('read-conversations'))
-    if (!key || key.end !== undefined) return { ok: false, error: 'unlisted', message: 'the profile entry here lists no such key with read-conversations, not ended' }
-    let signed = false
-    try {
-      signed = check(bytesOf(key.signing)!, r.signed, r.signature)
-    } catch {
-      // Not a full signature.
-    }
-    if (!signed) return { ok: false, error: 'signature', message: 'the key it names did not sign it' }
-    return r
+  knocksRequest(bytes: Uint8Array, request: 'list' | 'remove') {
+    return checkKnocksRequest(bytes, request, this.here(this.now()))
   }
 
   // ------------------------------------------------------------------------------------------
@@ -468,15 +435,15 @@ export class Host {
         const asked = readConversationAsk(new TextDecoder().decode(body))
         if (!asked) return void res.writeHead(400, CORS).end()
         const page = this.store.items(asked.address, asked.after, this.limits)
-        return sendPage(res, page.cursor, page.items.map((h) => concat(hostBlock({ number: h.number, time: h.time }), h.bytes)))
+        return sendPage(res, page.cursor, page.items.map((h) => Buffer.concat([hostBlock({ number: h.number, time: h.time }), h.bytes])))
       }
       case '/v1/knocks/list': {
         const r = this.knocksRequest(body, 'list')
         if (!('value' in r)) return sendJson(res, 400, r)
         const page = this.store.knocks(r.value.folder, after, this.limits)
-        // A knock taken after the cursor whole; one only flagged after it, its flag alone.
+        // A knock taken after the cursor whole; one only flagged after it, its flag and two empty blocks.
         const one = (h: (typeof page.knocks)[number]) =>
-          h.taken > after ? concat(hostBlock({ time: h.time, ...(h.flag !== null && { flag: h.flag }) }), h.bytes) : concat(hostBlock({ knock: h.knock, flag: h.flag! }), u32(0), u32(0))
+          h.taken > after ? Buffer.concat([hostBlock({ time: h.time, ...(h.flag !== null && { flag: h.flag }) }), h.bytes]) : hostBlock({ knock: h.knock, flag: h.flag! }, EMPTY, EMPTY)
         return sendPage(res, page.cursor, page.knocks.map(one))
       }
       case '/v1/knocks/remove': {
@@ -568,9 +535,11 @@ function readConversationAsk(body: string): { address: string; after: number } |
   return { address, after: after as number }
 }
 
-/** The first block of an item or a knock on a page: the host's own text. */
-function hostBlock(value: { [key: string]: number | string }): Uint8Array {
-  return blocks(utf8(canonical(value)))
+const EMPTY = new Uint8Array(0)
+
+/** The first block of an item or a knock on a page, the host's own text, and any blocks after it. */
+function hostBlock(value: { [key: string]: number | string }, ...rest: Uint8Array[]): Uint8Array {
+  return blocks(Buffer.from(canonical(value)), ...rest)
 }
 
 function sendPage(res: ServerResponse, cursor: number, parts: Uint8Array[]) {
