@@ -56,7 +56,7 @@ const PEOPLE = 'people'
 const SWITCHES = ['read-inbox', 'read', 'write', 'message']
 const TOOL_NAMES = ['delete_entry', 'list_markets', 'list_my_profiles', 'post_listing', 'read_messages', 'search', 'send_message', 'write_review']
 /** The standard's word on entries, where a null body deletes a path: the one address a description names, delete_entry's. */
-const ENTRIES = 'https://github.com/foundationforest/standard/blob/main/folders/README.md#entries'
+const ENTRIES = 'https://github.com/foundationforest/standards/blob/e61a9ae9e2c2c7032e569514393e8f7e8146daeb/folders/README.md#entries'
 const PHOTO = { sha256: '04ea806c667cd600b86061122fb9a7192c76405d58e14d63d29c51825dc7ec86', type: 'image/jpeg', size: 48213 }
 
 /** A message from the stranger to the person's tutor, signed by `key` when given, else its main key; its body as given, and the locked files it carries beside it. */

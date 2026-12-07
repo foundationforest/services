@@ -4,7 +4,7 @@ The host on the new standard: it keeps your profiles' folders, the files their e
 the conversations and knocks left at it, and serves them to anyone. The Forest Foundation builds it
 here, beside the host it runs ([host/](../host/README.md)), whose place it takes at the switch; this
 copy is not deployed. Anyone can run a host; the main way is this code, or their own that passes the
-standard's host check ([hosts](https://github.com/foundationforest/standard/blob/main/hosts/README.md#hosts)).
+standard's host check ([hosts](https://github.com/foundationforest/standards/blob/main/hosts/README.md#hosts)).
 It keeps, as they came, each folder's entries that count, the files they and the conversations'
 items name, every conversation's items and each folder's knocks, for as long as it runs, and
 nothing else. Everything here is free. No key of yours, no account.
@@ -22,9 +22,11 @@ nothing else. Everything here is free. No key of yours, no account.
 | flag | Raised on a knock by anyone who knows its id: the knock moves to the end of the folder's list |
 
 **Every check is the standard's.** Each request is checked in the order the standard's host API
-gives, by its hosts library (`@foundationforest/hosts`), one step for one as the standard's own test
-host does: `src/host.ts` reads beside `standard-next/hosts/test/host.ts`. What this host adds is
-what it keeps (`src/store.ts`, `src/files.ts`) and what it chooses (`src/choices.ts`).
+gives, by its hosts library (`@foundationforest/hosts`): an entry, a knock, and a list or remove
+request by the library's own intake checks, the ones its test host
+(`@foundationforest/hosts/test-host`) runs, so `src/host.ts` reads beside it one step for one. What
+this host adds is what it keeps (`src/store.ts`, `src/files.ts`) and what it chooses
+(`src/choices.ts`): its sizes, before those checks, and its hooks, after them.
 
 **What counts, and what goes.** Taking an entry drops, in the same transaction, what no longer
 counts, by the standard's Which entry counts:
@@ -169,10 +171,9 @@ PUBLIC_ORIGIN=http://127.0.0.1:8080 npm start
 taskset -c 0 npm run bench        # on one core
 ```
 
-It uses `@foundationforest/hosts` and `/keys` through `file:` links into `standard-next/`, and takes
-the standard's framing, which the package does not export, from its build there (`src/standard.ts`).
-Moving `STANDARD_NEXT` can change their dependencies, so `npm install` here writes the lockfile
-again. By hand, what it keeps goes in `data/`, which `.gitignore` covers.
+It uses `@foundationforest/hosts` and `/keys` through `file:` links into `standard-next/`, and only
+what they export. Moving `STANDARD_NEXT` can change their dependencies, so `npm install` here writes
+the lockfile again. By hand, what it keeps goes in `data/`, which `.gitignore` covers.
 
 `npm run bench`, on one core of a 4-core Intel Xeon at 2.30 GHz, Node 22.23, over loopback with
 everything signed before the clock starts:

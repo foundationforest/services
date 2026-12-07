@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { checkHost } from '../../standard-next/hosts/dist/check.js'
+import { checkHost } from '@foundationforest/hosts/check'
 import { CREDENTIALS, s3Stub } from './s3.ts'
 import { startHost } from './world.ts'
 

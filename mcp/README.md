@@ -23,7 +23,7 @@ AI app ── MCP, over HTTPS ──▶ MCP server ──▶ the index: its guid
 It reaches those three places, and the AI app's client document, fetched at login, and nothing more.
 It signs with the access keys and reads what they open using the standard's `@foundationforest/keys`
 and `@foundationforest/folders`, unchanged
-([access keys](https://github.com/foundationforest/standard/blob/main/folders/README.md#access-keys)).
+([access keys](https://github.com/foundationforest/standards/blob/e61a9ae9e2c2c7032e569514393e8f7e8146daeb/folders/README.md#access-keys)).
 During a call it sees the connection, the access key and address of each profile it acts in, and
 what it reads and writes there. The AI sees none of them: it names a profile by its label ("write
 this offer as tutoring/tutor").
@@ -79,7 +79,7 @@ profiles".
   directory asks. Where a value comes from ("as `list_my_profiles(label)` gives it") is part of what
   a parameter is. How to write a place, a price, a date and spots is in `post_listing`'s. None names
   an address but `delete_entry`'s, which links
-  [the standard's entries](https://github.com/foundationforest/standard/blob/main/folders/README.md#entries),
+  [the standard's entries](https://github.com/foundationforest/standards/blob/e61a9ae9e2c2c7032e569514393e8f7e8146daeb/folders/README.md#entries),
   where a null body deletes a path: its `path` is an entry in the person's own profile, not an API
   endpoint.
 - **An index's answers pass through as the index gave them,** so any index can take what it likes,

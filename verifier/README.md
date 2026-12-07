@@ -20,7 +20,7 @@ and $2 for each you add, taken only if it gives you a new stamp. No key of yours
 
 | Word | What it is |
 |---|---|
-| stamp | One signature over the verifier's name, your stamp number and its facts ([the standard's](https://github.com/foundationforest/standard/blob/main/proofs/README.md#the-stamp-and-the-verification)) |
+| stamp | One signature over the verifier's name, your stamp number and its facts ([the standard's](https://github.com/foundationforest/standards/blob/main/proofs/README.md#the-stamp-and-the-verification)) |
 | stamp number | A number your device makes from your seed and the verifier's name, the same every time |
 | facts | One number made from the list of what the check saw of you, by the standard's recipe: any change to the list changes it |
 | verification | What a profile shows: a proof, made on your device, that its seed holds a stamp from this verifier, without the stamp, the seed or who you are |
@@ -239,7 +239,7 @@ number locked in the payment, on a Checkout Session made with `ui_mode=embedded_
 
 The verifier signs `{stampNumber, facts, verifierName}` with the standard's `signStamp`, and answers
 it in the standard's JSON form, with the list its facts were made from beside it, under `factList`
-([the standard's facts as a list](https://github.com/foundationforest/standard/blob/main/proofs/README.md#the-stamp-and-the-verification)):
+([the standard's facts as a list](https://github.com/foundationforest/standards/blob/main/proofs/README.md#the-stamp-and-the-verification)):
 
 ```
 {"stampNumber":"<decimal>","facts":"<decimal>","verifier":"<its key>","verifierName":"<its name>",
@@ -304,7 +304,7 @@ app shows before the ID check; `agree`, the one line an app has the person tick 
 `"gift":{"face":<n>,"host":"<origin>","id":<n>,"sponsor":"<address>"}`.
 
 - **The name** never changes: everyone's stamp number here is derived from it
-  ([keys](https://github.com/foundationforest/standard/blob/main/keys/README.md#the-recipe)).
+  ([keys](https://github.com/foundationforest/standards/blob/main/keys/README.md#the-recipe)).
 - **`forSale` and `testPayments`,** each `true` or `false`, say whether the ID check is for sale,
   which it is with `STRIPE_SECRET_KEY`, and whether its payments run on a test key, `sk_test_…` or
   `rk_test_…`, which charges nobody ([Stripe](#stripe)), so an app shows both before anyone taps.
