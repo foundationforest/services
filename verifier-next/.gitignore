@@ -1,0 +1,10 @@
+# The file and the secret beside it (DATABASE_PATH defaults to ./data/verifier.sqlite; the sandbox's is ./data/sandbox/)
+data/
+*.sqlite
+*.sqlite-journal
+# The verifier's secret never enters the repo
+verifier-secret.json
+
+# The face models and the test portraits (npm run fetch)
+models/
+test/faces/
