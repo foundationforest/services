@@ -1,5 +1,7 @@
-# The standard at the commit in STANDARD, and the markets at the commit in MARKETS, fetched by standard.sh
+# The standard at the commits in STANDARD and STANDARD_NEXT, and the markets at the commit in MARKETS,
+# fetched by standard.sh
 /standard/
+/standard-next/
 /markets/
 
 node_modules/

@@ -1,0 +1,359 @@
+// What the host keeps, in one SQLite file (node:sqlite), DATA_DIR/host.sqlite:
+//
+//   entries    every entry that counts, one a path in each folder, as it came on the wire, numbered
+//              in the order taken (`seq`, the cursor: AUTOINCREMENT, so a number is never used twice)
+//   items      every item, numbered in its conversation 1, 2, 3, with the host's time, as it came
+//   names      each file a held entry or item names: its hash, type and size, and which one names it
+//   files      the bytes held, by hash, with the type they came in with; the bytes are on the disk
+//              or in the bucket (files.ts)
+//   pending    bytes being written, so a stop halfway deletes them at the next start
+//   doomed     bytes no entry or item names any more, until they are deleted from the disk or bucket
+//   knocks     each knock held for a folder, its place in the folder's list (`seq`, moved by a flag),
+//              when it came, when its flag last rose
+//   closed     each knock id removed for a folder: no knock or flag with it is taken again
+//   counters   the knocks' own sequence
+//
+// It keeps only what counts. Taking an entry drops, in the same transaction, what the standard says
+// no longer counts (hosts/README.md, Taking an entry in, and Which entry counts): the entry it
+// replaces; on a delete at `profile`, every other entry of the folder and its knocks; on a profile
+// entry, every entry dated before its `start`, by a key it no longer lists with `write`, or by an
+// ended key dated after its end. The standard's viewFolder says the same, but checks every
+// signature again each time it sees an entry it did not make itself, about 9 ms each; every entry
+// here was checked as it came in, so these few statements apply its rules to what is held instead
+// (test/keep.test.ts holds them to the standard's own test host). A file no held entry or item names
+// leaves `files` in the same transaction, and its bytes are deleted after it (host.ts, the sweep).
+//
+// A copy of the volume taken at any moment opens: the rollback journal (`journal_mode = DELETE`)
+// with `synchronous = FULL`, so a copy taken mid-write holds the journal that rolls it back. What is
+// dropped is gone from the file, not just hidden: `secure_delete` overwrites it, and the journal,
+// which holds old pages only while a write runs, is deleted after each one. Bytes are written to
+// the disk or bucket before `files` names them, and `files` forgets them before they are deleted.
+
+import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite'
+import { type Entry, type Item, type Knock, PROFILE_PATH, isDelete, keysOf, readEntry, startOf } from '@foundationforest/hosts'
+
+/** Marks the file as this host's: a file in any other layout, today's host's among them, is refused. */
+const APPLICATION_ID = 0x466f7265
+const VERSION = 1
+
+const LAYOUT = `
+  CREATE TABLE entries (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    folder TEXT NOT NULL,
+    path TEXT NOT NULL,
+    time INTEGER NOT NULL,
+    key TEXT,
+    bytes BLOB NOT NULL,
+    UNIQUE (folder, path)
+  );
+  CREATE INDEX entries_by_folder ON entries (folder, seq);
+  CREATE INDEX entries_by_key ON entries (folder, key, time);
+  CREATE TABLE items (
+    id INTEGER PRIMARY KEY,
+    address TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    time INTEGER NOT NULL,
+    hash TEXT NOT NULL UNIQUE,
+    bytes BLOB NOT NULL,
+    UNIQUE (address, number)
+  );
+  CREATE TABLE names (
+    sha256 TEXT NOT NULL,
+    type TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    entry INTEGER REFERENCES entries (seq) ON DELETE CASCADE,
+    item INTEGER REFERENCES items (id)
+  );
+  CREATE INDEX names_by_sha256 ON names (sha256);
+  CREATE INDEX names_by_entry ON names (entry);
+  -- The hashes whose names went in this transaction: each is checked, then cleared, before it ends.
+  CREATE TABLE unnamed (sha256 TEXT PRIMARY KEY) WITHOUT ROWID;
+  CREATE TRIGGER names_gone AFTER DELETE ON names BEGIN INSERT OR IGNORE INTO unnamed VALUES (OLD.sha256); END;
+  CREATE TABLE files (sha256 TEXT PRIMARY KEY, type TEXT NOT NULL, size INTEGER NOT NULL) WITHOUT ROWID;
+  CREATE TABLE pending (sha256 TEXT PRIMARY KEY) WITHOUT ROWID;
+  CREATE TABLE doomed (sha256 TEXT PRIMARY KEY) WITHOUT ROWID;
+  CREATE TABLE knocks (
+    folder TEXT NOT NULL,
+    knock TEXT NOT NULL,
+    time INTEGER NOT NULL,
+    taken INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    flag INTEGER,
+    bytes BLOB NOT NULL,
+    PRIMARY KEY (folder, knock)
+  ) WITHOUT ROWID;
+  CREATE INDEX knocks_by_seq ON knocks (folder, seq);
+  CREATE TABLE closed (folder TEXT NOT NULL, knock TEXT NOT NULL, PRIMARY KEY (folder, knock)) WITHOUT ROWID;
+  CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
+  INSERT INTO counters VALUES ('knocks', 0);
+  PRAGMA application_id = ${APPLICATION_ID};
+  PRAGMA user_version = ${VERSION};
+`
+
+/** How large a page may grow: at most `count` entries, items or knocks and `bytes` bytes, though always one while there is one. */
+export type PageLimits = { count: number; bytes: number }
+/** A page of entries: each as it came, and the cursor, the last number on it, or the one asked with. */
+export type EntryPage = { entries: Uint8Array[]; cursor: number }
+export type HeldItem = { number: number; time: number; bytes: Uint8Array }
+export type HeldKnock = { knock: string; time: number; taken: number; seq: number; flag: number | null; bytes: Uint8Array }
+/** The profile entry a folder holds here, read back, and its size on the wire. */
+export type HeldProfile = { entry: Entry; size: number }
+
+/** What a query gives back, by column. */
+type Got = Record<string, SQLInputValue>
+
+export class Store {
+  readonly db: DatabaseSync
+  private readonly statements = new Map<string, StatementSync>()
+  private depth = 0
+
+  constructor(file: string) {
+    this.db = new DatabaseSync(file)
+    // Per connection: these last only as long as it does.
+    this.db.exec('PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON;')
+    const id = (this.db.prepare('PRAGMA application_id').get() as Got).application_id
+    const version = (this.db.prepare('PRAGMA user_version').get() as Got).user_version
+    if (id === 0 && version === 0 && !this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table'").get()) this.db.exec(`BEGIN; ${LAYOUT} COMMIT;`)
+    else if (id !== APPLICATION_ID || version !== VERSION) {
+      this.db.close()
+      throw new Error(`${file} is not this host's database: another layout, refused and left as it is`)
+    }
+  }
+
+  private q(sql: string): StatementSync {
+    let statement = this.statements.get(sql)
+    if (!statement) this.statements.set(sql, (statement = this.db.prepare(sql)))
+    return statement
+  }
+
+  /** Run in one transaction, all or nothing; inside another, as part of it. */
+  tx<T>(run: () => T): T {
+    if (this.depth > 0) return run()
+    this.db.exec('BEGIN IMMEDIATE')
+    this.depth++
+    try {
+      const out = run()
+      this.db.exec('COMMIT')
+      return out
+    } catch (err) {
+      this.db.exec('ROLLBACK')
+      throw err
+    } finally {
+      this.depth--
+    }
+  }
+
+  close(): void {
+    this.statements.clear()
+    this.db.close()
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Entries
+
+  hasEntry(id: string): boolean {
+    return this.q('SELECT 1 FROM entries WHERE id = ?').get(id) !== undefined
+  }
+
+  /** The folder's profile entry here, read back from its bytes: what every other request is checked against. */
+  profile(folder: string): HeldProfile | undefined {
+    const found = this.q("SELECT bytes FROM entries WHERE folder = ? AND path = 'profile'").get(folder) as Got | undefined
+    if (!found) return undefined
+    const bytes = found.bytes as Uint8Array
+    return { entry: readEntry(bytes), size: bytes.length }
+  }
+
+  /** The entry held at a path, as it came. */
+  atPath(folder: string, path: string): Uint8Array | undefined {
+    return (this.q('SELECT bytes FROM entries WHERE folder = ? AND path = ?').get(folder, path) as Got | undefined)?.bytes as Uint8Array | undefined
+  }
+
+  /**
+   * Store an entry the host takes, in place of what it replaces, then drop what no longer counts.
+   * Inside the caller's transaction.
+   */
+  takeEntry(e: Entry): void {
+    const { folder, path, time, key } = e.fields
+    if (path === PROFILE_PATH && isDelete(e)) {
+      this.q('DELETE FROM entries WHERE folder = ?').run(folder)
+      this.q('DELETE FROM knocks WHERE folder = ?').run(folder)
+    } else this.q('DELETE FROM entries WHERE folder = ? AND path = ?').run(folder, path)
+    const seq = Number(this.q('INSERT INTO entries (id, folder, path, time, key, bytes) VALUES (?, ?, ?, ?, ?, ?)').run(e.id, folder, path, time, key ?? null, e.bytes).lastInsertRowid)
+    for (const f of e.fields.files ?? []) this.q('INSERT INTO names (sha256, type, size, entry) VALUES (?, ?, ?, ?)').run(f.sha256, f.type, f.size, seq)
+    if (path === PROFILE_PATH && !isDelete(e)) {
+      const body = e.fields.body
+      // Which entry counts, steps 3 and 7, for what the folder holds: by a key listed with `write`,
+      // dated at or before its end if it ended, and not before `start`.
+      const writers = keysOf(body).filter((k) => k.rights.includes('write'))
+      this.q("DELETE FROM entries WHERE folder = ? AND path != 'profile' AND time < ?").run(folder, startOf(body))
+      this.q("DELETE FROM entries WHERE folder = ? AND path != 'profile' AND key NOT IN (SELECT value FROM json_each(?))").run(folder, JSON.stringify(writers.map((k) => k.id)))
+      for (const k of writers) if (k.end !== undefined) this.q('DELETE FROM entries WHERE folder = ? AND key = ? AND time > ?').run(folder, k.id, k.end)
+    }
+    this.settleNames()
+  }
+
+  /** Every file whose last name went in this transaction leaves `files`, its bytes for the sweep. */
+  private settleNames(): void {
+    for (const found of this.q('SELECT sha256 FROM unnamed').all() as Got[]) {
+      const sha256 = found.sha256 as string
+      if (!this.q('SELECT 1 FROM names WHERE sha256 = ?').get(sha256) && this.q('SELECT 1 FROM files WHERE sha256 = ?').get(sha256)) this.doom(sha256)
+    }
+    this.q('DELETE FROM unnamed').run()
+  }
+
+  /** Entries after a cursor, in the order taken: everyone's, or one folder's, only the paths asked and every path under them. */
+  entries(after: number, limits: PageLimits, folder?: string, paths?: string[]): EntryPage {
+    const found =
+      folder === undefined
+        ? this.q('SELECT seq, bytes FROM entries WHERE seq > ? ORDER BY seq LIMIT ?').iterate(after, limits.count)
+        : paths === undefined
+          ? this.q('SELECT seq, bytes FROM entries WHERE folder = ? AND seq > ? ORDER BY seq LIMIT ?').iterate(folder, after, limits.count)
+          : this.q(
+              "SELECT seq, bytes FROM entries WHERE folder = ? AND seq > ? AND EXISTS (SELECT 1 FROM json_each(?) AS p WHERE entries.path = p.value OR substr(entries.path, 1, length(p.value) + 1) = p.value || '/') ORDER BY seq LIMIT ?",
+            ).iterate(folder, after, JSON.stringify(paths), limits.count)
+    const page = paged(found as Iterable<Got>, limits)
+    return { entries: page.map((r) => r.bytes as Uint8Array), cursor: (page.at(-1)?.seq as number | undefined) ?? after }
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Items
+
+  /** The number of an item held already, the same bytes, by their SHA-256. */
+  itemNumber(hash: string): number | undefined {
+    return (this.q('SELECT number FROM items WHERE hash = ?').get(hash) as Got | undefined)?.number as number | undefined
+  }
+
+  /** Give an item the next number at its address and the host's time, and keep it. Inside the caller's transaction. */
+  addItem(item: Item, hash: string, time: number): number {
+    const address = item.fields.address
+    const number = ((this.q('SELECT max(number) AS last FROM items WHERE address = ?').get(address) as Got).last as number | null ?? 0) + 1
+    const id = this.q('INSERT INTO items (address, number, time, hash, bytes) VALUES (?, ?, ?, ?, ?)').run(address, number, time, hash, item.bytes).lastInsertRowid
+    for (const f of item.fields.files ?? []) this.q('INSERT INTO names (sha256, type, size, item) VALUES (?, ?, ?, ?)').run(f.sha256, f.type, f.size, id)
+    return number
+  }
+
+  /** A conversation's items after a number, in order. */
+  items(address: string, after: number, limits: PageLimits): { items: HeldItem[]; cursor: number } {
+    const page = paged(this.q('SELECT number, time, bytes FROM items WHERE address = ? AND number > ? ORDER BY number LIMIT ?').iterate(address, after, limits.count) as Iterable<Got>, limits)
+    return { items: page.map((r) => ({ number: r.number as number, time: r.time as number, bytes: r.bytes as Uint8Array })), cursor: (page.at(-1)?.number as number | undefined) ?? after }
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Knocks and flags
+
+  isClosed(folder: string, knock: string): boolean {
+    return this.q('SELECT 1 FROM closed WHERE folder = ? AND knock = ?').get(folder, knock) !== undefined
+  }
+
+  hasKnock(folder: string, knock: string): boolean {
+    return this.q('SELECT 1 FROM knocks WHERE folder = ? AND knock = ?').get(folder, knock) !== undefined
+  }
+
+  private nextKnockSeq(): number {
+    return (this.q("UPDATE counters SET value = value + 1 WHERE name = 'knocks' RETURNING value").get() as Got).value as number
+  }
+
+  /** Keep a knock at the end of its folder's list. Inside the caller's transaction. */
+  addKnock(k: Knock, time: number): void {
+    const seq = this.nextKnockSeq()
+    this.q('INSERT INTO knocks (folder, knock, time, taken, seq, flag, bytes) VALUES (?, ?, ?, ?, ?, NULL, ?)').run(k.fields.to, k.fields.knock, time, seq, seq, k.bytes)
+  }
+
+  /** Raise a knock's flag at the host's time, and move it to the end of its folder's list. */
+  raise(folder: string, knock: string, time: number): void {
+    this.q('UPDATE knocks SET flag = ?, seq = ? WHERE folder = ? AND knock = ?').run(time, this.nextKnockSeq(), folder, knock)
+  }
+
+  /** A folder's knocks after a cursor, in the list's order. */
+  knocks(folder: string, after: number, limits: PageLimits): { knocks: HeldKnock[]; cursor: number } {
+    const page = paged(this.q('SELECT knock, time, taken, seq, flag, bytes FROM knocks WHERE folder = ? AND seq > ? ORDER BY seq LIMIT ?').iterate(folder, after, limits.count) as Iterable<Got>, limits)
+    return {
+      knocks: page.map((r) => ({ knock: r.knock as string, time: r.time as number, taken: r.taken as number, seq: r.seq as number, flag: r.flag as number | null, bytes: r.bytes as Uint8Array })),
+      cursor: (page.at(-1)?.seq as number | undefined) ?? after,
+    }
+  }
+
+  /** Drop a folder's knock, held or not, and close its id here for good. */
+  removeKnock(folder: string, knock: string): void {
+    this.tx(() => {
+      this.q('DELETE FROM knocks WHERE folder = ? AND knock = ?').run(folder, knock)
+      this.q('INSERT OR IGNORE INTO closed (folder, knock) VALUES (?, ?)').run(folder, knock)
+    })
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Files
+
+  /** The types and sizes the held entries and items name a hash with. */
+  names(sha256: string): Array<{ type: string; size: number }> {
+    return (this.q('SELECT DISTINCT type, size FROM names WHERE sha256 = ?').all(sha256) as Got[]).map((r) => ({ type: r.type as string, size: r.size as number }))
+  }
+
+  /** The folders whose current entries name a hash, and the conversations whose items do. */
+  namedBy(sha256: string): { folders: string[]; conversations: string[] } {
+    const folders = this.q('SELECT DISTINCT e.folder AS folder FROM names AS n JOIN entries AS e ON n.entry = e.seq WHERE n.sha256 = ? ORDER BY e.folder').all(sha256) as Got[]
+    const conversations = this.q('SELECT DISTINCT i.address AS address FROM names AS n JOIN items AS i ON n.item = i.id WHERE n.sha256 = ? ORDER BY i.address').all(sha256) as Got[]
+    return { folders: folders.map((r) => r.folder as string), conversations: conversations.map((r) => r.address as string) }
+  }
+
+  /** The bytes held, by hash: their type and size. */
+  file(sha256: string): { type: string; size: number } | undefined {
+    const found = this.q('SELECT type, size FROM files WHERE sha256 = ?').get(sha256) as Got | undefined
+    return found && { type: found.type as string, size: found.size as number }
+  }
+
+  /** Bytes about to be written: if the host stops before it keeps them, its next start deletes them. */
+  pend(sha256: string): void {
+    this.q('INSERT OR IGNORE INTO pending (sha256) VALUES (?)').run(sha256)
+  }
+
+  /** Bytes written, now held, and no longer due to be deleted. Inside the caller's transaction. */
+  keep(sha256: string, type: string, size: number): void {
+    this.q('DELETE FROM pending WHERE sha256 = ?').run(sha256)
+    this.q('DELETE FROM doomed WHERE sha256 = ?').run(sha256)
+    this.q('INSERT OR REPLACE INTO files (sha256, type, size) VALUES (?, ?, ?)').run(sha256, type, size)
+  }
+
+  /** Bytes no longer held: no longer served, and due to be deleted from the disk or bucket. */
+  doom(sha256: string): void {
+    this.q('DELETE FROM pending WHERE sha256 = ?').run(sha256)
+    this.q('DELETE FROM files WHERE sha256 = ?').run(sha256)
+    this.q('INSERT OR IGNORE INTO doomed (sha256) VALUES (?)').run(sha256)
+  }
+
+  isDoomed(sha256: string): boolean {
+    return this.q('SELECT 1 FROM doomed WHERE sha256 = ?').get(sha256) !== undefined
+  }
+
+  /** Some of the bytes due to be deleted. */
+  doomed(limit: number): string[] {
+    return (this.q('SELECT sha256 FROM doomed LIMIT ?').all(limit) as Got[]).map((r) => r.sha256 as string)
+  }
+
+  /** Bytes deleted, or held again: no longer due to be deleted. */
+  forget(sha256: string): void {
+    this.q('DELETE FROM doomed WHERE sha256 = ?').run(sha256)
+  }
+
+  /** At a start, before any upload: bytes that were being written when the host stopped are due to be deleted. */
+  recover(): void {
+    this.tx(() => {
+      this.q('INSERT OR IGNORE INTO doomed (sha256) SELECT sha256 FROM pending WHERE sha256 NOT IN (SELECT sha256 FROM files)').run()
+      this.q('DELETE FROM pending').run()
+    })
+  }
+}
+
+/** What a query found, up to a page's limits: at most `count` (the query's LIMIT) and `bytes`, though always the first. */
+function paged(found: Iterable<Got>, limits: PageLimits): Got[] {
+  const out: Got[] = []
+  let bytes = 0
+  for (const one of found) {
+    const size = (one.bytes as Uint8Array).length
+    if (out.length && bytes + size > limits.bytes) break
+    out.push(one)
+    bytes += size
+  }
+  return out
+}

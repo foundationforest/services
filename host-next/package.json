@@ -1,0 +1,25 @@
+{
+  "name": "@forest/host-next",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The Forest Foundation's host on the new standard, built beside the running one: it answers the eleven requests of the standard's host API, keeps each profile's folder, its files and the conversations at it in one SQLite file and on a disk or in an S3 bucket, keeps only what counts, and charges nothing.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/main.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-force-exit test/*.test.ts",
+    "check": "tsc --noEmit",
+    "bench": "node --disable-warning=ExperimentalWarning bench/bench.ts"
+  },
+  "dependencies": {
+    "@foundationforest/hosts": "file:../standard-next/hosts",
+    "@foundationforest/keys": "file:../standard-next/keys"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.2",
+    "typescript": "5.9.3"
+  }
+}
