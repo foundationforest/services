@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { generateKeyPairSync, hkdfSync, randomBytes, randomUUID } from 'node:crypto'
+import { hkdfSync, randomBytes, randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -30,10 +30,10 @@ import {
   verificationProof,
   verifierKey,
 } from '@foundationforest/verifiers'
-import { base64urlnopad } from '@scure/base'
+import { base58, base64urlnopad } from '@scure/base'
 
-import { buy, finish, serviceOf } from '../../host/client/client.ts'
-import * as hostCredits from '../../host/credits/seller.ts'
+import { giftReference, newSalt, redeemGift } from '../../host-next/client/client.ts'
+import { Host } from '../../host-next/src/host.ts'
 
 import { PAYMENT_DONE } from '../src/codes.ts'
 import { DiditClient, DiditUnavailable, type Decision, numberHash } from '../src/didit.ts'
@@ -794,13 +794,13 @@ test('a known document: an ID check whose document shows a number another number
 test('the hold is taken only for a new signature: a document already signed for the number under the same key gives its signature, the hold cancelled and no gift; under the other key it is new', async () => {
   const secret = secretJson()
   const sponsor = (await secretFrom(secret.bytes).ed25519(INFO.sponsor)).address
-  const host = await hostSeller(sponsor)
-  const h = await start({ secret: secret.json, env: { HOST_URL: 'https://host.example' } })
+  const host = await hostNext(sponsor)
+  const h = await start({ secret: secret.json, env: { HOST_URL: host.origin } })
   try {
     const n = await aNumber()
     const ask = async (decision: Decision, how: Opening = {}) => {
       const sessionId = await h.idSession(decision, n, undefined, how)
-      const res = await h.post('/id/signature', { sessionId, number: n.toString(), payment: h.paidFor.get(sessionId), gift: (await buy(host.service, 100)).reference })
+      const res = await h.post('/id/signature', { sessionId, number: n.toString(), payment: h.paidFor.get(sessionId), gift: (await host.gift()).reference })
       assert.equal(res.status, 200, JSON.stringify(res.body))
       return { ...res.body, hold: h.payments.state(h.paidFor.get(sessionId)!) }
     }
@@ -818,6 +818,7 @@ test('the hold is taken only for a new signature: a document already signed for 
     assert.deepEqual([back.id.length, back.strong.length], [2, 2])
   } finally {
     await h.verifier.close()
+    await host.close()
   }
 })
 
@@ -2277,52 +2278,60 @@ test('the configuration names what is missing', () => {
   assert.throws(() => readConfig({ ...base, STRIPE_ID_PRICE: 'prod_VYYiTk7BVWOSdv' }), /STRIPE_ID_PRICE is a Stripe Price/)
 })
 
-/** The host's own seller, taking the verifier's sponsor key. */
-async function hostSeller(sponsor: string) {
-  const pkcs8 = new Uint8Array(generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'der' }))
-  const origin = 'https://host.example'
-  const seller = hostCredits.seller({ origin, key: await hostCredits.keyFrom(pkcs8), requestUri: '/credits/buy', price: '0.01', maxBuy: 1000, sponsors: [sponsor], path: ':memory:' })
-  return { seller, service: serviceOf(origin, seller.directory()) }
+/**
+ * A host-next on loopback that takes the verifier's sponsor key; `gift` is what an app makes for a
+ * gift (a folder, a salt and their reference), and `redeem` takes a ticket into that folder.
+ */
+async function hostNext(sponsor: string) {
+  const host = new Host({ dataDir: tempDir(), money: { sponsors: [sponsor] } })
+  await host.listen()
+  const gift = async () => {
+    const folder = base58.encode(randomBytes(32))
+    const salt = newSalt()
+    return { folder, salt, reference: await giftReference(folder, salt) }
+  }
+  type Gift = Awaited<ReturnType<typeof gift>>
+  const redeem = (g: Gift, ticket: string) => redeemGift(host.origin, g.folder, g.salt, ticket)
+  return { origin: host.origin, gift, redeem, balance: (g: Gift) => host.store.balance({ folder: g.folder }), bill: () => host.money!.bill(), close: () => host.close() }
 }
 
-test('the gifts: with a number’s first face signature, and with each new ID or strong signature, a sponsor’s ticket for the app’s host buy, which the host collects; a signature made alongside another carries none; the verifier pays nothing', async () => {
+test('the gifts: with a number’s first face signature, and with each new ID or strong signature, a sponsor’s ticket for the reference the app sent, which the host redeems into its folder; a signature made alongside another carries none; the verifier pays nothing', async () => {
   const secret = secretJson()
   const sponsor = (await secretFrom(secret.bytes).ed25519(INFO.sponsor)).address
-  const host = await hostSeller(sponsor)
-  const h = await start({ secret: secret.json, env: { HOST_URL: 'https://host.example', FACE_CREDITS: '5', ID_CREDITS: '7' } })
+  const host = await hostNext(sponsor)
+  const h = await start({ secret: secret.json, env: { HOST_URL: host.origin, FACE_CREDITS: '5', ID_CREDITS: '7' } })
   try {
-    // GET / says what each gift holds, so the app knows what to buy; the strong way's, the ID check's.
-    assert.deepEqual((await about(h)).gift, { face: 5, host: 'https://host.example', id: 7, sponsor, strong: 7 })
+    // GET / says what each gift holds, and at which host; the strong way's, the ID check's.
+    assert.deepEqual((await about(h)).gift, { face: 5, host: host.origin, id: 7, sponsor, strong: 7 })
     const faceAsk = (sessionId: string, n: bigint, gift: unknown) => h.post('/face/signature', { sessionId, number: n.toString(), gift })
-    const idAsk = async (sessionId: string, n: bigint, credits = 7) => {
-      const res = await h.post('/id/signature', { sessionId, number: n.toString(), payment: h.paidFor.get(sessionId), gift: (await buy(host.service, credits)).reference })
+    const idAsk = async (sessionId: string, n: bigint) => {
+      const res = await h.post('/id/signature', { sessionId, number: n.toString(), payment: h.paidFor.get(sessionId), gift: (await host.gift()).reference })
       assert.equal(res.status, 200, JSON.stringify(res.body))
       return res.body
     }
 
     const n = await aNumber()
     const sessionId = await h.session(passed('alice'), n)
-    const mine = await buy(host.service, 5)
+    const mine = await host.gift()
     const first = await faceAsk(sessionId, n, mine.reference)
     assert.equal(first.status, 200)
     assert.ok(checkSignature(first.body.signature))
     const { ticket } = first.body.gift
     assert.equal(ticket.split('.')[0], sponsor, 'it names the sponsor')
 
-    // The host takes the ticket, from the sponsor it lists, and the app finishes the credits.
-    const answered = await host.seller.collect(mine.buy, `ticket ${ticket}`)
-    assert.equal(answered.status, 200, JSON.stringify(answered.body))
-    assert.equal((await finish(mine.pending, answered.body as Uint8Array)).length, 5)
-    assert.deepEqual(host.seller.bill(), { [sponsor]: 5 }, 'the host bills the sponsor')
+    // The host takes the ticket, from the sponsor it lists, into the folder the app names with its salt.
+    assert.equal(await host.redeem(mine, ticket), 5_000_000, 'five credits, in millionths')
+    assert.equal(host.balance(mine), 5_000_000)
+    assert.deepEqual(host.bill(), { [sponsor]: 5 }, 'the host bills the sponsor')
 
-    // Once a number: the same buy again, the same ticket (a retry within the session's hour); another buy, none.
+    // Once a number: the same reference again, the same ticket (a retry within the session's hour); another, none.
     const again = await faceAsk(sessionId, n, mine.reference)
     assert.deepEqual([again.status, again.body.gift], [200, first.body.gift], 'a retry: the same ticket')
-    assert.deepEqual((await faceAsk(sessionId, n, (await buy(host.service, 5)).reference)).body.gift, { error: 'given' })
+    assert.deepEqual((await faceAsk(sessionId, n, (await host.gift()).reference)).body.gift, { error: 'given' })
     const later = await h.session(passed('alice'), n)
-    assert.deepEqual((await faceAsk(later, n, (await buy(host.service, 5)).reference)).body.gift, { error: 'given' }, 'a later face signature: none')
+    assert.deepEqual((await faceAsk(later, n, (await host.gift()).reference)).body.gift, { error: 'given' }, 'a later face signature: none')
 
-    // Anything but a buy's reference; a buy of more credits than the gift gives is not paid.
+    // Anything but a reference; a ticket whose credits were changed doesn't check.
     const m = await aNumber()
     const bob = await h.session(passed('bob'), m)
     const bobAsk = async (gift?: unknown) => {
@@ -2332,21 +2341,21 @@ test('the gifts: with a number’s first face signature, and with each new ID or
     }
     assert.deepEqual((await bobAsk('nope')).gift, { error: 'bad_gift' })
     assert.deepEqual((await bobAsk({ host: mine.reference })).gift, { error: 'bad_gift' })
-    const six = await buy(host.service, 6)
-    const tickets = (await bobAsk(six.reference)).gift
-    assert.equal((await host.seller.collect(six.buy, `ticket ${tickets.ticket}`)).status, 402, 'a buy of more credits than the ticket gives is not paid')
+    const six = await host.gift()
+    const [who, , signature] = (await bobAsk(six.reference)).gift.ticket.split('.')
+    await assert.rejects(host.redeem(six, `${who}.6.${signature}`), { status: 403, code: 'not_signed' }, 'six credits on a ticket for five')
+    assert.equal(host.balance(six), 0)
     // The signature is never held back by the gift; none asked, none answered.
     assert.equal((await bobAsk()).gift, undefined)
 
     // Each new ID signature its own gift, with no limit: m's first document, then another.
     const id = await h.idSession(passedId('bob', doc('Byron')), m)
-    const seven = await buy(host.service, 7)
+    const seven = await host.gift()
     const idFirst = await h.post('/id/signature', { sessionId: id, number: m.toString(), payment: h.paidFor.get(id), gift: seven.reference })
     assert.equal(idFirst.status, 200)
     assert.equal(idFirst.body.gift.ticket.split('.')[1], '7', 'the ID check’s credits')
-    const paid = await host.seller.collect(seven.buy, `ticket ${idFirst.body.gift.ticket}`)
-    assert.equal((await finish(seven.pending, paid.body as Uint8Array)).length, 7)
-    assert.deepEqual((await h.post('/id/signature', { sessionId: id, number: m.toString(), payment: h.paidFor.get(id), gift: (await buy(host.service, 7)).reference })).body.gift, { error: 'given' }, 'once a session')
+    assert.equal(await host.redeem(seven, idFirst.body.gift.ticket), 7_000_000)
+    assert.deepEqual((await h.post('/id/signature', { sessionId: id, number: m.toString(), payment: h.paidFor.get(id), gift: (await host.gift()).reference })).body.gift, { error: 'given' }, 'once a session')
     const id2 = await h.idSession(passedId('bob', doc('Byron', { issuing_state: 'IRL' })), m)
     assert.equal((await idAsk(id2, m)).gift.ticket.split('.')[1], '7', 'another document, another gift')
     // And each new strong signature its own.
@@ -2364,7 +2373,7 @@ test('the gifts: with a number’s first face signature, and with each new ID or
     assert.equal(all.gift.ticket.split('.')[1], '7')
     // q's face signature came alongside, with no gift: the face gift stays the face check's own, once a number.
     const qFace = await h.session(passed('quin'), q)
-    assert.deepEqual((await faceAsk(qFace, q, (await buy(host.service, 5)).reference)).body.gift.ticket.split('.')[1], '5', 'the face check’s credits')
+    assert.deepEqual((await faceAsk(qFace, q, (await host.gift()).reference)).body.gift.ticket.split('.')[1], '5', 'the face check’s credits')
     h.later(SIGNED_FOR_MS)
     await h.verifier.sweep()
     await h.verifier.close()
@@ -2382,6 +2391,7 @@ test('the gifts: with a number’s first face signature, and with each new ID or
     })
   } finally {
     await h.verifier.close().catch(() => {})
+    await host.close()
   }
 })
 

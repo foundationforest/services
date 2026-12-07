@@ -13,6 +13,18 @@
 //   closed     each knock id removed for a folder: no knock or flag with it is taken again
 //   counters   the knocks' own sequence
 //
+// and its money (money.ts), with no time in any of it, and each table keyed by what it lists
+// (WITHOUT ROWID), so no row number counts them in as they arrive:
+//
+//   folder_balances        each folder's balance, by folder id, in millionths of a credit, and the
+//                          largest profile entry it has paid for here
+//   conversation_balances  each conversation's balance, by address
+//   spent                  each piece spent, by its id
+//   buys                   each buy paid for, by its reference, so a buy is paid once
+//   used                   each gift's reference and each card payment redeemed, so each is redeemed
+//                          once: nothing beside it, so nothing ties a gift to the folder it credited
+//   bill                   how many credits each sponsor's tickets gave
+//
 // It keeps only what counts. Taking an entry drops, in the same transaction, what the standard says
 // no longer counts (hosts/README.md, Taking an entry in, and Which entry counts): the entry it
 // replaces; on a delete at `profile`, every other entry of the folder and its knocks; on a profile
@@ -34,7 +46,7 @@ import { type Entry, type Item, type Knock, PROFILE_PATH, isDelete, keysOf, read
 
 /** Marks the file as this host's: a file in any other layout, today's host's among them, is refused. */
 const APPLICATION_ID = 0x466f7265
-const VERSION = 1
+const VERSION = 2
 
 const LAYOUT = `
   CREATE TABLE entries (
@@ -87,6 +99,12 @@ const LAYOUT = `
   CREATE TABLE closed (folder TEXT NOT NULL, knock TEXT NOT NULL, PRIMARY KEY (folder, knock)) WITHOUT ROWID;
   CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
   INSERT INTO counters VALUES ('knocks', 0);
+  CREATE TABLE folder_balances (folder TEXT PRIMARY KEY, millionths INTEGER NOT NULL, profile INTEGER NOT NULL) WITHOUT ROWID;
+  CREATE TABLE conversation_balances (address TEXT PRIMARY KEY, millionths INTEGER NOT NULL) WITHOUT ROWID;
+  CREATE TABLE spent (id TEXT PRIMARY KEY) WITHOUT ROWID;
+  CREATE TABLE buys (reference TEXT PRIMARY KEY) WITHOUT ROWID;
+  CREATE TABLE used (reference TEXT PRIMARY KEY) WITHOUT ROWID;
+  CREATE TABLE bill (sponsor TEXT PRIMARY KEY, credits INTEGER NOT NULL) WITHOUT ROWID;
   PRAGMA application_id = ${APPLICATION_ID};
   PRAGMA user_version = ${VERSION};
 `
@@ -126,6 +144,7 @@ export class Store {
     if (!statement) this.statements.set(sql, (statement = this.db.prepare(sql)))
     return statement
   }
+
 
   /** Run in one transaction, all or nothing; inside another, as part of it. */
   tx<T>(run: () => T): T {
@@ -290,10 +309,10 @@ export class Store {
     return (this.q('SELECT DISTINCT type, size FROM names WHERE sha256 = ?').all(sha256) as Got[]).map((r) => ({ type: r.type as string, size: r.size as number }))
   }
 
-  /** The folders whose current entries name a hash, and the conversations whose items do. */
+  /** The folders whose current entries name a hash, and the conversations whose items do, each newest first: the one that named it last, likely the one uploading it. */
   namedBy(sha256: string): { folders: string[]; conversations: string[] } {
-    const folders = this.q('SELECT DISTINCT e.folder AS folder FROM names AS n JOIN entries AS e ON n.entry = e.seq WHERE n.sha256 = ? ORDER BY e.folder').all(sha256) as Got[]
-    const conversations = this.q('SELECT DISTINCT i.address AS address FROM names AS n JOIN items AS i ON n.item = i.id WHERE n.sha256 = ? ORDER BY i.address').all(sha256) as Got[]
+    const folders = this.q('SELECT e.folder AS folder FROM names AS n JOIN entries AS e ON n.entry = e.seq WHERE n.sha256 = ? GROUP BY e.folder ORDER BY max(e.seq) DESC').all(sha256) as Got[]
+    const conversations = this.q('SELECT i.address AS address FROM names AS n JOIN items AS i ON n.item = i.id WHERE n.sha256 = ? GROUP BY i.address ORDER BY max(i.id) DESC').all(sha256) as Got[]
     return { folders: folders.map((r) => r.folder as string), conversations: conversations.map((r) => r.address as string) }
   }
 
@@ -343,7 +362,72 @@ export class Store {
       this.q('DELETE FROM pending').run()
     })
   }
+
+  // ------------------------------------------------------------------------------------------
+  // Money (money.ts)
+
+  /** A balance, in millionths of a credit: 0 for one never paid into. */
+  balance(h: Holder): number {
+    const [table, column, id] = balanceOf(h)
+    return ((this.q(`SELECT millionths FROM ${table} WHERE ${column} = ?`).get(id) as Got | undefined)?.millionths as number | undefined) ?? 0
+  }
+
+  /** Add to a balance. Inside the caller's transaction. */
+  add(h: Holder, millionths: number): void {
+    const [table, column, id] = balanceOf(h)
+    const extra = 'folder' in h ? ', profile' : ''
+    this.q(`INSERT INTO ${table} (${column}, millionths${extra}) VALUES (?, ?${extra ? ', 0' : ''}) ON CONFLICT (${column}) DO UPDATE SET millionths = millionths + excluded.millionths`).run(id, millionths)
+  }
+
+  /** Take from a balance, if it holds that much: false, and nothing taken, if not. A price of 0 is always taken. Inside the caller's transaction. */
+  take(h: Holder, millionths: number): boolean {
+    if (millionths === 0) return true
+    const [table, column, id] = balanceOf(h)
+    return this.q(`UPDATE ${table} SET millionths = millionths - ? WHERE ${column} = ? AND millionths >= ?`).run(millionths, id, millionths).changes === 1
+  }
+
+  /** The size of the largest profile entry a folder has paid for here: 0 for none. */
+  profileMark(folder: string): number {
+    return ((this.q('SELECT profile FROM folder_balances WHERE folder = ?').get(folder) as Got | undefined)?.profile as number | undefined) ?? 0
+  }
+
+  /** The largest profile entry a folder has paid for here is now `size`. Inside the caller's transaction. */
+  markProfile(folder: string, size: number): void {
+    this.q('INSERT INTO folder_balances (folder, millionths, profile) VALUES (?, 0, ?) ON CONFLICT (folder) DO UPDATE SET profile = max(profile, excluded.profile)').run(folder, size)
+  }
+
+  /** Each of `ids` spent, all or none: false, and none spent, if one was already. Inside the caller's transaction. */
+  spend(ids: string[]): boolean {
+    if (ids.some((id) => this.q('SELECT 1 FROM spent WHERE id = ?').get(id))) return false
+    for (const id of ids) this.q('INSERT INTO spent (id) VALUES (?)').run(id)
+    return true
+  }
+
+  /** A buy paid for, by its reference: false if it was before. Inside the caller's transaction. */
+  paid(reference: string): boolean {
+    return this.q('INSERT OR IGNORE INTO buys (reference) VALUES (?)').run(reference).changes === 1
+  }
+
+  /** A gift's reference or a card payment, redeemed: false if it was before. Inside the caller's transaction. */
+  use(reference: string): boolean {
+    return this.q('INSERT OR IGNORE INTO used (reference) VALUES (?)').run(reference).changes === 1
+  }
+
+  /** Credits a sponsor's ticket gave, on its bill. Inside the caller's transaction. */
+  bill(sponsor: string, credits: number): void {
+    this.q('INSERT INTO bill (sponsor, credits) VALUES (?, ?) ON CONFLICT (sponsor) DO UPDATE SET credits = credits + excluded.credits').run(sponsor, credits)
+  }
+
+  /** How many credits each sponsor's tickets gave. */
+  bills(): Record<string, number> {
+    return Object.fromEntries((this.q('SELECT sponsor, credits FROM bill').all() as Got[]).map((r) => [r.sponsor as string, r.credits as number]))
+  }
 }
+
+/** Whose balance: a folder's, by folder id, or a conversation's, by address. */
+export type Holder = { folder: string } | { conversation: string }
+
+const balanceOf = (h: Holder): [table: string, column: string, id: string] => ('folder' in h ? ['folder_balances', 'folder', h.folder] : ['conversation_balances', 'address', h.conversation])
 
 /** What a query found, up to a page's limits: at most `count` (the query's LIMIT) and `bytes`, though always the first. */
 function paged(found: Iterable<Got>, limits: PageLimits): Got[] {

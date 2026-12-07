@@ -14,7 +14,7 @@
 //                                                    person back to returnUrl, an app's own page, when
 //                                                    its origin is in APP_ORIGINS
 //   POST /face/signature {sessionId, number}      -> 200 {signature}        a signature from the face key
-//                       with a gift, also {gift: "<the host buy's reference>"}
+//                       with a gift, also {gift: "<the gift's reference>"}
 //                                                 -> 200 {signature, gift: {ticket} or {error}}
 //   POST /id/payment    {number, returnUrl}       -> 201 {payment, url}     a Stripe Checkout page for one
 //                                                    ID check (stripe.ts), which holds its price; the
@@ -742,9 +742,9 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
   }
 
   /**
-   * A gift for this buy: a ticket for the app's host buy, and the buy kept, hashed, next to `key`:
-   * the number, for the face gift; the session, for an ID check's. The same buy asked for again gets
-   * the same ticket; another buy gets `given`. It rides with the signature, and never holds it back.
+   * A gift for this reference: a ticket for it, and the reference kept, hashed, next to `key`: the
+   * number, for the face gift; the session, for an ID check's. The same reference asked for again gets
+   * the same ticket; another gets `given`. It rides with the signature, and never holds it back.
    */
   function giveGift(kind: GiftKind, key: Uint8Array, reference: unknown): Record<string, string> {
     const ticket = ticketFor(deps.gift!.gift, kind, reference, deps.gift!.sponsor)
@@ -754,7 +754,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
   }
 
   /**
-   * A signature request's session and number, and `more` fields, and the gift's buy, asked only of a
+   * A signature request's session and number, and `more` fields, and the gift's reference, asked only of a
    * check that gives one.
    */
   function signatureAsked(kind: GiftKind, body: Record<string, unknown>, more: string[] = []): { sessionId: string; number: bigint; input: Record<string, string>; gift?: { reference: unknown } } {

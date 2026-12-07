@@ -1,6 +1,7 @@
-// A sponsor's ticket: what the verifier signs to pay for a person's buy at a service that lists its
-// sponsor key. The verifier is a client of credits here, not a seller: it never sees a credit, only
-// the buy's reference. The wire format is the one the host checks (host/credits/).
+// A sponsor's ticket: what the verifier signs to give a person credits at a service that lists its
+// sponsor key. The verifier is a client of credits here, not a seller: it never sees a credit or the
+// folder it goes to, only the gift's reference. The wire format is the one host-next checks
+// (host-next/src/money.ts).
 
 import { base58, base64urlnopad } from '@scure/base'
 
@@ -23,8 +24,8 @@ function checkOrigin(origin: string): void {
 }
 
 /**
- * What a sponsor signs, with Ed25519, to pay for a buy: the service, the buy's reference and how many
- * credits it holds. So a ticket pays for that buy at that service, of that many credits, and no other.
+ * What a sponsor signs, with Ed25519, to give credits: the service, the gift's reference and how many
+ * credits. So a ticket gives that many credits at that service, for that reference, and no other.
  */
 export function ticketMessage(origin: string, reference: string, credits: number): Uint8Array {
   checkOrigin(origin)

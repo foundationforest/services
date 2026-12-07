@@ -8,7 +8,8 @@
 //
 // Every write of entries, items, knocks or flags is one transaction, synchronous from its first check
 // to its commit: a later entry in a request sees an earlier one's profile entry, and a hook that
-// charges does it in the same commit that stores.
+// charges does it in the same commit that stores. Made with `money`, its hooks are money.ts's, which
+// charge, and it answers money.ts's routes beside the host API.
 
 import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
@@ -42,6 +43,8 @@ import {
 } from '@foundationforest/hosts'
 import { CHOICES, type Choices, FREE, type Hooks } from './choices.ts'
 import { type Files, type FilesAt, filesAt } from './files.ts'
+import { MONEY_ROUTES, Money, type MoneyOptions } from './money.ts'
+import { PaymentUnavailable } from './stripe.ts'
 import { type HeldProfile, type PageLimits, Store } from './store.ts'
 
 export type HostOptions = {
@@ -54,6 +57,8 @@ export type HostOptions = {
   choices?: Choices
   /** Each costly request's take or refuse: FREE, taking all, unless given. */
   hooks?: Hooks
+  /** Charge for every write, by money.ts's hooks, and answer its routes: what main.ts always gives. Not with `hooks`. */
+  money?: MoneyOptions
   now?: () => number
 }
 
@@ -70,6 +75,8 @@ export class Host {
   readonly files: Files
   readonly choices: Choices
   readonly hooks: Hooks
+  /** Its money, when it charges. */
+  readonly money?: Money
   /** Its own origin: what a profile entry names it by. */
   origin: string
   /** Where it listens, once it does. */
@@ -86,8 +93,10 @@ export class Host {
     this.store = new Store(join(options.dataDir, 'host.sqlite'))
     this.files = filesAt(options.files ?? { kind: 'disk', dir: join(options.dataDir, 'files') })
     this.choices = options.choices ?? CHOICES
-    this.hooks = options.hooks ?? FREE
     this.now = options.now ?? Date.now
+    if (options.money && options.hooks) throw new Error('a host charges by money.ts’s hooks, or by its own: not both')
+    if (options.money) this.money = new Money({ store: this.store, origin: () => this.origin, choices: this.choices, options: options.money, now: this.now, dataDir: options.dataDir })
+    this.hooks = this.money?.hooks ?? options.hooks ?? FREE
     const origin = options.origin === undefined ? '' : normalizeOrigin(options.origin)
     if (origin === null) throw new Error(`${options.origin} is not an origin a profile entry can name`)
     this.origin = origin
@@ -308,16 +317,18 @@ export class Host {
   /** Knocks back to back, as a request carries them. Throws HostError `shape` where the blocks do not add up. */
   leaveKnocks(bytes: Uint8Array, payment?: string): Result[] {
     const units = splitUnits(bytes, 2)
-    if (units.length > this.choices.maxBatch) return [{ i: 0, ok: false, error: 'batch', message: `at most ${this.choices.maxBatch} knocks a request` }]
+    // Charging, each knock's piece rides in the header, so fewer a request.
+    const max = this.money ? this.choices.maxPaidKnocks : this.choices.maxBatch
+    if (units.length > max) return [{ i: 0, ok: false, error: 'batch', message: `at most ${max} knocks a request` }]
     const here = this.here(this.now())
-    return this.store.tx(() => units.map((one, i) => ({ i, ...this.leaveKnock(one, here, payment) })))
+    return this.store.tx(() => units.map((one, i) => ({ i, ...this.leaveKnock(one, i, here, payment) })))
   }
 
-  private leaveKnock(bytes: Uint8Array, here: Here, payment?: string): Answer {
+  private leaveKnock(bytes: Uint8Array, i: number, here: Here, payment?: string): Answer {
     if (bytes.length > this.choices.maxKnock) return { ok: false, error: 'size', message: `larger than the ${this.choices.maxKnock} bytes this host takes` }
     const k = checkKnockIn(bytes, here)
     if ('ok' in k) return k
-    const take = this.hooks.knock({ knock: k, size: bytes.length }, payment)
+    const take = this.hooks.knock({ knock: k, size: bytes.length, i }, payment)
     if (!take.take) return { ok: false, error: 'refused', message: take.reason }
     this.store.addKnock(k, here.now)
     return { ok: true }
@@ -354,6 +365,7 @@ export class Host {
 
   /** Listen on loopback, or on every address when `everywhere`, as a service does. */
   async listen(port = 0, everywhere = false): Promise<string> {
+    await this.money?.open()
     await this.files.tidy()
     this.store.recover()
     await this.sweep()
@@ -374,6 +386,7 @@ export class Host {
 
   async close(): Promise<void> {
     clearInterval(this.timer)
+    this.money?.close()
     if (this.server) {
       this.server.closeAllConnections()
       await new Promise<void>((resolve) => this.server!.close(() => resolve()))
@@ -387,11 +400,21 @@ export class Host {
     if (!url) return void res.writeHead(400, CORS).end()
     if (url.pathname === '/' && req.method === 'GET') return void res.writeHead(200, { ...CORS, 'content-type': 'text/plain; charset=utf-8' }).end(ABOUT)
     const file = FILE_PATH.exec(url.pathname)?.[1]
-    const methods = file ? ['GET', 'PUT'] : (ROUTES[url.pathname] ?? [])
+    const money = this.money && MONEY_ROUTES[url.pathname]
+    const methods = file ? ['GET', 'PUT'] : money ? [money.method] : (ROUTES[url.pathname] ?? [])
     if (!methods.length) return void res.writeHead(404, CORS).end()
     if (req.method === 'OPTIONS') return void res.writeHead(204, { ...CORS, ...PREFLIGHT, 'access-control-allow-methods': methods.join(', ') }).end()
     if (!methods.includes(req.method ?? '')) return void res.writeHead(405, { ...CORS, allow: methods.join(', ') }).end()
     const payment = req.headers['forest-payment'] as string | undefined
+
+    if (money) {
+      const body = await readBody(req, money.limit(this.choices))
+      if (!body) return unread(res, 413)
+      const answer = await this.money!.handle(url.pathname, body)
+      if (answer.failure) logFailure(url.pathname, answer.failure, answer.status)
+      if (answer.type) return void res.writeHead(answer.status, { ...CORS, 'content-type': answer.type }).end(answer.body as Uint8Array)
+      return sendJson(res, answer.status, answer.body as object)
+    }
 
     if (file && req.method === 'GET') {
       const held = this.store.file(file)
@@ -577,10 +600,12 @@ async function readBody(req: IncomingMessage, limit: number): Promise<Uint8Array
 }
 
 /**
- * The one thing it logs: a request it failed on (500), by its path and the error's message, with
- * any folder id, address, knock id or key id in them taken out. No query, no body, no network address.
+ * The one thing it logs: a request it failed on (500), or Stripe failed on (502), by its path and the
+ * error's message, with any folder id, address, knock id or key id in them taken out, and for
+ * Stripe its status and codes. No query, no body, no network address.
  */
-export function logFailure(path: string, err: unknown): void {
-  const text = `500 ${path}: ${err instanceof Error ? err.message : String(err)}`
+export function logFailure(path: string, err: unknown, status = 500): void {
+  const codes = err instanceof PaymentUnavailable && err.codes.length ? ` (${err.codes.join(', ')})` : ''
+  const text = `${status} ${path}: ${err instanceof Error ? err.message : String(err)}${codes}`
   console.error(text.replace(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g, '…').replace(/\b[0-9a-f]{32,}\b/g, '…'))
 }

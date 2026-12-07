@@ -10,7 +10,8 @@
 #                the host's credits client
 #   verifier-next  the same for the verifier on the new standard (STANDARD_NEXT, standard-next/), built
 #                beside the running one: its verification proofs made from its signatures, its three
-#                recipes' stand-ins, and its strong recipe's graph from ways.json
+#                recipes' stand-ins, its strong recipe's graph from ways.json, and its gifts' tickets
+#                redeemed at a host-next
 #   index        its type-check and its tests, on loopback: this repo's host (its host API), its place
 #                file built from its tests' small world in GeoNames' formats, real verifications,
 #                reports proofs and trust proofs from the circuits' committed proving files, and the
@@ -19,9 +20,11 @@
 #                against the whole host, the host API's own tests and its storage's, its credits',
 #                its credits client's alone against Cloudflare's own Privacy Pass issuer, and its
 #                morning email's, against a stand-in Resend
-#   host-next    its type-check and its tests: the standard's host check twice with one seed, files on
-#                disk and in a stand-in S3; what it keeps across a restart and what it drops, checked
-#                against the standard's own test host; its files' steps; its README's numbers
+#   host-next    its type-check and its tests: the standard's host check twice with one seed, charging,
+#                files on disk and in a stand-in S3; what it keeps across a restart and what it drops,
+#                checked against the standard's own test host; its files' steps; its money: prices,
+#                pieces, gifts, and packs against a stand-in Stripe, and its client alone against
+#                Cloudflare's own Privacy Pass issuer; its README's numbers
 #   e2e          the end-to-end test's type-check, which reads the verifier's, host's, index's and
 #                the MCP server's code it starts, and the MCP server's reference app and test client
 #                it acts through
@@ -101,7 +104,7 @@ jobs:
       - name: Install
         run: |
           ./standard.sh
-          (cd host && npm ci --no-audit --no-fund)
+          (cd host-next && npm ci --no-audit --no-fund)
           (cd verifier-next && npm ci --no-audit --no-fund && npm run fetch)
       - name: Type-check
         working-directory: verifier-next

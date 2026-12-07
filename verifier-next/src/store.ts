@@ -29,9 +29,9 @@
 //                  row, a day after the session opened
 //   face_tries     for each number a face session of which Didit finished without giving it a
 //                  signature: how many such sessions, so it opens no face session after FACE_TRIES
-//   gifts          each number given its face signature's gift (gift.ts), with a hash of the buy it
-//                  was given for, so a person gets one, and the same buy asked again gets the same
-//                  ticket
+//   gifts          each number given its face signature's gift (gift.ts), with a hash of the
+//                  reference it was given for, so a person gets one, and the same reference asked
+//                  again gets the same ticket
 //   id_gifts       the same for an ID check's gift, one a session: the SHA-256 of the session's id,
 //                  so each new ID or strong signature gets one
 //   payments       each payment (stripe.ts) that opened an ID session: the SHA-256 of its Checkout
@@ -56,7 +56,7 @@
 //                  after the ask, and when it ran, so the app can say so; it goes 90 days after it ran
 //
 // Nothing else: no face, no embedding, no name, no birth date, no document, none of the list beside a
-// signature, of a gift only a hash of its buy, and of a payment nothing of who paid or with what, no
+// signature, of a gift only a hash of its reference, and of a payment nothing of who paid or with what, no
 // amount, and nothing beside a number. A session id is kept as its hash; in clear only in
 // `to_delete`, `opened` and `refused`, with a time in the first two, for a day at most, so then the
 // file names no Didit session. A payment sits beside the sessions it opened only there, and only until
@@ -134,7 +134,7 @@ export class Store {
   readonly #signaturesOf: StatementSync
   readonly #numbers: StatementSync
   readonly #dropSignature: StatementSync
-  /** Each gift: give one, and the buy one was given for. */
+  /** Each gift: give one, and the reference one was given for, hashed. */
   readonly #gifts: Record<'face' | 'id', { give: StatementSync; given: StatementSync }>
   readonly #signedAt: StatementSync
   readonly #addToDelete: StatementSync
@@ -620,9 +620,9 @@ export class Store {
   }
 
   /**
-   * Marks a gift given for this buy: the face gift once a number (`key`, its 32 bytes), an ID check's
-   * once a session (`key`, its `sessionHash`). `given` the first time, `again` for the same buy,
-   * `other` for another.
+   * Marks a gift given for this reference, hashed: the face gift once a number (`key`, its 32 bytes),
+   * an ID check's once a session (`key`, its `sessionHash`). `given` the first time, `again` for the
+   * same reference, `other` for another.
    */
   giveGift(kind: 'face' | 'id', key: Uint8Array, buy: Uint8Array): 'given' | 'again' | 'other' {
     const { give, given } = this.#gifts[kind]
