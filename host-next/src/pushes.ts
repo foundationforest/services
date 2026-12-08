@@ -39,7 +39,7 @@ import type { Store } from './store.ts'
 export const PUSH_CODES = ['bad_request', 'not_signed', 'push_service', 'too_many'] as const
 export type PushCode = (typeof PUSH_CODES)[number]
 
-/** The push services' hosts a host pings by default: Chrome's and Edge's (FCM), Firefox's, Safari's, and Windows'. A leading dot is any name under it. */
+/** The push services' hosts a host pings by default: Chrome's (FCM), Firefox's, Safari's, and Edge's on Windows (WNS). A leading dot is any name under it. */
 export const PUSH_HOSTS = ['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com', '.notify.windows.com']
 
 /** The longest endpoint a host keeps. */

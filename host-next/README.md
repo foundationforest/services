@@ -268,7 +268,7 @@ All in `src/choices.ts`.
 | Between two pings of one folder, at least | `pushSeconds` | 10 seconds |
 | How long it keeps a conversation, its files and a folder's knocks | | As long as it runs |
 | How long it keeps a push subscription | | Until its push service says it is gone, its key ends, or its folder leaves this host |
-| What it logs | | Only a request it failed on (500), or Stripe failed on (502): its path and the error's message, with every folder id, address, knock id and key id taken out, and Stripe's status and codes |
+| What it logs | | Only what failed: a request (500), by its path; Stripe (502), with its status and codes; or deleting a file's bytes. Each with the error's message, every folder id, address, knock id, key id and hash taken out. And, when it starts, one line saying where it listens |
 
 ### Prices
 
@@ -277,8 +277,8 @@ A credit is a US cent. What a write costs, at the sizes the standard's library m
 | A write | About | Credits |
 |---|---|---|
 | A profile entry with one access key, the first time | 61 kB | 0.22 |
-| A listing | 5 kB | 0.019 |
-| A conversation's start | 5 kB | 0.019 |
+| A listing | 5 kB | 0.018 |
+| A conversation's start | 5.2 kB | 0.019 |
 | A short message | 420 bytes | 0.0015 |
 | A knock | | 0.05, a piece |
 | A 200 kB photo | | 0.074 |
@@ -370,8 +370,9 @@ Pass code; push pings, with a stand-in push service; and this README's choices a
   test reads the raw file for it.
 - **No sign-up, no login, and no network address logged or kept; and nothing it keeps ties a knock
   to the folder whose credits bought its piece, or a gift to the folder it credited.** It logs only
-  a request it, or Stripe, failed on, by its path, with every id taken out. A spent piece is kept by
-  its nonce alone, and a gift by its reference alone.
+  what failed (a request, Stripe, or deleting a file's bytes), with every id taken out, and one line
+  saying where it listens when it starts. A spent piece is kept by its nonce alone, and a gift by its
+  reference alone.
 - **A person can always update and leave, for free, and taking their own things down is free too:**
   a profile entry for a folder held here, no larger than the one held, a delete at `profile` among
   them, is never refused by this host's choice and never charged; a delete over a live entry costs
@@ -387,9 +388,10 @@ Pass code; push pings, with a stand-in push service; and this README's choices a
   timing can tie a buy to its spends, so our app keeps a small stock, bought at random times, never
   right before a spend.
 - **A gift's redeem shows the host its reference beside the folder, and the verifier keeps a hash of
-  that reference with the person's number there for that check's hour:** whoever runs both and
-  watches redeems can tie the folder to that number. A gift's size shows its check too: 10 credits
-  a face signature, 100 an ID or strong one.
+  that reference beside the check it was given for (the person's number there for a face gift, the
+  session for an ID check's) for that check's hour:** whoever runs both and watches redeems could tie
+  the folder to that check. A gift's size shows its check too: 10 credits a face signature, 100 an
+  ID or strong one.
 - **A card payment names its folder at Stripe:** the page's mark holds the folder id, beside what
   Stripe keeps of the payer.
 - **Pieces spend only here, and whoever holds one can spend it:** pieces on a lost device are lost,
@@ -402,8 +404,8 @@ Pass code; push pings, with a stand-in push service; and this README's choices a
 - **Batched buys follow a draft:** `draft-ietf-privacypass-batched-tokens` is not an RFC; its
   encoding is `privacypass-ts` 0.9.0's.
 - **No refunds:** credits leave a balance only to pay a write or a buy.
-- **Anyone who knows a conversation's address can spend its balance** on items there, a member taken
-  out among them.
+- **Anyone who knows a conversation's address can spend its balance** on items there, including
+  someone the others left out when they continued in a new conversation.
 - **A refused upload shows** that none of the folders and conversations naming it could pay its price
   then.
 - **Copies of the database taken at two times show which balances changed between them.**
