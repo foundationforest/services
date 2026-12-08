@@ -35,7 +35,7 @@
 // replaces; on a delete at `profile`, every other entry of the folder and its knocks; on a profile
 // entry, every entry dated before its `start`, by a key it no longer lists with `write`, or by an
 // ended key dated after its end. The standard's viewFolder says the same, but checks every
-// signature again each time it sees an entry it did not make itself, about 9 ms each; every entry
+// signature again each time it sees an entry it did not make itself, about 7 ms each; every entry
 // here was checked as it came in, so these few statements apply its rules to what is held instead
 // (test/keep.test.ts holds them to the standard's own test host). A file no held entry or item names
 // leaves `files` in the same transaction, and its bytes are deleted after it (host.ts, the sweep).
