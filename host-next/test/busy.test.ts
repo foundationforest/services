@@ -8,7 +8,8 @@ import { type ClientRequest, type IncomingMessage, request } from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, test } from 'node:test'
 import { newKey as newConversationKey } from '@foundationforest/keys'
-import { addressOf, entry, fileOf, startItem, upload, write } from '@foundationforest/hosts'
+import { entry, fileOf, upload, write } from '@foundationforest/hosts'
+import { addressOf, startItem } from '@foundationforest/conversations'
 import { DIRECTORY_PATH, PATHS, PUSH_PATH, balanceAt, spendInto } from '../client/client.ts'
 import { CHOICES } from '../src/choices.ts'
 import type { Host } from '../src/host.ts'
@@ -106,8 +107,8 @@ describe('under load', () => {
       const [item] = await post(host.url, '/v1/items', (await startItem(f.writer, key, host.origin, [f.id], t)).bytes)
       assert.deepEqual([item!.ok, item!.number], [true, 1])
       // A host with no packs says so, with no Retry-After: no client waits on it.
-      const card = await fetch(`${host.url}${PATHS.card}`, { method: 'POST', body: '{}' })
-      assert.deepEqual([card.status, card.headers.get('retry-after'), await card.json()], [503, null, { error: 'not_for_sale', detail: 'this host sells no packs by card' }])
+      const payment = await fetch(`${host.url}${PATHS.payment}`, { method: 'POST', body: '{}' })
+      assert.deepEqual([payment.status, payment.headers.get('retry-after'), await payment.json()], [503, null, { error: 'not_for_sale', detail: 'this host sells no packs' }])
 
       // The standard's client, answered busy, waits a second and sends again; by then the first is done.
       let firstAnswer: { status?: number; text: string } | undefined
@@ -175,6 +176,28 @@ describe('under load', () => {
       assert.ok(host.store.file(names[0]!.sha256) && host.store.file(names[1]!.sha256))
       assert.equal(host.store.balance({ folder: f.id }), before - priceOf(size, CHOICES.filePerKB) - priceOf(big.length, CHOICES.filePerKB))
       assert.equal(host.load.held, 0)
+    } finally {
+      await host.close()
+    }
+  })
+
+  test('a client that hangs up mid-body is no failure of the host’s: nothing logged, its hold let go, the next request answered', async (t) => {
+    const logged = t.mock.method(console, 'error', () => {})
+    const sponsor = sponsorOf()
+    const host = await moneyHost(sponsor)
+    try {
+      for (const path of ['/v1/entries', '/v1/knocks/list', PATHS.buy]) {
+        const req = request(`${host.url}${path}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'content-length': 1_000 } })
+        req.on('error', () => {})
+        req.flushHeaders()
+        req.write(new Uint8Array(10))
+        await sleep(50)
+        req.destroy()
+      }
+      await sleep(300)
+      assert.deepEqual(logged.mock.calls.map((c) => c.arguments), [])
+      assert.equal(host.load.held, 0)
+      assert.equal((await read(host.url, '/v1/entries')).status, 200)
     } finally {
       await host.close()
     }

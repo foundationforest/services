@@ -7,7 +7,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, test } from 'node:test'
 import { newKey as newConversationKey } from '@foundationforest/keys'
-import { entry, fileOf, knock, lockFile, messageItem, profileEntry, startItem } from '@foundationforest/hosts'
+import { entry, fileOf, lockFile, profileEntry } from '@foundationforest/hosts'
+import { knock, messageItem, startItem } from '@foundationforest/conversations'
 import { type EntryAsk, FREE, type FileAsk, type Hooks, type ItemAsk, type KnockAsk } from '../src/choices.ts'
 import { body, first, folderOf, newKey, post, profile, put, startHost } from './world.ts'
 
@@ -40,11 +41,11 @@ describe('the hooks', () => {
       const results = await post(host.url, '/v1/entries', Buffer.concat([p.bytes, yes.bytes, entry(f.writer, 'listing/no', body('no'), t + 1).bytes]), pay)
       assert.deepEqual(results.map((r) => [r.ok, r.error, r.message]), [[true, undefined, undefined], [true, undefined, undefined], [false, 'refused', 'no entry today']])
       assert.deepEqual(
-        asks.map((a) => [a.kind, (a.ask as EntryAsk).entry.fields.path, (a.ask as EntryAsk).joining, (a.ask as EntryAsk).size, a.payment]),
+        asks.map((a) => [a.kind, Object.keys(a.ask as object).sort().join(), (a.ask as EntryAsk).entry.fields.path, (a.ask as EntryAsk).size, a.payment]),
         [
-          ['entry', 'profile', true, p.bytes.length, 'a payment'],
-          ['entry', 'listing/yes', false, yes.bytes.length, 'a payment'],
-          ['entry', 'listing/no', false, entry(f.writer, 'listing/no', body('no'), t + 1).bytes.length, 'a payment'],
+          ['entry', 'entry,size', 'profile', p.bytes.length, 'a payment'],
+          ['entry', 'entry,size', 'listing/yes', yes.bytes.length, 'a payment'],
+          ['entry', 'entry,size', 'listing/no', entry(f.writer, 'listing/no', body('no'), t + 1).bytes.length, 'a payment'],
         ],
       )
 

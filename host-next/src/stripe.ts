@@ -1,6 +1,6 @@
-// Card packs: Stripe's API, and what the host asks of it.
+// Packs: Stripe's API, and what the host asks of it.
 //
-// A pack is a number of credits a card pays for, at the price of one Stripe Price, both settings
+// A pack is a number of credits a payment buys, at the price of one Stripe Price, both settings
 // (main.ts, STRIPE_PACKS). The host asks Stripe what each Price is (`price`: its amount and currency,
 // for its directory); makes a Checkout Session for one pack (`checkout`), Stripe's own page, which
 // sends the person back to the app's page, marked with the folder and the credits it pays for; and
@@ -24,7 +24,7 @@
 /** The Stripe API version this code and its stand-in (test/stripe.ts) follow, sent with every request, as verifier-next's. */
 export const STRIPE_VERSION = '2026-10-28.endive'
 
-/** A Stripe Checkout Session's id, which is a card payment's id here: `cs_test_…` or `cs_live_…`. */
+/** A Stripe Checkout Session's id, which is a payment's id here: `cs_test_…` or `cs_live_…`. */
 export const PAYMENT = /^cs_(test|live)_[A-Za-z0-9]{1,200}$/
 
 /** The mark each session the host makes carries, as its `metadata[forest]`, so one made with the same key for anything else credits nothing. */

@@ -4,7 +4,8 @@
 // the clock starts: what is timed is the host's work. Run on one core: `taskset -c 0 npm run bench`.
 
 import { newKey as newConversationKey } from '@foundationforest/keys'
-import { type Entry, type Item, addressOf, entry, messageItem } from '@foundationforest/hosts'
+import { type Entry, entry } from '@foundationforest/hosts'
+import { type Item, addressOf, messageItem } from '@foundationforest/conversations'
 import { spendInto } from '../client/client.ts'
 import { body, buyer, first, folderOf, gift, moneyHost, piecesOf, post, read, sponsorOf } from '../test/world.ts'
 
@@ -22,14 +23,14 @@ const items: Item[] = []
 const key = newConversationKey()
 for (let n = 0; n < FOLDERS; n++) {
   const f = await folderOf(seed, `bench/${n}`)
-  // 200 entries of about 5 kB, 3.6 credits, and its profile entry.
+  // 200 short entries, about 0.2 credits, and its profile entry.
   await gift(host, sponsor, f.id, 5)
   profiles.push(await first(f, [host.origin], t))
   for (let i = 0; i < EACH; i++) entries.push(entry(f.writer, `listing/${i}`, body(`listing ${i} of folder ${n}`), t + 1 + i))
   if (n === 0) for (let i = 0; i < FOLDERS * EACH; i++) items.push(await messageItem(f.writer, key, body(`message ${i}`), t + i))
 }
 await post(host.url, '/v1/entries', Buffer.concat(profiles.map((e) => e.bytes)))
-// 1,000 short messages, about 1.5 credits: 40 pieces.
+// 1,000 short messages, about 1.4 credits: 40 pieces.
 await spendInto(host.origin, { conversation: await addressOf(key) }, await piecesOf(host, await buyer(host, sponsor, 3), 40))
 
 const rate = (count: number, ms: number) => Math.round((count / ms) * 1000)

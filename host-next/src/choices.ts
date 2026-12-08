@@ -1,7 +1,8 @@
 // The host's choices, in one place: how large an entry, an item, a knock and a file it takes, which
 // file types, how many a request carries, how large a request and a page are, what a write costs and
-// what a piece is worth, how many push subscriptions a folder holds and how often it is pinged, and
-// how much it does at once before it answers busy; and the four hooks, one for each request that may
+// what a piece is worth, how many closed ids of knocks it never held a folder keeps, how many push
+// subscriptions a folder holds and how often it is pinged, and how much it does at once before it
+// answers busy; and the four hooks, one for each request that may
 // cost money (entries, files, items, knocks), each answering take, or refuse with a reason. README.md,
 // How we run it, says each number in words.
 //
@@ -10,7 +11,8 @@
 // otherwise, so 1,000,000 leaves room and every reader takes all this host serves. A file's
 // 50,000,000 is the standard's MAX_FILE_READ.
 
-import type { Entry, Item, Knock } from '@foundationforest/hosts'
+import type { Item, Knock } from '@foundationforest/conversations'
+import type { Entry } from '@foundationforest/hosts'
 
 export const CHOICES = {
   /** The largest entry it takes, on the wire, all three blocks. */
@@ -29,7 +31,7 @@ export const CHOICES = {
   maxRequest: 4 * 1024 * 1024,
   /** The largest request of flags: a hundred flags are about 11 KB. */
   maxFlags: 64 * 1024,
-  /** The largest read of a folder or a conversation, and the largest list or remove request (about 4.9 KB). */
+  /** The largest read of a folder or a conversation, and the largest list or remove request (about 230 bytes). */
   maxAsk: 16 * 1024,
   /** How many entries, items or knocks a page holds at most. */
   pageCount: 1_000,
@@ -43,6 +45,12 @@ export const CHOICES = {
   filePerKB: 370,
   /** What a piece is worth, in millionths of a credit: 0.05 credits, a twentieth. */
   piece: 50_000,
+  /**
+   * Bytes a profile entry that leaves, naming this host no longer, may add free above the largest its
+   * folder has paid for here: a full list of hosts, the standard's eight, each at most 270 bytes in
+   * the entry's text (`https://`, a DNS name's 253 characters, `:65535`, its quotes and a comma).
+   */
+  leavingRoom: 2_160,
   /** The most pieces one buy may ask for: 5 credits, and a hundred blind signatures, about 45 ms. */
   maxBuy: 100,
   /** The most pieces one spend carries. */
@@ -54,15 +62,23 @@ export const CHOICES = {
    * sends halves.
    */
   maxPaidKnocks: 8,
+  /**
+   * Closed ids of knocks it never held, kept for each folder: the latest this many removes. Every id
+   * of a knock it held stays closed for good. The standard keeps every closed id, held or not; only
+   * the folder's own keys can close one, but nothing else bounds them, so past this many the oldest
+   * is forgotten, and a knock with that id is taken again if it comes.
+   */
+  maxClosed: 1_000,
   /** Push subscriptions a folder may hold here: one a key, for a few devices. */
   maxPushes: 5,
   /** Seconds between two pings of one folder, at least: news within them gives one more ping at their end. */
   pushSeconds: 10,
   /**
    * Requests in flight that check a key's signature: entries, lists and removes of knocks, buys,
-   * balance reads and push registrations. One event loop checks them one after another, about 8 ms
-   * a signature, so a full request of entries takes about 0.8 s, and a read waits at most about 6 s
-   * behind eight; more in flight would only wait longer. Past it, busy.
+   * balance reads and push registrations. One event loop checks them one after another: a full
+   * request of entries takes about 0.3 s, and of profile entries, each signed by its main key, about
+   * 1 s, so a read waits at most about 8 s behind eight; more in flight would only wait longer. Past
+   * it, busy.
    */
   maxChecking: 8,
   /**
@@ -83,13 +99,11 @@ export type Choices = typeof CHOICES
 export type Take = { take: true } | { take: false; reason: string }
 
 /**
- * An entry that passed every check, before it is stored. `size` is its bytes on the wire;
- * `replaces` the size of the entry it replaces at its path, if any; `joining` is true for a profile
- * entry of a folder the host holds no live profile entry for (none, or a delete). Never asked about
+ * An entry that passed every check, before it is stored, and its size on the wire. Never asked about
  * a profile entry for a folder the host holds that is no larger than the one it holds: the standard
  * says a host MUST NOT refuse that, so the request code takes it without asking.
  */
-export type EntryAsk = { entry: Entry; size: number; replaces?: number; joining: boolean }
+export type EntryAsk = { entry: Entry; size: number }
 /** A file's bytes that passed every check, already written, before the host keeps them: the folders whose current entries name them, and the addresses of the conversations whose items do. */
 export type FileAsk = { sha256: string; type: string; size: number; folders: string[]; conversations: string[] }
 /** An item that passed every check, before it is numbered. */

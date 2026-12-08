@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@cloudflare/privacypass-ts": "0.9.0",
+    "@foundationforest/conversations": "file:../standard-next/conversations",
     "@foundationforest/hosts": "file:../standard-next/hosts",
     "@foundationforest/keys": "file:../standard-next/keys",
     "@scure/base": "2.4.0"

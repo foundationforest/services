@@ -1,12 +1,14 @@
 // This README says what the code does: its choices are choices.ts's, a price as credits; the codes
-// its API lists for the host API are every code the standard has a host answer, for the credit
-// routes, every code of the money's own, and for the push route, every code of the pushes' own.
+// its API lists for the host API are every code the standard has a host answer, hosts' and
+// conversations', for the credit routes, every code of the money's own, and for the push route,
+// every code of the pushes' own; its database table names every table store.ts makes; its credit
+// routes are the client's; and one word, payment, for what Stripe takes.
 
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { CODES } from '@foundationforest/hosts'
-import { millionthsOf } from '../client/client.ts'
+import { ALL_CODES } from '@foundationforest/conversations'
+import { PATHS, millionthsOf } from '../client/client.ts'
 import { CHOICES } from '../src/choices.ts'
 import { MONEY_CODES } from '../src/money.ts'
 import { PUSH_CODES } from '../src/pushes.ts'
@@ -42,7 +44,19 @@ test('its choices are choices.ts’s', () => {
 test('its API lists every code a host answers, and no other; for the credit routes, every code of the money’s own; for the push route, the pushes’', () => {
   const routeOf = (request: string) => (/\/credits\/|private-token-issuer-directory/.test(request) ? 'money' : /\/push\b/.test(request) ? 'push' : 'host')
   const codes = (route: string) => new Set(table('## Its API').filter(([request]) => routeOf(request!) === route).flatMap((cells) => quoted(cells[2]!)))
-  assert.deepEqual([...codes('host')].sort(), CODES.filter((c) => c !== 'locked').sort(), 'locked is a reader’s code, never a host’s')
+  assert.deepEqual([...codes('host')].sort(), ALL_CODES.filter((c) => c !== 'locked' && c !== 'unreachable').sort(), 'locked is a reader’s code and unreachable a client’s, never a host’s')
   assert.deepEqual([...codes('money')].sort(), [...MONEY_CODES].sort())
   assert.deepEqual([...codes('push')].sort(), [...PUSH_CODES].sort())
+})
+
+test('what it keeps: every table of the database, each named once', () => {
+  const made = [...readFileSync(new URL('../src/store.ts', import.meta.url), 'utf8').matchAll(/CREATE TABLE (\w+)/g)].map((m) => m[1]!)
+  const named = table('### The database').flatMap(([tables]) => quoted(tables!))
+  assert.deepEqual(named.toSorted(), made.toSorted())
+})
+
+test('its credit routes are the client’s, and what Stripe takes has one name, payment', () => {
+  const routes = table('## Its API').map(([request]) => /^`(?:GET|POST|PUT) ([^`?]+)/.exec(request!)?.[1])
+  for (const path of Object.values(PATHS)) assert.ok(routes.includes(path), path)
+  assert.doesNotMatch(readme, /\bcards?\b/i)
 })

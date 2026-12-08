@@ -2,7 +2,7 @@
 // the directory, the buy, the pieces finished and listed, a buy finished later from what the app
 // keeps, every answer that must finish nothing, and the host's own blind signing (src/pieces.ts),
 // which answers as Cloudflare's `Issuer` does, byte for byte. Then the rest an app does with it: the
-// texts a key signs, a gift's reference, credits as text, a knock's payment and what it spent, card
+// texts a key signs, a gift's reference, credits as text, a knock's payment and what it spent,
 // payments kept and redeemed, and when to refill. The host's routes through this client are
 // credits.test.ts.
 
@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { Token, genericBatched, publicVerif } from '@cloudflare/privacypass-ts'
-import { knock } from '@foundationforest/hosts'
+import { knock } from '@foundationforest/conversations'
 import { newKey as newConversationKey } from '@foundationforest/keys'
 import { base58, base64urlnopad as b64u } from '@scure/base'
 import {
@@ -29,7 +29,7 @@ import {
   millionthsOf,
   newSalt,
   pieceList,
-  redeemCards,
+  redeemPayments,
   referenceOf,
   refillDelay,
   serviceOf,
@@ -119,8 +119,9 @@ test('the host’s own blind signing answers as Cloudflare’s Issuer does, and 
   const key = await keyFrom(new Uint8Array(await crypto.subtle.exportKey('pkcs8', stand.keys.privateKey)))
   assert.deepEqual(key.published, stand.key, 'the key the directory publishes')
   const b = await buy(stand.info, 2)
-  const answered = answer(b.request, key)
+  const { response: answered, filled } = answer(b.request, key)
   assert.deepEqual(answered, await stand.answer(b.request), 'byte for byte: RSABSSA-SHA384-PSS-Deterministic')
+  assert.equal(filled, 2, 'both slots filled')
   const pieces = await finish(b.pending, answered)
   const ids = pieces.map((p) => checkPiece(p.piece, pieceCheck(stand.origin, key)))
   assert.deepEqual(ids, b.pending.blinds.map((blind) => Buffer.from(b64u.decode(blind.nonce)).toString('hex')), 'each by its nonce')
@@ -211,7 +212,7 @@ test('a knock’s payment: each knock’s own piece, by position, in each half; 
   assert.deepEqual(spentBy(results, pieces), { spent: [pieces[0], pieces[3]], kept: [pieces[1], pieces[2]] }, 'already here and refused spend nothing')
 })
 
-test('card payments: kept before the page opens; redeemed, used, expired or unknown ones dropped, the rest kept', async () => {
+test('payments: kept before the page opens; redeemed, used, expired or unknown ones dropped, the rest kept', async () => {
   const order: string[] = []
   const answers: Record<string, [number, object]> = {
     cs_test_paid: [200, { added: 500_000_000 }],
@@ -222,20 +223,20 @@ test('card payments: kept before the page opens; redeemed, used, expired or unkn
     cs_test_down: [502, { error: 'payment_unavailable' }],
   }
   const fake = (async (url: string, init: RequestInit) => {
-    const body = JSON.parse(init.body as string) as { card?: string }
-    if (url.endsWith('/credits/card')) {
+    const body = JSON.parse(init.body as string) as { payment?: string }
+    if (url.endsWith('/credits/payment')) {
       order.push('asked')
       return Response.json({ payment: 'cs_test_new', url: 'https://checkout.stripe.com/c/pay/cs_test_new' })
     }
-    if (body.card === 'cs_test_offline') throw new TypeError('fetch failed')
-    const [status, json] = answers[body.card!]!
+    if (body.payment === 'cs_test_offline') throw new TypeError('fetch failed')
+    const [status, json] = answers[body.payment!]!
     return Response.json(json, { status })
   }) as typeof fetch
   const url = await checkout(stand.origin, 'folder', 500, 'https://app.example', (payment) => void order.push(`kept ${payment}`), fake)
   order.push(`opened ${url}`)
   assert.deepEqual(order, ['asked', 'kept cs_test_new', 'opened https://checkout.stripe.com/c/pay/cs_test_new'])
   await assert.rejects(checkout(stand.origin, 'folder', 500, 'https://app.example', () => Promise.reject(new Error('the disk is full')), fake), /disk is full/, 'not kept: no page')
-  assert.deepEqual(await redeemCards(stand.origin, [...Object.keys(answers), 'cs_test_offline'], fake), { added: 500_000_000, left: ['cs_test_waiting', 'cs_test_down', 'cs_test_offline'] })
+  assert.deepEqual(await redeemPayments(stand.origin, [...Object.keys(answers), 'cs_test_offline'], fake), { added: 500_000_000, left: ['cs_test_waiting', 'cs_test_down', 'cs_test_offline'] })
 })
 
 test('a stock runs low, and is refilled at a random time in the next hour, never at once', () => {
