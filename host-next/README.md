@@ -227,14 +227,19 @@ own (`MONEY_CODES` in `src/money.ts`, `PUSH_CODES` in `src/pushes.ts`), answered
   it does not know or no folder or address, or a list or remove it refuses (with its code); 404 and
   405 for a path or a method that is not here.
 - A refusal the standard has no code for is `invalid`.
+- Past a cap ([Its choices](#its-choices)), a request is answered 503 with `Retry-After` in whole
+  seconds, before its body is read: nothing is taken, paid or stored, and the standard's client, like
+  `client/client.ts`, sends it once more after that wait. A read is never counted.
 - Amounts are in millionths of a credit. A money code's status: 400 for `bad_request`, `not_a_buy`,
   `too_many`, `piece` and `bad_return_url`; 402 `not_paid`; 403 `not_signed`; 404 `unknown`, a card
   payment this host did not make; 409 `spent` and `used`; 410 `expired`, a page that expired unpaid;
-  502 `payment_unavailable`, Stripe failing; 503 `not_for_sale`, a host with no packs. A push code's:
+  502 `payment_unavailable`, Stripe failing; 503 `not_for_sale`, a host with no packs, with no
+  `Retry-After`, so no client waits on it. A push code's:
   400 for `bad_request`, `push_service`, an endpoint at no push service it pings, and `too_many`; 403
   `not_signed`.
-- Every answer carries `access-control-allow-origin: *` and exposes `forest-cursor`, so an app in a
-  browser reads it; a preflight allows `content-type` and `forest-payment`.
+- Every answer carries `access-control-allow-origin: *` and exposes `forest-cursor` and
+  `retry-after`, so an app in a browser reads them; a preflight allows `content-type` and
+  `forest-payment`.
 
 ## How we run it
 
@@ -266,9 +271,17 @@ All in `src/choices.ts`.
 | Knocks a request, each with its piece | `maxPaidKnocks` | 8 |
 | Push subscriptions a folder | `maxPushes` | 5, one a key |
 | Between two pings of one folder, at least | `pushSeconds` | 10 seconds |
+| Requests in flight that check a key's signature: entries, lists and removes of knocks, buys, balance reads, push registrations | `maxChecking` | 8 |
+| Bytes of writes' bodies held in memory at once: uploads, and requests of entries, items, knocks or flags, each at the size it is read to | `maxHeld` | 1,000,000,000, but one write alone always |
+| What a busy answer asks a client to wait, its `Retry-After` | `busySeconds` | 1 second |
 | How long it keeps a conversation, its files and a folder's knocks | | As long as it runs |
 | How long it keeps a push subscription | | Until its push service says it is gone, its key ends, or its folder leaves this host |
 | What it logs | | Only what failed: a request (500), by its path; Stripe (502), with its status and codes; or deleting a file's bytes. Each with the error's message, every folder id, address, knock id, key id and hash taken out. And, when it starts, one line saying where it listens |
+
+The caps are sized for one Railway service of 8 vCPU and 8 GB. Node checks signatures on one core,
+one after another: a full request of entries takes about 0.8 seconds, so a read waits at most about
+6 seconds behind eight. 1,000,000,000 bytes are twenty of the largest file, about twice that at most
+while each is joined, with room left for Node and the pages it serves.
 
 ### Prices
 
@@ -318,8 +331,8 @@ allows it.
 
 One replica, never more, since everything it keeps is in one SQLite file written by one process;
 and a volume for `DATA_DIR`, or a deploy loses every folder. `deploy/Dockerfile`, built from the
-repo root: Node 22.22.2 and git, `standard.sh` with `STANDARD_NEXT`, `npm ci --omit=dev`, then
-`node src/main.ts`.
+repo root: Node 24.23.0 (which `@cloudflare/blindrsa-ts`, under `privacypass-ts`, asks for) and git,
+`standard.sh` with `STANDARD_NEXT`, `npm ci --omit=dev`, then `node src/main.ts`.
 
 ```
 ./standard.sh                     # from the repo root: the standard at STANDARD and at STANDARD_NEXT
@@ -343,20 +356,22 @@ It uses `@foundationforest/hosts` and `@foundationforest/keys` through `file:` l
 then `npm install` here writes the lockfile again. Run with `npm start`, it keeps everything in
 `data/`, which `.gitignore` covers.
 
-`npm run bench`, on one core of a 4-core Intel Xeon at 2.10 GHz, Node 22.23, over loopback,
+`npm run bench`, on one core of a 4-core Intel Xeon at 2.30 GHz, Node 24.23, over loopback,
 charging, with everything signed before the clock starts:
 
 | What | A second |
 |---|---|
-| Entries checked and stored, 100 a request | about 110 |
+| Entries checked and stored, 100 a request | about 120 |
 | Entries served, the feed in pages of 1,000 | about 17,000 |
-| Items taken, 100 a request | about 10,000 |
+| Items taken, 100 a request | about 11,000 |
 
 `test/` covers, on loopback against a real SQLite file and real HTTP: the standard's host check
 through `scripts/check-host.ts`, twice with one seed, files on disk and in a stand-in S3; what it
 keeps across a restart and what it drops; its folders against the standard's test host; a copy taken
 mid-write; each file step; the hooks; the money, with a stand-in Stripe and Cloudflare's Privacy
-Pass code; push pings, with a stand-in push service; and this README's choices and codes.
+Pass code; push pings, with a stand-in push service; the caps under load, each holding while reads
+are answered, and the standard's client and this one sending again; and this README's choices and
+codes.
 
 ## Promises
 
@@ -422,13 +437,16 @@ Pass code; push pings, with a stand-in push service; and this README's choices a
   each.
 - **Anyone who knows a knock id can raise its flag,** so they can have its folder pinged once every
   10 seconds, at no cost.
-- **Reads, flags, lists and removes are free and have no limit:** anyone can keep it busy.
-- **One process:** a request of entries holds every other request while its signatures are checked,
-  about 7 ms an entry on one core.
+- **Reads, flags, lists and removes are free:** anyone can keep it busy, and, sending slowly, hold
+  the caps full, so that writes and requests that check a signature are answered busy until those
+  slow requests end, five minutes at most (Node's request timeout).
+- **One process:** a request that checks signatures holds every other request while it checks them,
+  about 8 ms an entry on one core; with at most 8 in flight, a read waits about 6 seconds at most.
 - **A profile entry over 1,000,000 bytes is refused:** about 110 live keys past the first, or 240
   ended ones. A folder that reaches it starts again: a delete at `profile`, then a first profile
   entry.
-- **An upload is held in memory whole** while it is checked and written.
+- **An upload is held in memory whole** while it is checked and written, as is each write's request:
+  1,000,000,000 bytes at once at most, though one write alone is always taken.
 - **A database restored from an older copy, with files in a bucket, can name bytes the bucket no
   longer holds:** a read of them answers 404, and an upload of them `already here`.
 - **The platform in front of it may log** each request's network address and path; this host does
@@ -472,6 +490,9 @@ person.
 The app keeps each card payment's id from before its page opens, and redeems it when it comes back
 or at its next start, so the host asks Stripe then: there is no route for Stripe to call, and no
 secret to check its calls with.
+
+**Why no limit for each sender?**
+It would need each request's network address, which this host never keeps.
 
 **Why 1,000,000 bytes, not 1 MiB?**
 The standard's reader skips anything over 1 MiB (1,048,576 bytes) unless told otherwise, and an

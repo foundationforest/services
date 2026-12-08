@@ -20,12 +20,13 @@
 #                against the whole host, the host API's own tests and its storage's, its credits',
 #                its credits client's alone against Cloudflare's own Privacy Pass issuer, and its
 #                morning email's, against a stand-in Resend
-#   host-next    its type-check and its tests: the standard's host check twice with one seed, charging,
-#                files on disk and in a stand-in S3; what it keeps across a restart and what it drops,
-#                checked against the standard's own test host; its files' steps; its money: prices,
-#                pieces, gifts, and packs against a stand-in Stripe, and its client alone against
-#                Cloudflare's own Privacy Pass issuer; its push pings, against a stand-in push
-#                service; its README's numbers
+#   host-next    its type-check and its tests, on Node 24, which @cloudflare/blindrsa-ts asks for:
+#                the standard's host check twice with one seed, charging, files on disk and in a
+#                stand-in S3; what it keeps across a restart and what it drops, checked against the
+#                standard's own test host; its files' steps; its money: prices, pieces, gifts, and
+#                packs against a stand-in Stripe, and its client alone against Cloudflare's own
+#                Privacy Pass issuer; its push pings, against a stand-in push service; its caps under
+#                load, with the standard's client and its own sending again; its README's numbers
 #   e2e          the end-to-end test's type-check, which reads the verifier's, host's, index's and
 #                the MCP server's code it starts, and the MCP server's reference app and test client
 #                it acts through
@@ -173,7 +174,7 @@ jobs:
           ref: ${{ inputs.ref }}
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version: '24'
       - name: Install
         run: |
           ./standard.sh

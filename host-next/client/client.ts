@@ -20,11 +20,12 @@
 // (`redeemCards`), so closing the page after paying loses nothing.
 //
 // It also registers a folder's push subscription at a host, this host's own (`registerPush`; see
-// ../README.md, Pushes).
+// ../README.md, Pushes). A host that answers busy is waited on, a short while at most, and sent the
+// same request once more, as the standard's client does (`send`).
 
 import { AuthenticatorInput, Token, TokenChallenge, genericBatched, publicVerif } from '@cloudflare/privacypass-ts'
 import { sign } from '@foundationforest/keys'
-import { type Knock, type Payment, type Result, type Writer, splitUnits } from '@foundationforest/hosts'
+import { type Knock, MAX_BUSY_WAIT_MS, type Payment, type Result, type Writer, splitUnits } from '@foundationforest/hosts'
 import { base58, base64urlnopad } from '@scure/base'
 
 const { BLIND_RSA, BlindRSAMode, TokenRequest, convertRSASSAPSSToEnc } = publicVerif
@@ -320,12 +321,43 @@ export class HostSaid extends Error {
   }
 }
 
+/**
+ * One request. A host that answers busy, 503 with Retry-After in whole seconds, has done nothing with
+ * it, so after that wait, when it is the standard's MAX_BUSY_WAIT_MS or less, the same request goes
+ * once more; the request's signal ends the wait too. Any other answer, a longer wait, or busy again,
+ * is given as it is: so is a 503 with no Retry-After, such as `not_for_sale`.
+ */
+async function send(fetchWith: typeof fetch, url: string, init: RequestInit): Promise<Response> {
+  const res = await fetchWith(url, init)
+  const after = res.headers.get('retry-after')
+  if (res.status !== 503 || after === null || !/^[0-9]+$/.test(after) || Number(after) * 1000 > MAX_BUSY_WAIT_MS) return res
+  await res.body?.cancel()
+  await wait(Number(after) * 1000, init.signal ?? undefined)
+  return fetchWith(url, init)
+}
+
+/** A wait of `ms`, which `signal` ends early, with its reason. */
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason)
+    const stop = () => {
+      clearTimeout(timer)
+      reject(signal!.reason)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', stop)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', stop, { once: true })
+  })
+}
+
 const postJson = (fetchWith: typeof fetch, url: string, body: unknown) =>
-  fetchWith(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) })
+  send(fetchWith, url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) })
 
 /** The host at `origin`, from its directory; null when it sells no pieces (its directory is not there). */
 export async function serviceAt(origin: string, fetchWith: typeof fetch = fetch): Promise<Service | null> {
-  const res = await fetchWith(`${origin}${DIRECTORY_PATH}`, { redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) })
+  const res = await send(fetchWith, `${origin}${DIRECTORY_PATH}`, { redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) })
   if (res.status === 404) {
     await res.body?.cancel()
     return null
@@ -482,7 +514,7 @@ export function pushMessage(origin: string, folder: string, time: number, endpoi
 
 /** A host's push key: the VAPID public key an app subscribes with (its `applicationServerKey`), base64url. */
 export async function pushKey(origin: string, fetchWith: typeof fetch = fetch): Promise<string> {
-  const res = await fetchWith(`${origin}${PUSH_PATH}`, { redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) })
+  const res = await send(fetchWith, `${origin}${PUSH_PATH}`, { redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) })
   return (await answered<{ key: string }>(origin, res, 'gave no push key')).key
 }
 

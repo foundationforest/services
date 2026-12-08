@@ -1,9 +1,9 @@
 // The host's choices, in one place: how large an entry, an item, a knock and a file it takes, which
 // file types, how many a request carries, how large a request and a page are, what a write costs and
-// what a piece is worth, how many push subscriptions a folder holds and how often it is pinged; and
-// the four hooks, one for each request that may cost money (entries,
-// files, items, knocks), each answering take, or refuse with a reason. README.md, How we run it, says
-// each number in words.
+// what a piece is worth, how many push subscriptions a folder holds and how often it is pinged, and
+// how much it does at once before it answers busy; and the four hooks, one for each request that may
+// cost money (entries, files, items, knocks), each answering take, or refuse with a reason. README.md,
+// How we run it, says each number in words.
 //
 // The sizes are in decimal bytes on purpose: a reader takes an entry, and a page's item or knock with
 // the host's own block in front, up to the standard's MAX_ENTRY_READ, 1,048,576 bytes, unless told
@@ -58,6 +58,23 @@ export const CHOICES = {
   maxPushes: 5,
   /** Seconds between two pings of one folder, at least: news within them gives one more ping at their end. */
   pushSeconds: 10,
+  /**
+   * Requests in flight that check a key's signature: entries, lists and removes of knocks, buys,
+   * balance reads and push registrations. One event loop checks them one after another, about 8 ms
+   * a signature, so a full request of entries takes about 0.8 s, and a read waits at most about 6 s
+   * behind eight; more in flight would only wait longer. Past it, busy.
+   */
+  maxChecking: 8,
+  /**
+   * Bytes of writes' bodies held in memory at once: each upload, and each request of entries,
+   * items, knocks or flags, counted at the size it is read to. Sized for one Railway service of
+   * 8 GB: twenty of the largest file, about twice that at most while each is joined, with room for
+   * Node and the pages it serves. Past it, busy, but one write alone is always taken, whatever its
+   * size, so none waits for good.
+   */
+  maxHeld: 1_000_000_000,
+  /** Seconds a busy answer asks a client to wait, its Retry-After: about one full request's check. */
+  busySeconds: 1,
 }
 
 export type Choices = typeof CHOICES
