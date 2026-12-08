@@ -12,6 +12,11 @@
 // charge, and it answers money.ts's routes beside the host API. Made with `pushes`, it answers
 // pushes.ts's route too, and pings a folder's push subscriptions after a write of knocks or flags
 // for it commits.
+//
+// Under load, two caps (choices.ts): requests in flight that check a key's signature, and bytes of
+// writes' bodies held in memory. Past either, a request is answered busy, 503 with Retry-After,
+// before its body is read, as the standard lets a host: nothing is taken, paid or stored, and the
+// standard's client sends it once more. Reads are never counted, so they are always answered.
 
 import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
@@ -45,7 +50,7 @@ import {
 } from '@foundationforest/hosts'
 import { CHOICES, type Choices, FREE, type Hooks } from './choices.ts'
 import { type Files, type FilesAt, filesAt } from './files.ts'
-import { PUSH_PATH } from '../client/client.ts'
+import { PATHS, PUSH_PATH } from '../client/client.ts'
 import { MONEY_ROUTES, Money, type MoneyOptions } from './money.ts'
 import { type PushOptions, Pushes } from './pushes.ts'
 import { PaymentUnavailable } from './stripe.ts'
@@ -89,6 +94,8 @@ export class Host {
   origin: string
   /** Where it listens, once it does. */
   url = ''
+  /** What the caps count now: requests in flight that check a key's signature, and bytes of writes' bodies held. */
+  readonly load = { checking: 0, held: 0 }
   private readonly now: () => number
   private readonly locks = new Map<string, Promise<unknown>>()
   private sweeping?: Promise<void>
@@ -427,6 +434,37 @@ export class Host {
     if (!methods.length) return void res.writeHead(404, CORS).end()
     if (req.method === 'OPTIONS') return void res.writeHead(204, { ...CORS, ...PREFLIGHT, 'access-control-allow-methods': methods.join(', ') }).end()
     if (!methods.includes(req.method ?? '')) return void res.writeHead(405, { ...CORS, allow: methods.join(', ') }).end()
+    // A place under the caps, before any body is read. A file's bytes take theirs once its headers
+    // pass their checks, the only point where the size it is read to is known (serve).
+    const post = req.method === 'POST'
+    const limit = post ? WRITES[url.pathname] : undefined
+    const leave = this.enter(post && CHECKS.has(url.pathname), limit ? Math.min(declaredSize(req) ?? limit(this.choices), limit(this.choices)) : 0)
+    if (!leave) return busy(req, res, this.choices)
+    try {
+      await this.serve(req, res, url, file, money, push)
+    } finally {
+      leave()
+    }
+  }
+
+  /**
+   * A place under the caps: `checks` for a request that checks a key's signature, `bytes` for the
+   * body a write is read to. The function that gives it back once the answer is done, or undefined
+   * when a cap is full. One write alone always has a place, whatever its size.
+   */
+  private enter(checks: boolean, bytes: number): (() => void) | undefined {
+    const { load, choices } = this
+    if (checks && load.checking >= choices.maxChecking) return undefined
+    if (bytes > 0 && load.held > 0 && load.held + bytes > choices.maxHeld) return undefined
+    if (checks) load.checking++
+    load.held += bytes
+    return () => {
+      if (checks) load.checking--
+      load.held -= bytes
+    }
+  }
+
+  private async serve(req: IncomingMessage, res: ServerResponse, url: URL, file: string | undefined, money: (typeof MONEY_ROUTES)[string] | undefined, push: boolean | undefined) {
     const payment = req.headers['forest-payment'] as string | undefined
 
     if (money) {
@@ -463,10 +501,17 @@ export class Host {
       const ask = this.fileAsk(file, type, declared)
       if (!('read' in ask)) return unread(res, 400, ask)
       // With no size declared, read no further than the largest size named, or than it takes.
-      const body = await readBody(req, Math.min(ask.read, this.choices.maxFile))
-      if (!body) return ask.read > this.choices.maxFile ? unread(res, 413) : unread(res, 400, { ok: false, error: 'shape', message: 'longer than any size named for these bytes' })
-      const answer = await this.upload(file, type, body, payment)
-      return sendJson(res, answer.ok ? 200 : 400, answer)
+      const read = Math.min(ask.read, this.choices.maxFile)
+      const leave = this.enter(false, read)
+      if (!leave) return busy(req, res, this.choices)
+      try {
+        const body = await readBody(req, read)
+        if (!body) return ask.read > this.choices.maxFile ? unread(res, 413) : unread(res, 400, { ok: false, error: 'shape', message: 'longer than any size named for these bytes' })
+        const answer = await this.upload(file, type, body, payment)
+        return sendJson(res, answer.ok ? 200 : 400, answer)
+      } finally {
+        leave()
+      }
     }
 
     const body = await readBody(req, LIMIT[url.pathname]!(this.choices))
@@ -536,20 +581,28 @@ const ROUTES: { [path: string]: string[] } = {
   '/v1/knocks/remove': ['POST'],
 }
 
-/** The most bytes each path reads in a request's body. */
-const LIMIT: { [path: string]: (c: Choices) => number } = {
+/** The most bytes each path reads in a write's body, which counts toward maxHeld (choices.ts). */
+const WRITES: { [path: string]: (c: Choices) => number } = {
   '/v1/entries': (c) => c.maxRequest,
   '/v1/items': (c) => c.maxRequest,
   '/v1/knocks': (c) => c.maxRequest,
   '/v1/flags': (c) => c.maxFlags,
+}
+
+/** The most bytes each path reads in a request's body: a write's, or a read's, list's or remove's ask. */
+const LIMIT: { [path: string]: (c: Choices) => number } = {
+  ...WRITES,
   '/v1/folder': (c) => c.maxAsk,
   '/v1/conversation': (c) => c.maxAsk,
   '/v1/knocks/list': (c) => c.maxAsk,
   '/v1/knocks/remove': (c) => c.maxAsk,
 }
 
-/** Any page may read anything here, so an app in a browser can: a host has no login and no cookie. */
-const CORS = { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'forest-cursor' }
+/** The POST paths whose requests check a key's signature, which count toward maxChecking (choices.ts). */
+const CHECKS = new Set(['/v1/entries', '/v1/knocks/list', '/v1/knocks/remove', PATHS.buy, PATHS.balance, PUSH_PATH])
+
+/** Any page may read anything here, so an app in a browser can: a host has no login and no cookie. Retry-After is no header a browser shows a page unless told, and the standard's client reads it. */
+const CORS = { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'forest-cursor, retry-after' }
 const PREFLIGHT = { 'access-control-allow-headers': 'content-type, forest-payment', 'access-control-max-age': '86400' }
 
 /** A URL's `after`: 0 when absent, else a whole number from 0; undefined for anything else. */
@@ -601,6 +654,18 @@ function sendPage(res: ServerResponse, cursor: number, parts: Uint8Array[]) {
 
 function sendJson(res: ServerResponse, status: number, value: object) {
   res.writeHead(status, { ...CORS, 'content-type': 'application/json' }).end(JSON.stringify(value))
+}
+
+/**
+ * Busy, past a cap, before the body is read: 503 with Retry-After in whole seconds, and nothing
+ * done. For a body of a declared length no larger than any this host takes, the connection stays
+ * open, unlike `unread`'s: Node reads the rest and drops it, so a browser still sending reads this
+ * answer, not a reset, and sends again. Any other body could go on for good, so it closes.
+ */
+function busy(req: IncomingMessage, res: ServerResponse, choices: Choices) {
+  const declared = declaredSize(req)
+  const open = declared !== undefined && declared <= choices.maxFile
+  res.writeHead(503, { ...CORS, ...(!open && { connection: 'close' }), 'retry-after': String(choices.busySeconds) }).end()
 }
 
 /** An answer before the body is read, or after it was cut off: the connection closes, so what is left is never read. */

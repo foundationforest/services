@@ -136,6 +136,6 @@ Plain words, no em-dashes.
   whole repo) if it shapes these services, otherwise in a comment beside the code. Ask only when the
   choice spends money.
 - No private key, no phrase and no keyed URL ever goes in the repo.
-- Run what `.github/workflows/checks.yml` runs before you push (Node 22.18 or later). A test that
-  skips fails CI: the summary must say `# skipped 0`. The slower check, the MCP server's smoke
-  test against the deployed copy, is in its README.
+- Run what `.github/workflows/checks.yml` runs before you push (Node 22.18 or later, 24 for
+  host-next). A test that skips fails CI: the summary must say `# skipped 0`. The slower check, the
+  MCP server's smoke test against the deployed copy, is in its README.

@@ -6,11 +6,11 @@
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
-    "node": ">=22.18"
+    "node": ">=24"
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/main.ts",
-    "test": "node --disable-warning=ExperimentalWarning --test --test-force-exit test/*.test.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=tap --test-force-exit test/*.test.ts",
     "check": "tsc --noEmit",
     "bench": "node --disable-warning=ExperimentalWarning bench/bench.ts",
     "check-host": "node --disable-warning=ExperimentalWarning scripts/check-host.ts"
@@ -22,7 +22,7 @@
     "@scure/base": "2.4.0"
   },
   "devDependencies": {
-    "@types/node": "22.20.2",
+    "@types/node": "24.19.4",
     "typescript": "5.9.3"
   }
 }

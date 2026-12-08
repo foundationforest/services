@@ -21,7 +21,7 @@ A pin is the one commit of another repo that every service here uses: `STANDARD`
 
 ## Run a copy
 
-Each service's directory has its own `deploy/Dockerfile`, built from the repo root, and a README that lists its settings. On your own machine, with Node 22.18 or later, `./standard.sh` fetches [the standard](https://github.com/foundationforest/standards) and [the markets](https://github.com/foundationforest/markets) at their pins, then `npm ci && npm start` in any service's directory; the verifier first fetches its face models (`npm run fetch -- models`), and the index builds its place file (`npm run places`).
+Each service's directory has its own `deploy/Dockerfile`, built from the repo root, and a README that lists its settings. On your own machine, with Node 22.18 or later, 24 for host-next, `./standard.sh` fetches [the standard](https://github.com/foundationforest/standards) and [the markets](https://github.com/foundationforest/markets) at their pins, then `npm ci && npm start` in any service's directory; the verifier first fetches its face models (`npm run fetch -- models`), and the index builds its place file (`npm run places`).
 
 ## At launch
 
