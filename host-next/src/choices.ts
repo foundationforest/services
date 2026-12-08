@@ -1,6 +1,7 @@
 // The host's choices, in one place: how large an entry, an item, a knock and a file it takes, which
 // file types, how many a request carries, how large a request and a page are, what a write costs and
-// what a piece is worth; and the four hooks, one for each request that may cost money (entries,
+// what a piece is worth, how many push subscriptions a folder holds and how often it is pinged; and
+// the four hooks, one for each request that may cost money (entries,
 // files, items, knocks), each answering take, or refuse with a reason. README.md, How we run it, says
 // each number in words.
 //
@@ -53,6 +54,10 @@ export const CHOICES = {
    * sends halves.
    */
   maxPaidKnocks: 8,
+  /** Push subscriptions a folder may hold here: one a key, for a few devices. */
+  maxPushes: 5,
+  /** Seconds between two pings of one folder, at least: news within them gives one more ping at their end. */
+  pushSeconds: 10,
 }
 
 export type Choices = typeof CHOICES

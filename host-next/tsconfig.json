@@ -23,6 +23,7 @@
     "client",
     "src",
     "test",
-    "bench"
+    "bench",
+    "scripts"
   ]
 }

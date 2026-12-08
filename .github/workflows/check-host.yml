@@ -1,0 +1,40 @@
+# The standard's host check against a running copy of host-next, paid as an app pays
+# (host-next/scripts/check-host.ts): run by hand, from its button in the Actions tab, with the copy's
+# origin. It reads two repository secrets: SEED, the check's seed, and SPONSOR_KEY, the secret of a
+# sponsor that copy's SPONSORS lists, which tops up the check's bank folder with a gift before each
+# run. Every check ok passes the job.
+
+name: Check a host
+
+on:
+  workflow_dispatch:
+    inputs:
+      origin:
+        description: The host's origin, https://host.example
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Install
+        run: |
+          ./standard.sh
+          (cd host-next && npm ci --no-audit --no-fund)
+      - name: Check
+        working-directory: host-next
+        # The origin goes through the environment, never into the command's text.
+        env:
+          ORIGIN: ${{ inputs.origin }}
+          SEED: ${{ secrets.SEED }}
+          SPONSOR_KEY: ${{ secrets.SPONSOR_KEY }}
+        run: npm run check-host -- "$ORIGIN"

@@ -25,6 +25,11 @@
 //                          once: nothing beside it, so nothing ties a gift to the folder it credited
 //   bill                   how many credits each sponsor's tickets gave
 //
+// and its push subscriptions (pushes.ts), with no time either:
+//
+//   pushes                 each folder's push subscriptions, one a key that registered one: the
+//                          push service's endpoint alone
+//
 // It keeps only what counts. Taking an entry drops, in the same transaction, what the standard says
 // no longer counts (hosts/README.md, Taking an entry in, and Which entry counts): the entry it
 // replaces; on a delete at `profile`, every other entry of the folder and its knocks; on a profile
@@ -46,7 +51,7 @@ import { type Entry, type Item, type Knock, PROFILE_PATH, isDelete, keysOf, read
 
 /** Marks the file as this host's: a file in any other layout, today's host's among them, is refused. */
 const APPLICATION_ID = 0x466f7265
-const VERSION = 2
+const VERSION = 3
 
 const LAYOUT = `
   CREATE TABLE entries (
@@ -105,6 +110,8 @@ const LAYOUT = `
   CREATE TABLE buys (reference TEXT PRIMARY KEY) WITHOUT ROWID;
   CREATE TABLE used (reference TEXT PRIMARY KEY) WITHOUT ROWID;
   CREATE TABLE bill (sponsor TEXT PRIMARY KEY, credits INTEGER NOT NULL) WITHOUT ROWID;
+  CREATE TABLE pushes (folder TEXT NOT NULL, key TEXT NOT NULL, endpoint TEXT NOT NULL, PRIMARY KEY (folder, key)) WITHOUT ROWID;
+  CREATE INDEX pushes_by_endpoint ON pushes (endpoint);
   PRAGMA application_id = ${APPLICATION_ID};
   PRAGMA user_version = ${VERSION};
 `
@@ -421,6 +428,40 @@ export class Store {
   /** How many credits each sponsor's tickets gave. */
   bills(): Record<string, number> {
     return Object.fromEntries((this.q('SELECT sponsor, credits FROM bill').all() as Got[]).map((r) => [r.sponsor as string, r.credits as number]))
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Push subscriptions (pushes.ts)
+
+  /** How many push subscriptions a folder holds, and whether this key's is one of them. */
+  pushCount(folder: string, key: string): { count: number; held: boolean } {
+    const found = this.q('SELECT count(*) AS count, sum(key = ?) AS held FROM pushes WHERE folder = ?').get(key, folder) as Got
+    return { count: found.count as number, held: ((found.held as number | null) ?? 0) > 0 }
+  }
+
+  /** A key's push subscription for a folder, in place of the one it had. Inside the caller's transaction. */
+  setPush(folder: string, key: string, endpoint: string): void {
+    this.q('INSERT INTO pushes (folder, key, endpoint) VALUES (?, ?, ?) ON CONFLICT (folder, key) DO UPDATE SET endpoint = excluded.endpoint').run(folder, key, endpoint)
+  }
+
+  /** Drop a key's push subscription for a folder. */
+  dropPush(folder: string, key: string): void {
+    this.q('DELETE FROM pushes WHERE folder = ? AND key = ?').run(folder, key)
+  }
+
+  /** Keep only the folder's push subscriptions by these keys. Inside the caller's transaction. */
+  keepPushes(folder: string, keys: string[]): void {
+    this.q('DELETE FROM pushes WHERE folder = ? AND key NOT IN (SELECT value FROM json_each(?))').run(folder, JSON.stringify(keys))
+  }
+
+  /** Where to ping a folder: its push subscriptions' endpoints. */
+  pushesOf(folder: string): string[] {
+    return (this.q('SELECT DISTINCT endpoint FROM pushes WHERE folder = ?').all(folder) as Got[]).map((r) => r.endpoint as string)
+  }
+
+  /** Drop every push subscription at an endpoint its push service says is gone. */
+  dropEndpoint(endpoint: string): void {
+    this.q('DELETE FROM pushes WHERE endpoint = ?').run(endpoint)
   }
 }
 
