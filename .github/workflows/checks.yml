@@ -24,7 +24,8 @@
 #                files on disk and in a stand-in S3; what it keeps across a restart and what it drops,
 #                checked against the standard's own test host; its files' steps; its money: prices,
 #                pieces, gifts, and packs against a stand-in Stripe, and its client alone against
-#                Cloudflare's own Privacy Pass issuer; its README's numbers
+#                Cloudflare's own Privacy Pass issuer; its push pings, against a stand-in push
+#                service; its README's numbers
 #   e2e          the end-to-end test's type-check, which reads the verifier's, host's, index's and
 #                the MCP server's code it starts, and the MCP server's reference app and test client
 #                it acts through
@@ -38,7 +39,8 @@
 #   markets      the tests of .github/markets.ts, which writes the description of the pull request
 #                markets.yml opens
 #
-# Not here, and in the MCP server's README: its smoke test against the deployed copy.
+# Not here, and in the MCP server's README: its smoke test against the deployed copy. Not here either,
+# and in check-host.yml, run by hand: the host check against a running copy of host-next.
 #
 # A test that finds a piece missing skips instead of failing. Here a skip fails the step: the TAP
 # summary must say "# skipped 0", so a missing piece never passes as green.

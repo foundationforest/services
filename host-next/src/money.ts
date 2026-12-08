@@ -75,7 +75,7 @@ export function priceOf(bytes: number, perKB: number): number {
 const credits = (millionths: number) => `${creditsText(millionths)} credit${millionths === MILLION ? '' : 's'}`
 
 /** 32 bytes in base58, in their one spelling: a folder id, an address, a salt, a reference, a sponsor's key. */
-function is32(text: unknown): text is string {
+export function is32(text: unknown): text is string {
   try {
     return typeof text === 'string' && base58.decode(text).length === 32 && base58.encode(base58.decode(text)) === text
   } catch {
@@ -84,7 +84,7 @@ function is32(text: unknown): text is string {
 }
 
 /** Base64url in its one spelling, or null. */
-function bytesOf(text: unknown): Uint8Array | null {
+export function bytesOf(text: unknown): Uint8Array | null {
   if (typeof text !== 'string' || !/^[A-Za-z0-9_-]+$/.test(text)) return null
   try {
     const bytes = b64u.decode(text)
@@ -95,7 +95,7 @@ function bytesOf(text: unknown): Uint8Array | null {
 }
 
 /** A body that is a JSON object with exactly these fields, or null. */
-function fields(body: Uint8Array, ...names: string[]): { [key: string]: unknown } | null {
+export function fields(body: Uint8Array, ...names: string[]): { [key: string]: unknown } | null {
   let value: unknown
   try {
     value = JSON.parse(new TextDecoder().decode(body))

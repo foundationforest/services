@@ -9,7 +9,9 @@
 // Every write of entries, items, knocks or flags is one transaction, synchronous from its first check
 // to its commit: a later entry in a request sees an earlier one's profile entry, and a hook that
 // charges does it in the same commit that stores. Made with `money`, its hooks are money.ts's, which
-// charge, and it answers money.ts's routes beside the host API.
+// charge, and it answers money.ts's routes beside the host API. Made with `pushes`, it answers
+// pushes.ts's route too, and pings a folder's push subscriptions after a write of knocks or flags
+// for it commits.
 
 import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
@@ -43,7 +45,9 @@ import {
 } from '@foundationforest/hosts'
 import { CHOICES, type Choices, FREE, type Hooks } from './choices.ts'
 import { type Files, type FilesAt, filesAt } from './files.ts'
+import { PUSH_PATH } from '../client/client.ts'
 import { MONEY_ROUTES, Money, type MoneyOptions } from './money.ts'
+import { type PushOptions, Pushes } from './pushes.ts'
 import { PaymentUnavailable } from './stripe.ts'
 import { type HeldProfile, type PageLimits, Store } from './store.ts'
 
@@ -59,6 +63,8 @@ export type HostOptions = {
   hooks?: Hooks
   /** Charge for every write, by money.ts's hooks, and answer its routes: what main.ts always gives. Not with `hooks`. */
   money?: MoneyOptions
+  /** Ping folders' push subscriptions, and answer pushes.ts's route: what main.ts always gives. */
+  pushes?: PushOptions
   now?: () => number
 }
 
@@ -77,6 +83,8 @@ export class Host {
   readonly hooks: Hooks
   /** Its money, when it charges. */
   readonly money?: Money
+  /** Its push pings, when it pings. */
+  readonly pushes?: Pushes
   /** Its own origin: what a profile entry names it by. */
   origin: string
   /** Where it listens, once it does. */
@@ -97,6 +105,7 @@ export class Host {
     if (options.money && options.hooks) throw new Error('a host charges by money.ts’s hooks, or by its own: not both')
     if (options.money) this.money = new Money({ store: this.store, origin: () => this.origin, choices: this.choices, options: options.money, now: this.now, dataDir: options.dataDir })
     this.hooks = this.money?.hooks ?? options.hooks ?? FREE
+    if (options.pushes) this.pushes = new Pushes({ store: this.store, origin: () => this.origin, choices: this.choices, options: options.pushes, now: this.now, dataDir: options.dataDir })
     const origin = options.origin === undefined ? '' : normalizeOrigin(options.origin)
     if (origin === null) throw new Error(`${options.origin} is not an origin a profile entry can name`)
     this.origin = origin
@@ -168,6 +177,7 @@ export class Host {
         if (!take.take) return { id: e.id, ok: false, error: 'refused', message: take.reason }
       }
       this.store.takeEntry(e)
+      this.pushes?.held(e)
       profiles.set(folder, { entry: e, size })
       return { id: e.id, ok: true }
     }
@@ -321,23 +331,29 @@ export class Host {
     const max = this.money ? this.choices.maxPaidKnocks : this.choices.maxBatch
     if (units.length > max) return [{ i: 0, ok: false, error: 'batch', message: `at most ${max} knocks a request` }]
     const here = this.here(this.now())
-    return this.store.tx(() => units.map((one, i) => ({ i, ...this.leaveKnock(one, i, here, payment) })))
+    const taken: string[] = []
+    const results = this.store.tx(() => units.map((one, i) => ({ i, ...this.leaveKnock(one, i, here, taken, payment) })))
+    this.pushes?.ping(taken)
+    return results
   }
 
-  private leaveKnock(bytes: Uint8Array, i: number, here: Here, payment?: string): Answer {
+  /** One knock: taken, its folder added to `taken`, or why not. */
+  private leaveKnock(bytes: Uint8Array, i: number, here: Here, taken: string[], payment?: string): Answer {
     if (bytes.length > this.choices.maxKnock) return { ok: false, error: 'size', message: `larger than the ${this.choices.maxKnock} bytes this host takes` }
     const k = checkKnockIn(bytes, here)
     if ('ok' in k) return k
     const take = this.hooks.knock({ knock: k, size: bytes.length, i }, payment)
     if (!take.take) return { ok: false, error: 'refused', message: take.reason }
     this.store.addKnock(k, here.now)
+    taken.push(k.fields.to)
     return { ok: true }
   }
 
   /** Flags, as a request lists them: each raised on the knock it names, which moves to the end of its folder's list. */
   raiseFlags(flags: unknown[]): Result[] {
     const now = this.now()
-    return this.store.tx(() =>
+    const raised: string[] = []
+    const results = this.store.tx(() =>
       flags.map((flag, i): Result => {
         try {
           checkFlag(flag)
@@ -347,9 +363,12 @@ export class Host {
         if (this.store.isClosed(flag.to, flag.knock)) return { i, ok: false, error: 'closed', message: 'this knock id was removed here' }
         if (!this.store.hasKnock(flag.to, flag.knock)) return { i, ok: false, error: 'unknown', message: 'no knock with this id for this folder here' }
         this.store.raise(flag.to, flag.knock, now)
+        raised.push(flag.to)
         return { i, ok: true }
       }),
     )
+    this.pushes?.ping(raised)
+    return results
   }
 
   /**
@@ -366,6 +385,7 @@ export class Host {
   /** Listen on loopback, or on every address when `everywhere`, as a service does. */
   async listen(port = 0, everywhere = false): Promise<string> {
     await this.money?.open()
+    this.pushes?.open()
     await this.files.tidy()
     this.store.recover()
     await this.sweep()
@@ -392,6 +412,7 @@ export class Host {
       await new Promise<void>((resolve) => this.server!.close(() => resolve()))
     }
     await this.idle()
+    await this.pushes?.close()
     this.store.close()
   }
 
@@ -401,7 +422,8 @@ export class Host {
     if (url.pathname === '/' && req.method === 'GET') return void res.writeHead(200, { ...CORS, 'content-type': 'text/plain; charset=utf-8' }).end(ABOUT)
     const file = FILE_PATH.exec(url.pathname)?.[1]
     const money = this.money && MONEY_ROUTES[url.pathname]
-    const methods = file ? ['GET', 'PUT'] : money ? [money.method] : (ROUTES[url.pathname] ?? [])
+    const push = this.pushes && url.pathname === PUSH_PATH
+    const methods = file ? ['GET', 'PUT'] : money ? [money.method] : push ? ['GET', 'POST'] : (ROUTES[url.pathname] ?? [])
     if (!methods.length) return void res.writeHead(404, CORS).end()
     if (req.method === 'OPTIONS') return void res.writeHead(204, { ...CORS, ...PREFLIGHT, 'access-control-allow-methods': methods.join(', ') }).end()
     if (!methods.includes(req.method ?? '')) return void res.writeHead(405, { ...CORS, allow: methods.join(', ') }).end()
@@ -414,6 +436,14 @@ export class Host {
       if (answer.failure) logFailure(url.pathname, answer.failure, answer.status)
       if (answer.type) return void res.writeHead(answer.status, { ...CORS, 'content-type': answer.type }).end(answer.body as Uint8Array)
       return sendJson(res, answer.status, answer.body as object)
+    }
+
+    if (push && req.method === 'GET') return sendJson(res, 200, { key: this.pushes!.key })
+    if (push) {
+      const body = await readBody(req, this.choices.maxAsk)
+      if (!body) return unread(res, 413)
+      const answer = this.pushes!.register(body)
+      return sendJson(res, answer.status, answer.body)
     }
 
     if (file && req.method === 'GET') {

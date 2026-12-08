@@ -10,13 +10,16 @@
 //   STRIPE_SECRET_KEY, STRIPE_PACKS (credits:Price id, by commas), APP_ORIGINS (by commas): card
 //                   packs, and the apps' origins Stripe's page sends a person back to; no packs
 //                   without the first two
+//   PUSH_HOSTS      the push services' hosts it pings, by commas, a leading dot for any name under
+//                   one (pushes.ts's PUSH_HOSTS)
 //
-// It always charges (money.ts).
+// It always charges (money.ts), and pings push subscriptions (pushes.ts).
 
 import { resolve } from 'node:path'
 import type { FilesAt } from './files.ts'
 import { Host } from './host.ts'
 import type { MoneyOptions } from './money.ts'
+import { PUSH_HOSTS } from './pushes.ts'
 import { StripeClient } from './stripe.ts'
 
 const env = process.env
@@ -72,7 +75,10 @@ if (env.STRIPE_SECRET_KEY) {
   cards = { stripe: new StripeClient({ secretKey: env.STRIPE_SECRET_KEY }), packs, appOrigins }
 }
 
-const host = new Host({ dataDir, files, origin: need('PUBLIC_ORIGIN'), money: { sponsors: list('SPONSORS'), ...(cards && { cards }) } })
+const pushHosts = env.PUSH_HOSTS === undefined ? PUSH_HOSTS : list('PUSH_HOSTS')
+for (const h of pushHosts) if (!/^\.?[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(h)) throw new Error('PUSH_HOSTS is host names, by commas, a leading dot for any name under one: fcm.googleapis.com,.notify.windows.com')
+
+const host = new Host({ dataDir, files, origin: need('PUBLIC_ORIGIN'), money: { sponsors: list('SPONSORS'), ...(cards && { cards }) }, pushes: { hosts: pushHosts } })
 await host.listen(Number(env.PORT ?? 8080), true)
 console.log(`host-next at ${host.origin}, listening on port ${env.PORT ?? 8080}`)
 

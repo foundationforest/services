@@ -18,6 +18,9 @@
 // side by side in time; a buy waiting for its answer (`Pending`); and each card payment not yet
 // redeemed, kept before Stripe's page opens (`checkout`), redeemed when the app starts
 // (`redeemCards`), so closing the page after paying loses nothing.
+//
+// It also registers a folder's push subscription at a host, this host's own (`registerPush`; see
+// ../README.md, Pushes).
 
 import { AuthenticatorInput, Token, TokenChallenge, genericBatched, publicVerif } from '@cloudflare/privacypass-ts'
 import { sign } from '@foundationforest/keys'
@@ -456,4 +459,50 @@ export function knockPayment(knocks: Knock[], pieces: (host: string) => (Piece |
 export function spentBy<T>(results: Result[], pieces: T[]): { spent: T[]; kept: T[] } {
   const taken = new Set(results.filter((r) => r.ok && r.message !== 'already here').map((r) => r.i))
   return { spent: pieces.filter((_, i) => taken.has(i)), kept: pieces.filter((_, i) => !taken.has(i)) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Push pings: this host's own, not the standard's (../README.md, Pushes)
+
+/** Where a host gives its push key, and takes a folder's push subscriptions. */
+export const PUSH_PATH = '/push'
+
+/**
+ * What a key the folder lists with `read-conversations` signs to register a push subscription at a
+ * host, or to remove it (no endpoint): the host, the folder, the time and the endpoint, so it
+ * registers there alone, only near that time, and only that endpoint.
+ */
+export function pushMessage(origin: string, folder: string, time: number, endpoint: string | null): Uint8Array {
+  originOf(origin)
+  base58Bytes(folder, 'a folder id')
+  if (!Number.isSafeInteger(time) || time < 0) throw new RangeError('a time is whole milliseconds since 1970')
+  if (endpoint !== null && (!endpoint || endpoint.includes('\n'))) throw new RangeError('an endpoint is a URL')
+  return utf8(`forest push\n${origin}\n${folder}\n${time}\n${endpoint ?? ''}`)
+}
+
+/** A host's push key: the VAPID public key an app subscribes with (its `applicationServerKey`), base64url. */
+export async function pushKey(origin: string, fetchWith: typeof fetch = fetch): Promise<string> {
+  const res = await fetchWith(`${origin}${PUSH_PATH}`, { redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) })
+  return (await answered<{ key: string }>(origin, res, 'gave no push key')).key
+}
+
+/**
+ * The request that registers a push subscription for a writer's folder, or with none, removes the
+ * one its key registered. Only the endpoint goes: a ping has no payload, so the host needs none of
+ * the subscription's keys.
+ */
+export function pushRequest(origin: string, writer: Writer, subscription: { endpoint: string } | null, time: number = Date.now()) {
+  const endpoint = subscription?.endpoint ?? null
+  const signature = b64u.encode(sign(writer.key, pushMessage(origin, writer.folder, time, endpoint)))
+  return { folder: writer.folder, key: writer.id, time, ...(endpoint !== null && { subscription: { endpoint } }), signature }
+}
+
+/**
+ * Register a push subscription (`PushSubscription`, or its JSON) for a writer's folder at a host, in
+ * place of the one its key had there; with null, remove it. The writer's key is one the folder's
+ * profile entry there lists with `read-conversations`: one a device, since each key has one.
+ */
+export async function registerPush(origin: string, writer: Writer, subscription: { endpoint: string } | null, fetchWith: typeof fetch = fetch): Promise<void> {
+  const res = await postJson(fetchWith, `${origin}${PUSH_PATH}`, pushRequest(origin, writer, subscription))
+  await answered(origin, res, subscription ? 'took no push subscription' : 'removed no push subscription')
 }

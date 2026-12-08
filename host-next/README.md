@@ -6,10 +6,10 @@ here, beside the host it runs ([host/](../host/README.md)), whose place it takes
 copy is not deployed. Anyone can run a host; the main way is this code, or their own that passes the
 standard's host check ([hosts](https://github.com/foundationforest/standards/blob/main/hosts/README.md#hosts)).
 It keeps, as they came, each folder's entries that count, the files they and the conversations'
-items name, every conversation's items and each folder's knocks, for as long as it runs; and the
-balances that pay for them, and nothing else. Each write is paid by its size: an entry or a file
-from a folder's balance, an item from its conversation's, a knock with a piece of a credit. No key of
-yours, no account.
+items name, every conversation's items and each folder's knocks, for as long as it runs; the
+balances that pay for them; and where to ping an app when a knock reaches its folder; and nothing
+else. Each write is paid by its size: an entry or a file from a folder's balance, an item from its
+conversation's, a knock with a piece of a credit. No key of yours, no account.
 
 ## How it works
 
@@ -87,6 +87,7 @@ request written. A flag, a read, a list or a remove asks none.
 | `folder_balances`, `conversation_balances` | Each balance, in millionths of a credit; a folder's with the largest profile entry it has paid for here |
 | `spent`, `buys`, `used` | Each piece spent, by its nonce; each buy paid, by its reference; each gift's reference and card payment redeemed, by its id. Each table keyed by what it lists, with no row number and no time, so none shows when, or in which order, its rows came |
 | `bill` | How many credits each sponsor's tickets gave |
+| `pushes` | Each folder's push subscriptions: the folder, the key that registered each, and its endpoint, with no time ([Pushes](#pushes)) |
 
 - It writes with a rollback journal and syncs each commit, so a copy of the volume taken at any
   moment opens, as it was before any write it caught halfway.
@@ -94,8 +95,8 @@ request written. A flag, a read, a list or a remove asks none.
   only while a write runs, is deleted after each.
 - A file in any other layout, the host's `host.sqlite` among them, is refused and left as it is.
 
-The piece key is `DATA_DIR/credits/key.der`, RSA-2048, made at the first start and readable by the
-host's user alone.
+The piece key is `DATA_DIR/credits/key.der`, RSA-2048, and the push key `DATA_DIR/push/key.der`,
+P-256: each made at the first start and readable by the host's user alone.
 
 ### Money
 
@@ -151,11 +152,48 @@ neither.
   `forest balance\n<origin>\n<folder>\n<time>`, within ten minutes of the host's clock. **A
   conversation's** is read by its address alone, as anyone who knows the address can write there.
 
+### Pushes
+
+This host's own, not the standard's: an app that registers a Web Push subscription (RFC 8030) for a
+folder is pinged when a knock for that folder is taken, or a flag on one of its knocks is raised, so
+it need not ask again and again. A ping says nothing: the app then lists the folder's knocks itself.
+
+| Word | What it is |
+|---|---|
+| push service | What wakes an app in a browser or on a phone: Google's (Chrome, Edge, Android), Mozilla's (Firefox), Apple's (Safari) and Microsoft's (Windows) |
+| subscription | Where a push service takes pings for one app on one device: its endpoint, a URL at the push service |
+| ping | A push with nothing in it |
+
+- **Registering:** `POST /push` with `{ folder, key, time, subscription, signature }`. The signature
+  is a full signature, by a key the folder's profile entry here lists with `read-conversations` and
+  no end, the entry naming this host, over `forest push\n<origin>\n<folder>\n<time>\n<endpoint>`,
+  within ten minutes of the host's clock. The same with no `subscription`, and no endpoint in what is
+  signed, removes it.
+- **One subscription a folder and key,** registering again replaces it; 5 a folder at most.
+- **What it keeps:** the folder, the key and the endpoint, and no time. The endpoint is `https`, with
+  no port, at most 2,048 characters, at a host in `PUSH_HOSTS`, so no app points this host at an
+  address of its choosing. Of the subscription's keys it keeps none, and `registerPush` sends none: a
+  ping has no payload to lock to them.
+- **Pinging:** once the transaction that takes the knock or raises the flag commits, a `POST` with no
+  body to each of the folder's endpoints, kept for a day if the device is away (`TTL`), at `high`
+  urgency, under one `Topic`, so a push service holds only the latest. It is signed with the push key
+  (VAPID, RFC 8292): a token for the push service's origin, from this host's origin, good for twelve
+  hours. At most one a folder every 10 seconds; news within them gives one more ping at their end,
+  so none is missed. Which folders were pinged in the last 10 seconds is kept in memory alone.
+- **What goes:** a subscription its push service answers gone (404 or 410). Any other answer is
+  ignored, and nothing is logged. In the transaction that takes the folder's next profile entry,
+  every subscription of a key it no longer lists with `read-conversations` and no end, and all of
+  them when it no longer names this host or is a delete. Nothing keeps when a ping was sent.
+- **For apps:** a browser expects each push to show something, and Safari can cancel a subscription
+  after silent ones, so an app shows a notification for each ping. `client/client.ts` has `pushKey`,
+  the key to subscribe with, and `registerPush`.
+
 ## Its API
 
-The standard's eleven requests, `GET /`, and the money's. A host API code is the standard's,
-answered in the order its host API gives; a money route's is this host's own (`MONEY_CODES` in
-`src/money.ts`), answered `{ error, detail? }`.
+The standard's eleven requests, `GET /`, the money's and the pushes'. A host API code is the
+standard's, answered in the order its host API gives; a money route's or the push route's is this
+host's own (`MONEY_CODES` in `src/money.ts`, `PUSH_CODES` in `src/pushes.ts`), answered
+`{ error, detail? }`.
 
 | Request | Answer | Codes |
 |---|---|---|
@@ -177,6 +215,8 @@ answered in the order its host API gives; a money route's is this host's own (`M
 | `POST /credits/buy` | `{ folder, key, request, signature }`, the request and the signature in base64url: the blind signatures, as `application/private-token-generic-batch-response` | `bad_request`, `not_a_buy`, `too_many`, `not_signed`, `not_paid` |
 | `POST /credits/spend` | `{ folder, pieces }` or `{ conversation, pieces }`: `{ added }` | `bad_request`, `too_many`, `piece`, `spent` |
 | `POST /credits/balance` | `{ folder, key, time, signature }` or `{ conversation }`: `{ balance }` | `bad_request`, `not_signed` |
+| `GET /push` | `{ key }`: the push key's public key, an uncompressed P-256 point in base64url, which an app subscribes with | |
+| `POST /push` | `{ folder, key, time, subscription, signature }`, the subscription `{ endpoint }`, or the same with no `subscription`: `{ ok: true }` | `bad_request`, `not_signed`, `push_service`, `too_many` |
 
 - A page's `forest-cursor` is the last number on it, or the one asked with on an empty page.
 - 413 for a body larger than the request takes; 400 for blocks that do not add up, a read with a
@@ -186,7 +226,9 @@ answered in the order its host API gives; a money route's is this host's own (`M
 - Amounts are in millionths of a credit. A money code's status: 400 for `bad_request`, `not_a_buy`,
   `too_many`, `piece` and `bad_return_url`; 402 `not_paid`; 403 `not_signed`; 404 `unknown`, a card
   payment this host did not make; 409 `spent` and `used`; 410 `expired`, a page that expired unpaid;
-  502 `payment_unavailable`, Stripe failing; 503 `not_for_sale`, a host with no packs.
+  502 `payment_unavailable`, Stripe failing; 503 `not_for_sale`, a host with no packs. A push code's:
+  400 for `bad_request`, `push_service`, an endpoint at no push service it pings, and `too_many`; 403
+  `not_signed`.
 - Every answer carries `access-control-allow-origin: *` and exposes `forest-cursor`, so an app in a
   browser reads it; a preflight allows `content-type` and `forest-payment`.
 
@@ -218,7 +260,10 @@ All in `src/choices.ts`.
 | Pieces a buy | `maxBuy` | 100, 5 credits |
 | Pieces a spend | `maxSpend` | 100 |
 | Knocks a request, each with its piece | `maxPaidKnocks` | 8 |
+| Push subscriptions a folder | `maxPushes` | 5, one a key |
+| Between two pings of one folder, at least | `pushSeconds` | 10 seconds |
 | How long it keeps a conversation, its files and a folder's knocks | | As long as it runs |
+| How long it keeps a push subscription | | Until its push service says it is gone, its key ends, or its folder leaves this host |
 | What it logs | | Only a request it failed on (500), or Stripe failed on (502): its path and the error's message, with every folder id, address, knock id and key id taken out, and Stripe's status and codes |
 
 ### Prices
@@ -260,6 +305,7 @@ So one piece in a conversation's balance pays its start and about 20 short messa
 | `STRIPE_SECRET_KEY` | none: no packs | A Stripe secret key, or a restricted one with Prices: Read and Checkout Sessions: Write. A secret |
 | `STRIPE_PACKS` | required with Stripe | The packs it sells, each its credits and its Stripe Price: `500:price_…`, by commas |
 | `APP_ORIGINS` | required with Stripe | The apps' origins Stripe's page may send a person back to, `https://<host>`, by commas |
+| `PUSH_HOSTS` | `fcm.googleapis.com,updates.push.services.mozilla.com,web.push.apple.com,.notify.windows.com` | The push services' hosts it pings, by commas; a leading dot is any name under it |
 
 A bucket serves a page in a browser only with its own CORS setting allowing it.
 
@@ -276,7 +322,16 @@ cd host-next && npm ci            # the standard's packages, linked by name from
 npm run check && npm test
 PUBLIC_ORIGIN=http://127.0.0.1:8080 npm start
 taskset -c 0 npm run bench        # on one core
+SEED=… SPONSOR_KEY=… npm run check-host -- https://<host>
 ```
+
+`npm run check-host` runs the standard's host check against any running copy, paid as an app pays
+(`scripts/check-host.ts`). `SEED`, 64 hex characters, is the check's seed: its two folders and a bank
+folder, `check/bank`, derive from it, and the bank folder buys the pieces that pay the run.
+`SPONSOR_KEY`, a sponsor's Ed25519 secret in 64 hex characters whose public key that copy's
+`SPONSORS` lists, tops the bank folder up with a gift first; without it, the bank folder must hold
+enough. The repo's "Check a host" workflow runs it from its button, with the copy's origin, `SEED`
+and `SPONSOR_KEY` being repository secrets.
 
 It uses `@foundationforest/hosts` and `/keys` through `file:` links into `standard-next/`, and only
 what they export. Moving `STANDARD_NEXT` can change their dependencies, so `npm install` here writes
@@ -298,8 +353,10 @@ the disk or bucket; its folders against the standard's test host after random se
 a copy of the database taken mid-write; each file step, the redirect, and what a stop leaves; the
 hooks, what each is asked and never asked; the money: each write's price, what stays free, buys,
 spends, balance reads, gifts, and card packs through a stand-in Stripe, the client against
-Cloudflare's own Privacy Pass code, and the money tables read raw; and this README's choices and
-codes, as the code has them.
+Cloudflare's own Privacy Pass code, and the money tables read raw; push pings through a stand-in
+push service: registering and its refusals, each ping's signature and timing after its commit, and
+what drops a subscription; and this README's choices and codes, as the code has them. The host check
+runs through `scripts/check-host.ts`, as against a deployed copy.
 
 ## Promises
 
@@ -330,8 +387,8 @@ codes, as the code has them.
   timing can tie a buy to its spends, so our app keeps a small stock, bought at random times, never
   right before a spend.
 - **A gift's redeem shows the host its reference beside the folder, and the verifier keeps a hash of
-  that reference with the person's number there:** whoever runs both and watches redeems can tie the
-  folder to that number. A gift's size shows its check too: 10 credits a face signature, 100 an ID
+  that reference with the person's number there for that check's hour:** whoever runs both and
+  watches redeems can tie the folder to that number. A gift's size shows its check too: 10 credits a face signature, 100 an ID
   or strong one.
 - **A card payment names its folder at Stripe:** the page's mark holds the folder id, beside what
   Stripe keeps of the payer.
@@ -352,6 +409,17 @@ codes, as the code has them.
 - **Copies of the database taken at two times show which balances changed between them.**
 - **A database restored from an older copy forgets every credit move since:** balances go back, and
   pieces, buys, gifts and card payments used since can be used again.
+- **A push service sees when this host pings a subscription, and that it is this host:** its key,
+  and its origin in each token.
+- **One subscription registered for several folders tells this host they belong together,** so an
+  app decides which folders to register.
+- **One subscription a key:** devices that share an access key are pinged on the last one
+  registered, so an app gives each device its own.
+- **A subscription takes pings from one host:** Web Push ties it to one push key, and a browser gives
+  a service worker one subscription, so an app pinged by several hosts needs a service worker for
+  each.
+- **Anyone who knows a knock id can raise its flag,** so they can have its folder pinged once every
+  10 seconds, at no cost.
 - **Reads, flags, lists and removes are free and have no limit:** anyone can keep it busy.
 - **One process:** a request of entries holds every other request while its signatures are checked,
   about 7 ms an entry on one core.

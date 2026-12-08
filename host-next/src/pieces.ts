@@ -36,17 +36,21 @@ export async function keyFrom(pkcs8: Uint8Array): Promise<PieceKey> {
 }
 
 /**
- * The piece key in the file at `path`: made there at the first start, RSA-2048 in PKCS #8 (DER),
+ * A private key in the file at `path`, in PKCS #8 (DER): made there by `make` at the first start,
  * and read on every start after. The file is the only place it is kept: `wx`, so a key already
- * there is never written over, and 0600, so only the host's own user reads it.
+ * there is never written over, and 0600 in a 0700 directory, so only the host's own user reads it.
  */
-export async function keyAt(path: string): Promise<PieceKey> {
+export function keyFile(path: string, make: () => KeyObject): Uint8Array {
   if (!existsSync(path)) {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
-    writeFileSync(path, privateKey.export({ format: 'der', type: 'pkcs8' }), { flag: 'wx', mode: 0o600 })
+    writeFileSync(path, make().export({ format: 'der', type: 'pkcs8' }), { flag: 'wx', mode: 0o600 })
   }
-  return keyFrom(new Uint8Array(readFileSync(path)))
+  return new Uint8Array(readFileSync(path))
+}
+
+/** The piece key in the file at `path`, RSA-2048, made at the first start (`keyFile`). */
+export async function keyAt(path: string): Promise<PieceKey> {
+  return keyFrom(keyFile(path, () => generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey))
 }
 
 /** How many pieces a buy's batched request asks for. Throws on bytes that are not one, or hold none. */
