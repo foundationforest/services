@@ -39,13 +39,10 @@ function isReference(text: unknown): text is string {
 export function ticketFor(gift: Gift, kind: GiftKind, reference: unknown, sponsor: Ed25519Key): string | 'bad_gift' {
   if (!isReference(reference)) return 'bad_gift'
   const credits = gift.credits[kind]
-  return ticket(sponsor.address, credits, sponsor.sign(ticketMessage(gift.origin, reference, credits)))
+  return ticket(sponsor.publicKey, credits, sponsor.sign(ticketMessage(gift.origin, reference, credits)))
 }
 
-/**
- * What the file keeps of the reference a gift was given for, for its session's hour: its SHA-256. The
- * name, and the `buy` column it goes in, are from when a reference named a buy at the host.
- */
-export function buyOf(reference: string): Uint8Array {
+/** What the file keeps of the reference a gift was given for, for its session's hour: its SHA-256. */
+export function referenceHash(reference: string): Uint8Array {
   return createHash('sha256').update(reference).digest()
 }

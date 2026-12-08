@@ -87,9 +87,6 @@ export function strongGraph(ways: Record<string, Way>) {
         config: {
           documents_allowed: documentsAllowed,
           image_capture_methods_allowed: ['CAMERA_SCAN'],
-          is_age_restrictions_enabled: true,
-          minimum_age: 18,
-          minimum_age_action: 'DECLINE',
           invalid_mrz_action: 'DECLINE',
           inconsistent_data_action: 'DECLINE',
           invalid_validation_action: 'DECLINE',

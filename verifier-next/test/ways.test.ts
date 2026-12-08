@@ -86,6 +86,8 @@ test('the strong recipe’s graph: the document’s photo, then the government s
       assert.equal(methods.wallet.on_failure, 'decline', `${country}: any failure a decline`)
     }
   }
+  // No age check: Forest is for people 18 and older, which the person says themselves, and the graph asks nothing of an age.
+  assert.equal(/age/.test(JSON.stringify(graph).replace(/image|page/g, '')), false, 'no age setting, on any step')
   // The script prints exactly this graph.
   const script = fileURLToPath(new URL('../scripts/strong-graph.ts', import.meta.url))
   const printed = execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', script], { encoding: 'utf8' })

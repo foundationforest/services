@@ -5,7 +5,7 @@
 
 import { base58, base64urlnopad } from '@scure/base'
 
-function addressBytes(text: unknown, what: string): Uint8Array {
+function base58Bytes(text: unknown, what: string): Uint8Array {
   try {
     const bytes = base58.decode(text as string)
     if (bytes.length === 32 && base58.encode(bytes) === text) return bytes
@@ -29,14 +29,14 @@ function checkOrigin(origin: string): void {
  */
 export function ticketMessage(origin: string, reference: string, credits: number): Uint8Array {
   checkOrigin(origin)
-  addressBytes(reference, 'reference')
+  base58Bytes(reference, 'reference')
   if (!Number.isSafeInteger(credits) || credits < 1) throw new RangeError('a ticket is for one credit or more')
   return new TextEncoder().encode(`forest credit ticket\n${origin}\n${reference}\n${credits}`)
 }
 
-/** A ticket as the payment header carries it: the sponsor's address, the credits, and its signature of `ticketMessage`, base64url. */
+/** A ticket as a redeem carries it (host-next's `POST /credits/redeem`): the sponsor's public key, the credits, and its signature of `ticketMessage`, base64url. */
 export function ticket(sponsor: string, credits: number, signature: Uint8Array): string {
-  addressBytes(sponsor, 'sponsor')
+  base58Bytes(sponsor, 'sponsor')
   if (signature.length !== 64) throw new Error('a signature is 64 bytes')
   return `${sponsor}.${credits}.${base64urlnopad.encode(signature)}`
 }

@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 
 import { CODES } from '../src/codes.ts'
-import { DiditClient, DiditUnavailable, FACE_RETENTION_DAYS, MINIMUM_AGE, REASONS, judge, numberHash, parseDecision, parseMatches, reasonFor, reasonOf, sameAsDocument, yearsOld } from '../src/didit.ts'
+import { DiditClient, DiditUnavailable, FACE_RETENTION_DAYS, REASONS, judge, numberHash, parseDecision, parseMatches, plausibleBirth, reasonFor, reasonOf, sameAsDocument } from '../src/didit.ts'
 
 const KEY = 'test-api-key'
 const WORKFLOW = '550e8400-e29b-41d4-a716-446655440000'
@@ -271,8 +271,8 @@ test("a decision's risks are those of the warnings Didit says set its status, on
   assert.equal(judge(byHand, WORKFLOW), 'other')
 })
 
-test('a refusal is one code: the first of known_face, too_young, wrong_country, face_mismatch, id_unclear and face_unclear that a risk says, else other; Didit never says known_person', () => {
-  assert.deepEqual(REASONS.map(([reason]) => reason), ['known_face', 'too_young', 'wrong_country', 'face_mismatch', 'id_unclear', 'face_unclear'])
+test('a refusal is one code: the first of known_face, wrong_country, face_mismatch, id_unclear and face_unclear that a risk says, else other; Didit never says known_person', () => {
+  assert.deepEqual(REASONS.map(([reason]) => reason), ['known_face', 'wrong_country', 'face_mismatch', 'id_unclear', 'face_unclear'])
   const all = REASONS.flatMap(([, risks]) => [...risks])
   assert.equal(new Set(all).size, all.length, 'each risk says one code')
   for (const [reason, risks] of REASONS) {
@@ -287,8 +287,6 @@ test('a refusal is one code: the first of known_face, too_young, wrong_country, 
   assert.equal(reasonOf(['POSSIBLE_DUPLICATED_USER', 'LOW_LIVENESS_SCORE']), 'face_unclear', 'and it changes no other reason')
   assert.equal(reasonOf(['DUPLICATED_FACE']), 'known_face')
   assert.equal(reasonOf(['POSSIBLE_DUPLICATED_FACE']), 'known_face', 'the whole duplicated-face family')
-  for (const risk of ['AGE_BELOW_MINIMUM', 'MINIMUM_AGE_NOT_MET']) assert.equal(reasonOf([risk]), 'too_young', risk)
-  assert.equal(reasonOf(['AGE_NOT_DETECTED']), 'face_unclear', 'no age estimated: the face could not be read')
   assert.equal(reasonOf(['LOW_FACE_MATCH_SIMILARITY']), 'face_mismatch')
   assert.equal(reasonOf(['COUNTRY_MISMATCH_WITH_PROVIDED']), 'wrong_country', 'a document of another country than the one picked')
   assert.equal(reasonOf(['COUNTRY_MISMATCH_WITH_PROVIDED', 'DOCUMENT_EXPIRED']), 'wrong_country')
@@ -297,7 +295,6 @@ test('a refusal is one code: the first of known_face, too_young, wrong_country, 
   // Several: the first in that order, whatever order Didit lists them in.
   assert.equal(reasonOf(['LOW_LIVENESS_SCORE', 'DOCUMENT_EXPIRED', 'LOW_FACE_MATCH_SIMILARITY', 'DUPLICATED_FACE', 'POSSIBLE_DUPLICATED_USER']), 'known_face')
   assert.equal(reasonOf(['LOW_LIVENESS_SCORE', 'DOCUMENT_EXPIRED', 'LOW_FACE_MATCH_SIMILARITY', 'AGE_BELOW_MINIMUM', 'DUPLICATED_FACE']), 'known_face')
-  assert.equal(reasonOf(['LOW_LIVENESS_SCORE', 'DOCUMENT_EXPIRED', 'LOW_FACE_MATCH_SIMILARITY', 'AGE_BELOW_MINIMUM']), 'too_young')
   assert.equal(reasonOf(['LOW_LIVENESS_SCORE', 'DOCUMENT_EXPIRED', 'LOW_FACE_MATCH_SIMILARITY']), 'face_mismatch')
   assert.equal(reasonOf(['LOW_LIVENESS_SCORE', 'DOCUMENT_EXPIRED']), 'id_unclear')
   assert.equal(reasonOf(['FACE_IN_BLOCKLIST', 'LOW_LIVENESS_SCORE']), 'face_unclear')
@@ -414,20 +411,25 @@ test('a session Didit does not know is no decision; anything else unexpected thr
   })
 })
 
-test('too young: a face Didit estimates under its minimum; an ID check only for a birth date Didit read that shows under 18, any other an ID it could not read', () => {
-  const at = Date.UTC(2026, 10, 24)
-  assert.equal(MINIMUM_AGE, 18)
-  assert.deepEqual(['2008-11-24', '2008-11-25', '1990-02-28', '2026-11-24'].map((birth) => yearsOld(birth, at)), [18, 17, 36, 0])
-  for (const birth of ['', '24/11/2008', '2008-02-30', '0099-01-01', '2027-01-01', '1890-01-01', ' 2008-11-24x']) assert.equal(yearsOld(birth, at), null, birth)
-  const refused = (risks: string[], document: Record<string, string> | null) => ({ ...parseDecision(decisionBody({ status: 'Declined' })), risks, document })
-  assert.equal(reasonFor(refused(['AGE_BELOW_MINIMUM'], null), 'face', at), 'too_young', 'the face check estimates, and reads no birth date')
-  assert.equal(reasonFor(refused(['MINIMUM_AGE_NOT_MET'], { date_of_birth: '2008-11-25' }), 'id', at), 'too_young', 'a day short of 18')
-  for (const document of [{ date_of_birth: '2008-11-24' }, {}, { date_of_birth: '24/11/2008' }, { date_of_birth: '1890-01-01' }, null] as (Record<string, string> | null)[]) {
-    assert.equal(reasonFor(refused(['MINIMUM_AGE_NOT_MET'], document), 'id', at), 'id_unclear', JSON.stringify(document))
+test('no age check: an age Didit estimates or reads is no reason of the verifier\'s, and an approved ID of a 17-year-old passes like any other', () => {
+  assert.equal(CODES.includes('too_young' as never), false, 'no code for it')
+  const all = REASONS.flatMap(([, risks]) => [...risks]) as string[]
+  for (const risk of ['AGE_BELOW_MINIMUM', 'MINIMUM_AGE_NOT_MET', 'AGE_NOT_DETECTED']) {
+    assert.equal(all.includes(risk), false, risk)
+    assert.equal(reasonOf([risk]), 'other', risk)
   }
-  assert.equal(reasonFor(refused(['DUPLICATED_FACE', 'MINIMUM_AGE_NOT_MET'], {}), 'id', at), 'known_face', 'the order first')
-  assert.equal(judge({ ...refused(['MINIMUM_AGE_NOT_MET'], { date_of_birth: '2015-06-01' }), workflowId: WORKFLOW }, WORKFLOW, 'id', at), 'too_young')
-  assert.equal(judge({ ...refused(['MINIMUM_AGE_NOT_MET'], {}), workflowId: WORKFLOW }, WORKFLOW, 'id', at), 'id_unclear')
+  const refused = (risks: string[], document: Record<string, string> | null) => ({ ...parseDecision(decisionBody({ status: 'Declined' })), risks, document })
+  assert.equal(reasonFor(refused(['AGE_BELOW_MINIMUM'], null), 'face'), 'other', 'a face estimated young')
+  assert.equal(reasonFor(refused(['MINIMUM_AGE_NOT_MET'], { date_of_birth: '2009-11-25' }), 'id'), 'other', 'a birth date read young')
+  assert.equal(reasonFor(refused(['MINIMUM_AGE_NOT_MET', 'LOW_FACE_MATCH_SIMILARITY'], {}), 'id'), 'face_mismatch', 'and it changes no other reason')
+  const young = { ...parseDecision(decisionBody()), documents: [{ status: 'Approved' }], faceMatches: [{ status: 'Approved' }], document: { first_name: 'Lena', date_of_birth: '2009-11-25' } }
+  assert.equal(judge(young, WORKFLOW, 'id'), null)
+})
+
+test('a plausible birth date: a real date, not to come, at most 130 years past', () => {
+  const at = Date.UTC(2026, 10, 24)
+  for (const birth of ['2008-11-24', '2008-11-25', '1990-02-28', '2026-11-24', '1896-11-24']) assert.equal(plausibleBirth(birth, at), true, birth)
+  for (const birth of ['', '24/11/2008', '2008-02-30', '0099-01-01', '2027-01-01', '1890-01-01', ' 2008-11-24x']) assert.equal(plausibleBirth(birth, at), false, birth)
 })
 
 test("what Didit's decision means to the verifier, in order", () => {
@@ -511,7 +513,7 @@ test('the strong way passes only when every government step passed and returned 
   assert.equal(judge({ ...id, status: 'Declined', government: [step('Ada Sabato', '', 'Declined')] }, WORKFLOW, 'strong'), 'government_mismatch')
   assert.equal(judge({ ...id, status: 'Declined', risks: ['LOW_FACE_MATCH_SIMILARITY'], government: [step('Ada Sabato', '', 'Declined')] }, WORKFLOW, 'strong'), 'face_mismatch')
   assert.equal(judge({ ...id, status: 'Declined', government: [step('Ada Sabato')] }, WORKFLOW, 'strong'), 'other')
-  assert.equal(reasonFor({ ...id, status: 'Declined', government: [] }, 'id', Date.now()), 'other', 'the photo way: other')
+  assert.equal(reasonFor({ ...id, status: 'Declined', government: [] }, 'id'), 'other', 'the photo way: other')
 })
 
 test("a face search: POST /v3/face-search/, the selfie as `user_image`, Didit asked to keep nothing, and every face it found like it, with its similarity, its source and its user's vendor_data", async () => {

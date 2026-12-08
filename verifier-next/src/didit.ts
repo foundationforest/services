@@ -17,7 +17,7 @@
 // selfie's address, the `vendor_data` of each other user whose face Didit matched to the selfie,
 // from the document step the text it read on the document (`fieldsOf`), which an ID check's facts
 // are made from (facts.ts), and the names its machine-readable zone holds, which the scrambled copy
-// is made from (fingerprint.ts), and from the government step which step it was and the name and
+// is made from (copies.ts), and from the government step which step it was and the name and
 // birth date it returned. Everything else Didit returns is dropped the moment the answer is parsed.
 // Nothing Didit says is stored as it is.
 //
@@ -209,9 +209,6 @@ export interface FaceCheck {
 /** How many days Didit keeps a deleted session's face template: 1825, five years, as long as Forest's Didit plan keeps anything. */
 export const FACE_RETENTION_DAYS = 1825
 
-/** Forest is for people this old and older: an ID check whose birth date shows less is too young. */
-export const MINIMUM_AGE = 18
-
 /**
  * Why Didit refused a check, as the app is told, each with the risks that say it, in order: the first
  * that applies wins. Any other risk, or none, as for a status set by hand, is `other`; on the strong
@@ -221,7 +218,7 @@ export const MINIMUM_AGE = 18
  * document only with ID checks Didit still holds, and the verifier deletes each an hour after its
  * signature, so it catches almost nothing, and it refuses without comparing faces. The ID workflows
  * take no action on it, it never becomes `known_person`, and nothing matches on it: `known_person` is
- * the verifier's own refusal (server.ts, fingerprint.ts), which compares faces.
+ * the verifier's own refusal (server.ts, copies.ts), which compares faces.
  */
 export const REASONS = [
   [
@@ -237,8 +234,6 @@ export const REASONS = [
       'FRONT_CAMERA_DUPLICATED_FACE_DOCUMENT_MISMATCH',
     ],
   ],
-  // Didit's age estimate, on the face check, and the birth date on an ID check (`reasonFor`).
-  ['too_young', ['AGE_BELOW_MINIMUM', 'MINIMUM_AGE_NOT_MET']],
   // The document is not of the country the person picked: the `id_country` the session was opened with.
   ['wrong_country', ['COUNTRY_MISMATCH_WITH_PROVIDED']],
   ['face_mismatch', ['LOW_FACE_MATCH_SIMILARITY', 'FACE_MATCH_MAX_ATTEMPTS_EXCEEDED', 'LOW_FRONT_CAMERA_FACE_MATCH_SIMILARITY']],
@@ -296,9 +291,8 @@ export const REASONS = [
       'SCREEN_CAPTURE_DURING_CAPTURE',
       'EXTERNAL_CAPTURE_DEVICE_DETECTED',
       'LIVENESS_VIDEO_ANOMALY',
-      // The face can't be seen well, its age not even estimated.
+      // The face can't be seen well.
       'NO_FACE_DETECTED',
-      'AGE_NOT_DETECTED',
       'NO_FACE_IN_SELFIE',
       'MULTIPLE_FACES_DETECTED',
       'LOW_FACE_QUALITY',
@@ -317,17 +311,17 @@ export function reasonOf(risks: string[]): Reason {
   return 'other'
 }
 
-/** Whole years from a YYYY-MM-DD birth date to `at` (milliseconds), or null for no real date, one to come, or one past any life. */
-export function yearsOld(birth: string, at: number): number | null {
+/** Whether a birth date could be a living person's at `at` (milliseconds): a real YYYY-MM-DD date, not to come, and not over 130 years past. */
+export function plausibleBirth(birth: string, at: number): boolean {
   const read = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birth.trim())
-  if (!read) return null
+  if (!read) return false
   const [y, m, d] = [Number(read[1]), Number(read[2]), Number(read[3])]
   // Date.UTC rolls 1990-02-30 over to March, and reads a year below 100 as 1900 and up: neither comes back the same.
   const born = new Date(Date.UTC(y, m - 1, d))
-  if (born.toISOString().slice(0, 10) !== birth.trim()) return null
+  if (born.toISOString().slice(0, 10) !== birth.trim()) return false
   const now = new Date(at)
   const years = now.getUTCFullYear() - y - (now.getUTCMonth() + 1 < m || (now.getUTCMonth() + 1 === m && now.getUTCDate() < d) ? 1 : 0)
-  return years >= 0 && years <= 130 ? years : null
+  return years >= 0 && years <= 130
 }
 
 /** A name's words, to compare one source's name with another's: capitals, no accents, letters and digits only. */
@@ -365,18 +359,13 @@ const governmentPassed = (decision: Decision) =>
   decision.government.length > 0 && decision.government.every((step) => is(step.status, 'approved') && decision.document !== null && sameAsDocument(step, decision.document))
 
 /**
- * Why Didit refused this check (`reasonOf`), at `at`. An ID check is `too_young` only for a birth
- * date Didit read that shows under MINIMUM_AGE: Didit's MINIMUM_AGE_NOT_MET also says a date it did
- * not read, or one past any life, and that is an ID it could not read, `id_unclear`. On the strong
- * way, a refusal with no other reason whose government step did not pass is `government_mismatch`:
- * the register had no such person, the wallet's sign-in failed, or neither answered.
+ * Why Didit refused this check (`reasonOf`). On the strong way, a refusal with no other reason whose
+ * government step did not pass is `government_mismatch`: the register had no such person, the
+ * wallet's sign-in failed, or neither answered.
  */
-export function reasonFor(decision: Decision, check: Check, at: number): Reason {
+export function reasonFor(decision: Decision, check: Check): Reason {
   const reason = reasonOf(decision.risks)
-  if (reason === 'other' && check === 'strong' && !governmentPassed(decision)) return 'government_mismatch'
-  if (reason !== 'too_young' || check === 'face') return reason
-  const years = yearsOld(decision.document?.date_of_birth ?? '', at)
-  return years !== null && years < MINIMUM_AGE ? 'too_young' : 'id_unclear'
+  return reason === 'other' && check === 'strong' && !governmentPassed(decision) ? 'government_mismatch' : reason
 }
 
 /** What a decision means when it gives no signature: a session not the verifier's to judge, one unfinished, or Didit's refusal. */
@@ -397,7 +386,7 @@ const is = (status: string, want: string) => status.toLowerCase().replace(/[\s_]
 const ran = (list: { status: string }[]) => list.length > 0 && list.every((step) => is(step.status, 'approved'))
 
 /**
- * What Didit's decision means to the verifier, at `at`: a session on the check's own workflow;
+ * What Didit's decision means to the verifier: a session on the check's own workflow;
  * Declined or In Review, Didit's refusal, by its risks (`reasonFor`); Expired or Abandoned (the
  * person did not finish in time), `expired`; anything else but Approved, unfinished, `not_approved`.
  * Approved, it passes, with every liveness step run and passed and, for an ID check, every document
@@ -406,10 +395,10 @@ const ran = (list: { status: string }[]) => list.length > 0 && list.every((step)
  * must have run and passed and returned the document's name and birth date (`sameAsDocument`), or it
  * is `government_mismatch`. Null means Didit passed it.
  */
-export function judge(decision: Decision | null, workflowId: string, check: Check = 'face', at: number = Date.now()): Refusal | null {
+export function judge(decision: Decision | null, workflowId: string, check: Check = 'face'): Refusal | null {
   if (!decision) return 'unknown_session'
   if (decision.workflowId !== workflowId) return 'wrong_workflow'
-  if (is(decision.status, 'declined') || is(decision.status, 'in review')) return reasonFor(decision, check, at)
+  if (is(decision.status, 'declined') || is(decision.status, 'in review')) return reasonFor(decision, check)
   if (is(decision.status, 'expired') || is(decision.status, 'abandoned')) return 'expired'
   if (!is(decision.status, 'approved')) return 'not_approved'
   if (check === 'face') return ran(decision.liveness) ? null : 'wrong_workflow'
