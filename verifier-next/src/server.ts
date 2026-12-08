@@ -168,14 +168,16 @@ const CODE = /^[a-z0-9_.[\]]{1,64}$/
 /** A Stripe key's or a Checkout Session's shape: never logged, even where it would pass as a code. */
 const STRIPE_SECRET = /^(?:sk|rk|pk|cs)_(?:test|live)_/
 
+/** Whether something Stripe or Didit sent may go in a log line: shaped as a code, and not as a Stripe key or a Checkout Session. */
+const loggable = (code: unknown): code is string => typeof code === 'string' && CODE.test(code) && !STRIPE_SECRET.test(code)
+
 /**
  * Why a request to Stripe or Didit failed, for a log line: the error's kind, and, when it answered,
  * its HTTP status and the codes it sent that look like codes. Never a message.
  */
 export function why(error: unknown): string {
   if (!(error instanceof PaymentUnavailable || error instanceof DiditUnavailable)) return errorKind(error)
-  const codes = error.codes.filter((code): code is string => typeof code === 'string' && CODE.test(code) && !STRIPE_SECRET.test(code))
-  return [errorKind(error), ...(error.status === undefined ? [] : [String(error.status)]), ...codes].join(' ')
+  return [errorKind(error), ...(error.status === undefined ? [] : [String(error.status)]), ...error.codes.filter(loggable)].join(' ')
 }
 
 async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -383,7 +385,8 @@ export const SAME_FACE = 90
  * scrambled copies and the mark of its deletion. Then each deletion that ran 90 days ago, each
  * payment first used 30 days ago, and the reference of each gift whose session's hour is over, forgotten.
  * Logs without the session: how many deletions and questions failed and why the last did (`why`), and
- * what Didit said it did with a face when it kept no template it was asked to.
+ * what Didit said it did with a face when it kept no template it was asked to, when that is shaped as
+ * a code (`loggable`).
  */
 export async function sweep(deps: { store: Store; checks: Record<Check, FaceCheck>; vendorKey: Uint8Array; now?: () => number; log?: (line: string) => void }): Promise<void> {
   const log = deps.log ?? ((line) => console.log(line))
@@ -415,7 +418,7 @@ export async function sweep(deps: { store: Store; checks: Record<Check, FaceChec
     const outcome = await remove(sessionId, check, keepFace)
     if (outcome === null) continue
     store.deleted(sessionId)
-    if (keepFace && outcome !== 'retained_with_user' && outcome !== 'gone') log(`verifier: Didit kept no face template for a deleted session (${outcome || 'no outcome'})`)
+    if (keepFace && outcome !== 'retained_with_user' && outcome !== 'gone') log(`verifier: Didit kept no face template for a deleted session (${loggable(outcome) ? outcome : 'no code'})`)
   }
 
   const asked = new Map<string, Decision | null>()
@@ -669,7 +672,8 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
    * answered as it is, with no question to Didit. One opened for another number, or under a
    * `vendor_data` that is no number's hash, gives its signature and its refusal to none but that one:
    * `session_used`, a 409, which ends no payment. Didit's refusal, Declined or In Review, is kept, so
-   * the sweep deletes the session at once.
+   * the sweep deletes the session at once; so is the strong way's refusal of a session Didit
+   * approved, `government_mismatch`, as every refusal of the verifier's own is (`refuse`).
    */
   async function decided(kind: Check, sessionId: string, number: bigint) {
     const c = checks[kind]
@@ -695,7 +699,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     if (refusal === 'unknown_session' || refusal === 'wrong_workflow') throw new HttpError(403, refusal)
     if (decision!.vendorData !== mine) throw new HttpError(409, 'session_used')
     if (refusal) {
-      if (refuses(decision!)) store.refuse(sessionId, refusal, decision!.vendorData)
+      if (refuses(decision!) || refusal === 'government_mismatch') store.refuse(sessionId, refusal, decision!.vendorData)
       throw new HttpError(403, refusal)
     }
     return decision!

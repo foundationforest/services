@@ -511,7 +511,7 @@ test('a strong signature, the strong way: signed by the strong key, its facts th
   }
 })
 
-test('the strong way refused: no government answer, or one whose name or birth date is not the document’s, or a step ways.json does not name, is government_mismatch; a refused strong session uses one try, and the next may be on the photo way', async () => {
+test('the strong way refused: no government answer, or one whose name or birth date is not the document’s, or a step ways.json does not name, is government_mismatch, kept and deleted in Didit at once as every refusal is; a refused strong session uses one try, and the next may be on the photo way', async () => {
   const h = await start()
   try {
     const refusedAs = async (decision: Decision) => {
@@ -532,6 +532,16 @@ test('the strong way refused: no government answer, or one whose name or birth d
     assert.deepEqual(await refusedAs(passedStrong('ernesto', danish, [register(danish)])), mismatch, 'a register, where ways.json names wallets')
     // Didit's own refusal with no reason of its own, its government step not passed: the same code.
     assert.deepEqual(await refusedAs(refusedWith([], { workflowId: STRONG_WORKFLOW, document: read, government: [register(read, { status: 'Declined' })] })), mismatch)
+    // A session Didit approved and the verifier refused is kept like Didit's refusals: asked again, the
+    // same code with no question to Didit, and the next sweep deletes it in Didit, face and all.
+    const k = await aNumber()
+    const otherName = await h.idSession(passedStrong('ernesto', read, [register(read, { name: 'Ada Otra' })]), k)
+    assert.deepEqual(await idSignature(h, otherName, k), { status: 403, body: { error: 'government_mismatch' } })
+    const asked = h.strongs.asked
+    assert.deepEqual(await idSignature(h, otherName, k), { status: 403, body: { error: 'government_mismatch' } })
+    assert.equal(h.strongs.asked, asked, 'Didit is not asked again')
+    await h.verifier.sweep()
+    assert.ok(h.strongs.deleted.includes(otherName) && !h.strongs.keptFaces.includes(otherName), 'deleted in Didit at once, face and all')
     // A name the register writes without a second given name, or with one the document leaves out, still matches; so does its case and its marks.
     for (const name of ['Ada Sabato', 'ADA MARÍA SÁBATO', 'ada sabato']) {
       const ok = argentine('Sábato', { full_name: 'Ada Sábato', document_number: numberFor(name) })
@@ -1138,6 +1148,21 @@ test('the sweep: after its hour, a session that gave a signature deleted in Didi
     })
   } finally {
     await h.verifier.close().catch(() => {})
+  }
+})
+
+test('what Didit says it did with a face it was asked to keep is logged only when shaped as a code, as every code from Didit or Stripe is: never its words, or what looks like a key', async () => {
+  const h = await start()
+  try {
+    for (const [who, said] of [['uma', 'Deleted, see session 4c5c7f3a'], ['vic', 'sk_live_51Hx']]) {
+      h.faces.outcome = said!
+      await face(h, who!, await aNumber())
+      h.later(SIGNED_FOR_MS)
+      await h.verifier.sweep()
+      assert.equal(h.logs.at(-1), 'verifier: Didit kept no face template for a deleted session (no code)', said)
+    }
+  } finally {
+    await h.verifier.close()
   }
 })
 
