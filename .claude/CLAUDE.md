@@ -137,5 +137,5 @@ Plain words, no em-dashes.
   choice spends money.
 - No private key, no phrase and no keyed URL ever goes in the repo.
 - Run what `.github/workflows/checks.yml` runs before you push (Node 22.18 or later, 24 for
-  host-next). A test that skips fails CI: the summary must say `# skipped 0`. The slower check, the
-  MCP server's smoke test against the deployed copy, is in its README.
+  host-next and verifier-next). A test that skips fails CI: the summary must say `# skipped 0`. The
+  slower check, the MCP server's smoke test against the deployed copy, is in its README.

@@ -9,9 +9,9 @@
 #                SHA-256, and its gifts' tickets taken by the host's own seller, bought with
 #                the host's credits client
 #   verifier-next  the same for the verifier on the new standard (STANDARD_NEXT, standard-next/), built
-#                beside the running one: its verification proofs made from its signatures, its three
-#                recipes' stand-ins, its strong recipe's graph from ways.json, and its gifts' tickets
-#                redeemed at a host-next
+#                beside the running one, on Node 24 like host-next, which its tests start: its
+#                verification proofs made from its signatures, its three recipes' stand-ins, its
+#                strong recipe's graph from ways.json, and its gifts' tickets redeemed at a host-next
 #   index        its type-check and its tests, on loopback: this repo's host (its host API), its place
 #                file built from its tests' small world in GeoNames' formats, real verifications,
 #                reports proofs and trust proofs from the circuits' committed proving files, and the
@@ -103,7 +103,7 @@ jobs:
           ref: ${{ inputs.ref }}
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version: '24'
       - name: Install
         run: |
           ./standard.sh

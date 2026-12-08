@@ -6,7 +6,8 @@
 # checked by SHA-256. It runs the real checks only: Didit and the face model, with the variables its
 # README lists, and refuses to start without them.
 # Node's official image from Google's Docker Hub mirror: Docker Hub's pull limit failed our builds.
-FROM mirror.gcr.io/library/node:22.22.2-bookworm-slim
+# Node 24, as host-next's: its tests start a host-next, whose @cloudflare/blindrsa-ts asks for it.
+FROM mirror.gcr.io/library/node:24.23.0-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 WORKDIR /services
