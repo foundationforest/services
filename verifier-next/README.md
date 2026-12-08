@@ -624,8 +624,8 @@ setting; nothing here does them. The consent screens above are this code's, and 
 
 One replica, never more: the file and an ID check's last steps are one process's. A volume holds
 `DATABASE_PATH` and the secret; without it a deploy loses who was signed, the copies and the secret.
-Any platform with Node 22.18 and a disk will do; at the switch, the running verifier's Railway
-service. `deploy/Dockerfile`, built from the repo root: Node 22.22.2 and git, `standard.sh` with
+Any platform with Node 24 and a disk will do; at the switch, the running verifier's Railway
+service. `deploy/Dockerfile`, built from the repo root: Node 24.23.0 and git, `standard.sh` with
 `STANDARD_NEXT`, `npm ci`, `npm run fetch -- models`, `npm start`.
 
 ```
