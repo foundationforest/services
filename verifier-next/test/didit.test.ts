@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 
 import { CODES } from '../src/codes.ts'
-import { DiditClient, DiditUnavailable, FACE_RETENTION_DAYS, REASONS, judge, numberHash, parseDecision, parseMatches, plausibleBirth, reasonFor, reasonOf, sameAsDocument } from '../src/didit.ts'
+import { DiditClient, DiditUnavailable, REASONS, judge, numberHash, parseDecision, parseMatches, plausibleBirth, reasonFor, reasonOf, sameAsDocument } from '../src/didit.ts'
 
 const KEY = 'test-api-key'
 const WORKFLOW = '550e8400-e29b-41d4-a716-446655440000'
@@ -124,7 +124,6 @@ test('a decision is read from GET /v3/session/{id}/decision/ and cut down', asyn
     faceMatches: [],
     risks: [],
     faceImage: 'https://example.com/face.jpg',
-    knownFaces: [],
     document: null,
     mrz: null,
   })
@@ -227,8 +226,7 @@ test("an ID check's decision: every text field read on the document, by Didit's 
     // Approved: no warning set its status, whatever the steps' own warnings say.
     risks: [],
     faceImage: 'https://example.com/selfie.jpg',
-    // Whose faces Didit matched, by their users' vendor_data, once each, from every liveness step: nothing else of a match.
-    knownFaces: ['id-c0ffee00-0000-4000-8000-000000000001', 'id-c0ffee00-0000-4000-8000-000000000002', 'id-c0ffee00-0000-4000-8000-000000000003'],
+    // Nothing of a liveness step's matches: the face search is the verifier's own question.
     // The first document step's text, as Didit read it; a field with no text (null, empty, a number, a list) is absent.
     document: {
       address: 'Calle Mayor 1, 28001 Madrid',
@@ -316,63 +314,89 @@ test('a photo is fetched from its signed address without the API key, and only f
   }
 })
 
-test('a session is deleted with DELETE /v3/session/{id}/delete/, asking Didit to keep its face template for 1825 days, or to keep nothing', async () => {
+const TEMPLATE = '9d2f4b6e-1c3a-4e8f-b7d5-0a1c2e3f4a5b'
+
+test('a session is deleted with DELETE /v3/session/{id}/delete/, asking Didit to keep its face template for the days given, with the id it kept, or to keep nothing', async () => {
   seen.length = 0
-  reply = () => [200, { session_id: SESSION, session_number: 1024, face_retention_outcome: 'retained_with_user', biometric_template_uuid: '9d2f4b6e-1c3a-4e8f-b7d5-0a1c2e3f4a5b', biometric_template_expires_at: '2036-10-20T00:00:00Z', deleted_child_verifications: 0 }]
-  assert.equal(await client().deleteSession(SESSION, true), 'retained_with_user')
+  reply = () => [200, { session_id: SESSION, session_number: 1024, face_retention_outcome: 'retained_with_user', biometric_template_uuid: TEMPLATE, biometric_template_expires_at: '2031-10-20T00:00:00Z', deleted_child_verifications: 0 }]
+  assert.deepEqual(await client().deleteSession(SESSION, 1824), { outcome: 'retained_with_user', template: TEMPLATE })
   assert.deepEqual([seen[0]!.method, seen[0]!.url, seen[0]!.key], ['DELETE', `/v3/session/${SESSION}/delete/`, KEY])
-  assert.deepEqual(JSON.parse(seen[0]!.body), { retain_face_embeddings: true, face_retention_days: 1825 })
-  assert.equal(FACE_RETENTION_DAYS, 1825, 'five years, as long as the foundation’s Didit plan keeps anything')
+  assert.deepEqual(JSON.parse(seen[0]!.body), { retain_face_embeddings: true, face_retention_days: 1824 })
 
   reply = () => [200, { session_id: SESSION, face_retention_outcome: 'deleted' }]
-  assert.equal(await client().deleteSession(SESSION, false), 'deleted', 'what Didit did, as it says it')
+  assert.deepEqual(await client().deleteSession(SESSION), { outcome: 'deleted', template: null }, 'what Didit did, as it says it')
   assert.deepEqual(JSON.parse(seen[1]!.body), { retain_face_embeddings: false }, 'the face goes with the session, whatever the application’s own setting')
+  reply = () => [200, { session_id: SESSION, face_retention_outcome: 'none', biometric_template_uuid: null }]
+  assert.deepEqual(await client().deleteSession(SESSION, 3), { outcome: 'none', template: null })
   reply = () => [404, { detail: 'Not found.' }]
-  assert.equal(await client().deleteSession(SESSION, true), 'gone', 'a session already deleted')
+  assert.deepEqual(await client().deleteSession(SESSION, 3), { outcome: 'gone', template: null }, 'a session already deleted')
   for (const answer of [[503, { detail: 'The session could not be deleted because a storage service is unavailable.' }], [403, {}]] as [number, unknown][]) {
     reply = () => answer
-    await assert.rejects(client().deleteSession(SESSION, false), (error: Error) => error instanceof DiditUnavailable && error.status === answer[0] && error.codes.length === 0 && !error.message.includes(SESSION))
+    await assert.rejects(client().deleteSession(SESSION), (error: Error) => error instanceof DiditUnavailable && error.status === answer[0] && error.codes.length === 0 && !error.message.includes(SESSION))
   }
 })
 
-test('a user is deleted with POST /v3/users/delete/, by its vendor_data alone, keeping no face template; one already gone is no error, a refusal throws', async () => {
+test('a user is deleted with POST /v3/users/delete/, by its vendor_data alone, its templates with it, or kept for the days given with no user, by the ids Didit lists; one already gone is no error, a refusal throws', async () => {
   seen.length = 0
-  reply = () => [200, { deleted: 1 }]
-  await client().deleteUser(VENDOR_DATA)
+  reply = () => [200, { deleted: 1, deleted_verifications: 2, deleted_transactions: 0, retained_face_templates: [] }]
+  assert.deepEqual(await client().deleteUser(VENDOR_DATA), [])
   assert.deepEqual([seen[0]!.method, seen[0]!.url, seen[0]!.key], ['POST', '/v3/users/delete/', KEY])
-  assert.deepEqual(JSON.parse(seen[0]!.body), { vendor_data_list: [VENDOR_DATA] }, 'its sessions are not named, and no template is kept')
+  assert.deepEqual(JSON.parse(seen[0]!.body), { vendor_data_list: [VENDOR_DATA] }, 'Didit’s default: its templates go with it')
+  reply = () => [200, { deleted: 1, retained_face_templates: [{ uuid: TEMPLATE, expires_at: '2031-10-20T00:00:00Z' }, { uuid: 7 }, 'x'] }]
+  assert.deepEqual(await client().deleteUser(VENDOR_DATA, 400), [TEMPLATE], 'the ids of the templates kept, and nothing else of them')
+  assert.deepEqual(JSON.parse(seen[1]!.body), { vendor_data_list: [VENDOR_DATA], retain_face_embeddings: true, face_retention_days: 400 })
   reply = () => [200, { deleted: 0 }]
-  await client().deleteUser(VENDOR_DATA)
+  assert.deepEqual(await client().deleteUser(VENDOR_DATA), [])
   for (const answer of [[409, { code: 'subject_deletion_in_progress', detail: 'Another request is deleting this person.' }], [503, { detail: 'An external store is unavailable.' }], [429, {}]] as [number, unknown][]) {
     reply = () => answer
     await assert.rejects(client().deleteUser(VENDOR_DATA), (error: Error) => error instanceof DiditUnavailable && error.status === answer[0] && !error.message.includes(VENDOR_DATA) && !JSON.stringify(error).includes('person'))
   }
 })
 
-test("a face deleted: a user's sessions listed with GET /v3/sessions/ by its vendor_data, only its own, and each erased as a privacy erasure, keeping no template; one already gone is no error", async () => {
+test("Didit's users are listed with GET /v3/users/, page after page till Didit names no next: each one's vendor_data and when its newest session opened, only for a vendor_data that is a number's hash, and nothing else of them", async () => {
   seen.length = 0
-  const other = 'c0ffee00'.repeat(8)
-  reply = () => [200, { count: 3, next: null, previous: null, results: [
-    { session_id: SESSION, vendor_data: VENDOR_DATA, status: 'Approved', full_name: 'Ada Lovelace' },
-    { session_id: '11111111-2222-3333-4444-555555555555', vendor_data: other },
-    { session_id: 7, vendor_data: VENDOR_DATA },
-  ] }]
-  assert.deepEqual(await client().sessionsOf(VENDOR_DATA), [SESSION], "its own sessions' ids, and nothing else of them")
-  assert.deepEqual([seen[0]!.method, seen[0]!.url, seen[0]!.key, seen[0]!.body], ['GET', `/v3/sessions/?vendor_data=${VENDOR_DATA}&page_size=100`, KEY, ''])
+  const other = numberHash(HASH_KEY, 6n)
+  const pages: unknown[] = [
+    { count: 3, next: 'https://verification.didit.me/v3/users/?limit=100&offset=2', previous: null, results: [
+      { didit_internal_id: '11111111-2222-3333-4444-555555555555', vendor_data: VENDOR_DATA, full_name: 'Ada Lovelace', last_session_at: '2026-12-08T10:30:00Z' },
+      { vendor_data: 'user-42', last_session_at: '2026-12-08T10:00:00Z' },
+    ] },
+    { count: 3, next: null, previous: 'https://verification.didit.me/v3/users/?limit=100', results: [
+      { vendor_data: other, last_session_at: null },
+      { vendor_data: null, last_session_at: '2026-12-01T00:00:00Z' },
+      { vendor_data: numberHash(HASH_KEY, 7n) },
+      { vendor_data: VENDOR_DATA, last_session_at: '2026-12-01T00:00:00Z' },
+    ] },
+  ]
+  reply = () => [200, pages[seen.length - 1]]
+  assert.deepEqual(await client().listUsers(), [
+    { vendorData: VENDOR_DATA, lastSessionAt: Date.parse('2026-12-08T10:30:00Z') },
+    { vendorData: other, lastSessionAt: 0 },
+  ], 'a user with no session is as old as can be; one whose time Didit does not say is left out, as is one the verifier did not name')
+  assert.deepEqual(seen.map((asked) => [asked.method, asked.url, asked.key, asked.body]), [
+    ['GET', '/v3/users/?limit=100&offset=0', KEY, ''],
+    ['GET', '/v3/users/?limit=100&offset=2', KEY, ''],
+  ], 'every page, at Didit’s own address, the API key going nowhere else')
   reply = () => [200, { detail: 'no results' }]
-  await assert.rejects(client().sessionsOf(VENDOR_DATA), (error: Error) => error instanceof DiditUnavailable && error.status === 200)
+  await assert.rejects(client().listUsers(), (error: Error) => error instanceof DiditUnavailable && error.status === 200)
   reply = () => [503, { code: 'unavailable' }]
-  await assert.rejects(client().sessionsOf(VENDOR_DATA), (error: Error) => error instanceof DiditUnavailable && error.status === 503 && !error.message.includes(VENDOR_DATA))
+  await assert.rejects(client().listUsers(), (error: Error) => error instanceof DiditUnavailable && error.status === 503)
+})
 
+test('face templates are purged with POST /v3/biometric-templates/delete/, one a request, by id; one Didit does not have is gone already, a refusal throws', async () => {
   seen.length = 0
-  reply = () => [200, { session_id: SESSION, face_retention_outcome: 'deleted' }]
-  await client().eraseSession(SESSION)
-  assert.deepEqual([seen[0]!.method, seen[0]!.url], ['DELETE', `/v3/session/${SESSION}/delete/`])
-  assert.deepEqual(JSON.parse(seen[0]!.body), { deletion_instruction: 'privacy_erasure' }, 'every template of its user goes, whatever the application’s setting')
-  reply = () => [404, { detail: 'Not found.' }]
-  await client().eraseSession(SESSION)
-  reply = () => [400, { detail: 'retain_face_embeddings cannot be true with privacy_erasure' }]
-  await assert.rejects(client().eraseSession(SESSION), (error: Error) => error instanceof DiditUnavailable && error.status === 400 && !error.message.includes(SESSION))
+  const second = '0d2f4b6e-1c3a-4e8f-b7d5-0a1c2e3f4a5b'
+  reply = () => (seen.length === 1 ? [200, { results: [{ uuid: TEMPLATE, outcome: 'purged' }] }] : [404, { detail: 'Biometric template not found.' }])
+  await client().purgeTemplates([TEMPLATE, second])
+  assert.deepEqual(seen.map((asked) => [asked.method, asked.url, asked.key, JSON.parse(asked.body)]), [
+    ['POST', '/v3/biometric-templates/delete/', KEY, { template_uuids: [TEMPLATE] }],
+    ['POST', '/v3/biometric-templates/delete/', KEY, { template_uuids: [second] }],
+  ])
+  seen.length = 0
+  await client().purgeTemplates([])
+  assert.equal(seen.length, 0, 'none asked, nothing sent')
+  reply = () => [503, { detail: 'The biometric-template operation could not finish because an external store is unavailable.' }]
+  await assert.rejects(client().purgeTemplates([TEMPLATE]), (error: Error) => error instanceof DiditUnavailable && error.status === 503 && !error.message.includes(TEMPLATE))
 })
 
 test('a session Didit does not know is no decision; anything else unexpected throws, naming no session', async () => {
@@ -516,7 +540,7 @@ test('the strong way passes only when every government step passed and returned 
   assert.equal(reasonFor({ ...id, status: 'Declined', government: [] }, 'id'), 'other', 'the photo way: other')
 })
 
-test("a face search: POST /v3/face-search/, the selfie as `user_image`, Didit asked to keep nothing, and every face it found like it, with its similarity, its source and its user's vendor_data", async () => {
+test("a face search: POST /v3/face-search/, the selfie as `user_image`, Didit asked to keep nothing, and every face it found like it, with its similarity, its source, a kept template's id and its user's vendor_data, none for a template whose user is gone", async () => {
   seen.length = 0
   reply = () => [
     200,
@@ -527,7 +551,8 @@ test("a face search: POST /v3/face-search/, the selfie as `user_image`, Didit as
         total_matches: 3,
         matches: [
           { session_id: SESSION, session_number: 12, similarity_percentage: 97.4, source: 'session', vendor_data: VENDOR_DATA, user_details: { full_name: 'Ada' }, is_blocklisted: false },
-          { session_id: null, similarity_percentage: 91, source: 'retained_template', vendor_data: VENDOR_DATA },
+          { session_id: null, similarity_percentage: 91, source: 'retained_template', vendor_data: VENDOR_DATA, biometric_template_id: TEMPLATE },
+          { session_id: null, similarity_percentage: 88, source: 'retained_template', vendor_data: null, biometric_template_id: TEMPLATE },
           { session_id: null, similarity_percentage: 'high', source: 'list_entry', vendor_data: null },
         ],
       },
@@ -535,9 +560,10 @@ test("a face search: POST /v3/face-search/, the selfie as `user_image`, Didit as
   ]
   const matches = await client().faceSearch(new TextEncoder().encode('jpeg bytes'))
   assert.deepEqual(matches, [
-    { sessionId: SESSION, source: 'session', vendorData: VENDOR_DATA, similarity: 97.4 },
-    { sessionId: '', source: 'retained_template', vendorData: VENDOR_DATA, similarity: 91 },
-    { sessionId: '', source: 'list_entry', vendorData: '', similarity: 0 },
+    { sessionId: SESSION, source: 'session', templateId: '', vendorData: VENDOR_DATA, similarity: 97.4 },
+    { sessionId: '', source: 'retained_template', templateId: TEMPLATE, vendorData: VENDOR_DATA, similarity: 91 },
+    { sessionId: '', source: 'retained_template', templateId: TEMPLATE, vendorData: '', similarity: 88 },
+    { sessionId: '', source: 'list_entry', templateId: '', vendorData: '', similarity: 0 },
   ], 'nothing of who the person is')
   const [asked] = seen
   assert.deepEqual([asked!.method, asked!.url, asked!.key], ['POST', '/v3/face-search/', KEY])
