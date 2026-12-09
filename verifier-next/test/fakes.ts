@@ -397,13 +397,13 @@ export function secretJson(): { json: string; bytes: Uint8Array } {
 const sideFiles = (path: string) => [`${path}-journal`, `${path}-wal`, `${path}-shm`]
 
 const TABLES = [
+  'CREATE TABLE copies (value BLOB NOT NULL, kind TEXT NOT NULL, owner BLOB NOT NULL, key TEXT NOT NULL, PRIMARY KEY (value, owner, key)) WITHOUT ROWID',
   'CREATE TABLE country_tries (payment BLOB NOT NULL, country TEXT NOT NULL, tries INTEGER NOT NULL, PRIMARY KEY (payment, country)) WITHOUT ROWID',
   'CREATE TABLE deletions (owner BLOB PRIMARY KEY, runs_at INTEGER NOT NULL, done_at INTEGER) WITHOUT ROWID',
   'CREATE TABLE face_tries (number BLOB PRIMARY KEY, tries INTEGER NOT NULL) WITHOUT ROWID',
   'CREATE TABLE faces (owner BLOB PRIMARY KEY, until INTEGER NOT NULL, deleted INTEGER NOT NULL) WITHOUT ROWID',
-  'CREATE TABLE fingerprints (value BLOB NOT NULL, kind TEXT NOT NULL, owner BLOB NOT NULL, key TEXT NOT NULL, PRIMARY KEY (value, owner, key)) WITHOUT ROWID',
-  'CREATE TABLE gifts (number BLOB PRIMARY KEY, buy BLOB, at INTEGER) WITHOUT ROWID',
-  'CREATE TABLE id_gifts (session BLOB PRIMARY KEY, buy BLOB NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID',
+  'CREATE TABLE gifts (number BLOB PRIMARY KEY, reference BLOB, at INTEGER) WITHOUT ROWID',
+  'CREATE TABLE id_gifts (session BLOB PRIMARY KEY, reference BLOB NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID',
   'CREATE TABLE opened (session_id TEXT PRIMARY KEY, kind TEXT NOT NULL, opened_at INTEGER NOT NULL, payment BLOB, try INTEGER, country TEXT, document_type TEXT) WITHOUT ROWID',
   'CREATE TABLE payments (hash BLOB PRIMARY KEY, tries INTEGER NOT NULL, used INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID',
   'CREATE TABLE refused (session_id TEXT PRIMARY KEY, code TEXT NOT NULL, owner BLOB NOT NULL, gone INTEGER NOT NULL) WITHOUT ROWID',
@@ -435,7 +435,7 @@ export type Kept = {
   payments?: [string, number, boolean][]
   faces?: string[]
   deletedFaces?: string[]
-  fingerprints?: [string, number][]
+  names?: [string, number][]
   documents?: [string, number][]
   /** By keyed hash, how many marks of a national number each number holds. */
   marks?: [string, number][]
@@ -542,11 +542,11 @@ export function assertKept(path: string, expected: Kept): void {
     const deleted = db.prepare('SELECT owner, until FROM faces WHERE deleted = 1').all()
     assert.deepEqual(deleted.map(owner).sort(), [...(expected.deletedFaces ?? [])].sort(), 'by its keyed hash, each number whose person deleted its face')
     assert.ok(deleted.every((r) => (r.until as number) > 0), 'each with the date its years end, which takes it and the copies')
-    const copies = (kind: string) => db.prepare('SELECT owner, count(*) AS n FROM fingerprints WHERE kind = ? GROUP BY owner').all(kind).map((r) => `${owner(r)} ${r.n}`).sort()
-    assert.deepEqual(copies('name'), (expected.fingerprints ?? []).map(([v, n]) => `${v} ${n}`).sort(), 'by its keyed hash, how many scrambled copies of who the person is each number holds')
+    const copies = (kind: string) => db.prepare('SELECT owner, count(*) AS n FROM copies WHERE kind = ? GROUP BY owner').all(kind).map((r) => `${owner(r)} ${r.n}`).sort()
+    assert.deepEqual(copies('name'), (expected.names ?? []).map(([v, n]) => `${v} ${n}`).sort(), 'by its keyed hash, how many scrambled copies of who the person is each number holds')
     assert.deepEqual(copies('number'), (expected.documents ?? []).map(([v, n]) => `${v} ${n}`).sort(), 'by its keyed hash, how many scrambled copies of a document’s numbers each number holds, one a key')
     assert.deepEqual(copies('personal'), (expected.marks ?? []).map(([v, n]) => `${v} ${n}`).sort(), 'by its keyed hash, how many marks of a national number each number holds')
-    assert.deepEqual(db.prepare("SELECT DISTINCT kind FROM fingerprints WHERE kind NOT IN ('name', 'number', 'personal')").all(), [], 'a copy is of kind name, number or personal, the three kinds there are')
+    assert.deepEqual(db.prepare("SELECT DISTINCT kind FROM copies WHERE kind NOT IN ('name', 'number', 'personal')").all(), [], 'a copy is of kind name, number or personal, the three kinds there are')
     const deletions = db.prepare('SELECT owner, done_at FROM deletions').all().map((r) => `${owner(r)} ${r.done_at === null ? 'requested' : 'done'}`).sort()
     assert.deepEqual(deletions, (expected.deletions ?? []).map(([v, state]) => `${v} ${state}`).sort(), 'by its keyed hash, each face deletion and what became of it')
   } finally {

@@ -1,4 +1,4 @@
-// The scrambled copy (src/fingerprint.ts): who a document is for, cleaned, and the one slow, keyed
+// The scrambled copy (src/copies.ts): who a document is for, cleaned, and the one slow, keyed
 // value made of it.
 //
 //   npm test
@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { randomBytes, scryptSync } from 'node:crypto'
 import { test } from 'node:test'
 
-import { SCRYPT, clean, copyOf, markOf, nationalOf, numbersOf, personOf, scrambled } from '../src/fingerprint.ts'
+import { SCRYPT, clean, copyOf, markOf, nationalOf, numbersOf, personOf, scrambled } from '../src/copies.ts'
 import { doc, passedId } from './fakes.ts'
 
 const NOW = Date.UTC(2026, 10, 25)
@@ -39,8 +39,8 @@ test('who a document is for: the first given and first family name from its mach
   assert.deepEqual(personOf(passedId('sukarno', countryless), NOW), { firstName: 'SUKARNO', lastName: '', birth: '1990-04-01' })
 
   // Without a birth date (a real one, in a life) or any name: no person, and no copy.
-  const { date_of_birth: ____, ...ageless } = doc('Lovelace')
-  for (const without of [ageless, doc('Lovelace', { date_of_birth: '1990-02-30' }), doc('Lovelace', { date_of_birth: '1850-01-01' }), doc('', { first_name: ' - ', full_name: '' })]) {
+  const { date_of_birth: ____, ...undated } = doc('Lovelace')
+  for (const without of [undated, doc('Lovelace', { date_of_birth: '1990-02-30' }), doc('Lovelace', { date_of_birth: '1850-01-01' }), doc('', { first_name: ' - ', full_name: '' })]) {
     assert.equal(personOf(passedId('ada', without), NOW), null, JSON.stringify(without))
   }
   assert.equal(personOf(passedId('ada', doc('Lovelace'), { document: null }), NOW), null)

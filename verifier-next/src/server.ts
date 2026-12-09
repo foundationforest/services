@@ -32,7 +32,7 @@
 //                                                    number, on the way asked (`photo` or `strong`), for
 //                                                    a document of that country (ISO 3166-1 alpha-3) and,
 //                                                    when sent, of that type (P, ID, DL or RP), for a
-//                                                    payment held less than a day ago, with a try left
+//                                                    payment held less than 22 hours ago, with a try left
 //   POST /id/signature  {sessionId, number, payment}
 //                                                 -> 200 {face, id, strong} the ID check's signatures,
 //                                                    for the payment that opened the session: the photo
@@ -41,9 +41,10 @@
 //                                                    holds none, and one from the face key when it holds
 //                                                    none; each a signature or null; its gift asked as the
 //                                                    face signature's is
-//   POST /id/cancel     {payment}                 -> 200 {cancelled: true}  the payment's hold cancelled at
-//                                                    once, while it gave no signature, and the payment
-//                                                    used up
+//   POST /id/cancel     {payment}                 -> 200 {cancelled: true}  the payment's hold cancelled,
+//                                                    now or before (as after a signature that was not
+//                                                    new), and the payment used up; 409 payment_used
+//                                                    once its price was taken
 //   POST /signature     {number}                  -> 200 {face, id, strong, faceTriesLeft, deletion}
 //                                                    what is kept for it: its face signature or null,
 //                                                    every ID and strong signature, each without its
@@ -83,7 +84,7 @@
 //   id_unclear       a document with no birth date, no name, or no document number: it would count
 //                    nobody
 //   known_person     another number holds the scrambled copy of its first name, first last name and
-//                    birth date (fingerprint.ts), and is the same person (`seenBefore`): while Didit
+//                    birth date (copies.ts), and is the same person (`seenBefore`): while Didit
 //                    holds that number's face, when Didit's match list names it; only for a number
 //                    that holds no ID or strong signature
 //   known_document   another number holds the scrambled copy of one of the document's numbers
@@ -95,18 +96,19 @@
 // Five years after Didit first kept a face, its number's copies are deleted, and match nothing.
 //
 // One free face check: a face session for N that Didit finished (approved, declined or in review) and
-// that an app asked a signature of, refused, is N's try, once (store.ts); after FACE_TRIES, N opens no
-// face session, `face_tries_used`, and takes the ID check.
+// that an app asked a signature of, signed or refused, is N's try, once (store.ts); after FACE_TRIES, N
+// opens no face session, `face_tries_used`: a lost signature comes back from `POST /signature`, and a
+// face refused takes the ID check.
 //
-// One payment opens up to ID_TRIES ID sessions in its first day (store.ts), of either way, all for its
-// number, and at most a country's `tries` (ways.json) strong sessions of that country, and gives the
-// signatures of one of the sessions it opened. Its price is only held until then: taken when that
-// session's ID or strong signature is new, its document not yet signed for N under that key, or it
-// gives a signature N held none of; cancelled when it is not; cancelled too when its check is refused
-// as a person, a document or a face seen before, or a birth date under 18 (KNOWN), when
-// its newest session, its last try, is refused, when the person cancels the check (`POST /id/cancel`),
-// and by the hourly search two days after it was held (`sweepHolds`). A strong session refused uses
-// its try like any other; the next may be on the photo way.
+// One payment opens up to ID_TRIES ID sessions in its first 22 hours (store.ts), of either way, all
+// for its number, and at most a country's `tries` (ways.json) strong sessions of that country, and
+// gives the signatures of one of the sessions it opened. Its price is only held until then: taken
+// when that session's own signature, ID or strong, is new, its document not yet signed for N under
+// that key, and cancelled when it is not, whatever signatures beside it are new. Cancelled too:
+// when its check is refused as a person, a document or a face seen before (KNOWN); when its newest
+// session, its last try, is refused; when the person cancels the check (`POST /id/cancel`); and by
+// the hourly search (`sweepHolds`). A strong session refused uses its try like any other; the next
+// may be on the photo way.
 //
 // The gifts (gift.ts): the face gift with N's first face signature, once; an ID check's gift with each
 // new ID or strong signature, once a session. A signature made beside another carries none. The reference
@@ -116,7 +118,8 @@
 // A session gives its signatures to one number. Sent again with it within the hour after it was first
 // signed, it gives the same signatures: Didit still has the decision. After that hour it is refused,
 // `session_used`. The sweep (`sweep`), every minute: after a session's hour, deletes it in Didit,
-// keeping its face template (didit.ts) only when Didit held none of N; asks Didit about every session
+// keeping its face template (didit.ts) only when Didit held none of N and N's face has not ended
+// since; asks Didit about every session
 // opened that gave no signature, and deletes one Didit refused at once, face and all; deletes any
 // other a day after it opened; erases N's sessions and deletes its Didit user 28 days after its person
 // asked to delete their face; and, five years after Didit first kept a face, deletes its Didit user,
@@ -133,9 +136,9 @@ import { base64urlnopad } from '@scure/base'
 import type { Code } from './codes.ts'
 import { type Check, DOCUMENT_TYPES, type Decision, DiditUnavailable, type Expected, FACE_RETENTION_DAYS, type FaceCheck, judge, numberHash, reasonFor, refuses } from './didit.ts'
 import { type Embedder, FaceError } from './face.ts'
-import { type Gift, type GiftKind, buyOf, ticketFor } from './gift.ts'
+import { type Gift, type GiftKind, referenceHash, ticketFor } from './gift.ts'
 import { PHOTO, faceList, idList, saltsOf } from './facts.ts'
-import { copyOf, markOf, nationalOf, numbersOf, personOf } from './fingerprint.ts'
+import { copyOf, markOf, nationalOf, numbersOf, personOf } from './copies.ts'
 import { fromBytes32, numberIn, toBytes32 } from './number.ts'
 import { payPage } from './page.ts'
 import type { Ed25519Key } from './secret.ts'
@@ -193,19 +196,16 @@ async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> 
   try {
     body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
   } catch {
-    throw new HttpError(400, 'not_json')
+    throw new HttpError(400, 'bad_request')
   }
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new HttpError(400, 'not_an_object')
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new HttpError(400, 'bad_request')
   return body as Record<string, unknown>
 }
 
 /** Exactly these fields, each a string: the service takes nothing it doesn't need. */
 function fields(body: Record<string, unknown>, names: string[]): Record<string, string> {
   const keys = Object.keys(body)
-  if (keys.length !== names.length || !names.every((n) => typeof body[n] === 'string')) {
-    // Each route's own names joined, every one of them in codes.ts, as its tests send it.
-    throw new HttpError(400, `expected_exactly_${names.join('_and_')}` as Code)
-  }
+  if (keys.length !== names.length || !names.every((n) => typeof body[n] === 'string')) throw new HttpError(400, 'bad_request')
   return body as Record<string, string>
 }
 
@@ -298,7 +298,7 @@ export type VerifierDeps = {
   /** The three verifier keys: the face key, the ID key and the strong key. */
   verifierKeys: Record<Check, VerifierKey>
   /** The keys of a number's hash in `vendor_data`, of the facts' salts and of the scrambled copies, derived from the verifier's secret (secret.ts). */
-  hashKeys: { vendorData: Uint8Array; salt: Uint8Array; fingerprint: Uint8Array }
+  hashKeys: { vendorData: Uint8Array; salt: Uint8Array; copies: Uint8Array }
   /** The key a payment's number is locked under (`lockPayment`), derived the same way. */
   paymentKey: Uint8Array
   /** The strong way's countries, each with its government step (ways.json). */
@@ -321,21 +321,27 @@ export type VerifierDeps = {
 /** How long after a session is first signed it may be sent again, and when the sweep deletes it in Didit. */
 export const SIGNED_FOR_MS = 3_600_000
 
-/**
- * A day: how long after a session opened the sweep deletes it in Didit, face and all, when it gave no
- * signature; and how long after a payment was held it may open sessions. So every session gets its
- * full day before its payment's hold can go (HOLD_FOR_MS).
- */
+/** A day: how long after a session opened the sweep deletes it in Didit, face and all, when it gave no signature. */
 export const OPEN_FOR_MS = 86_400_000
-
-/** Two days: how long after it was held the hourly search cancels a hold that nothing took or cancelled. */
-export const HOLD_FOR_MS = 2 * OPEN_FOR_MS
 
 /** How often the sweep looks for sessions to delete. */
 export const SWEEP_EVERY_MS = 60_000
 
 /** How often the sweep searches Stripe for old holds to cancel. */
 export const HOLDS_EVERY_MS = 3_600_000
+
+/**
+ * 22 hours: how long after a payment was held it may open sessions, so its last session's day is over
+ * when the hourly search may cancel its hold (HOLD_FOR_MS).
+ */
+export const PAYS_FOR_MS = 22 * HOLDS_EVERY_MS
+
+/**
+ * 46 hours: how long after it was held the hourly search cancels a hold that nothing took or
+ * cancelled. A search an hour later at most cancels it before two days, as the consent says, with an
+ * hour to spare for one that runs late.
+ */
+export const HOLD_FOR_MS = PAYS_FOR_MS + OPEN_FOR_MS
 
 /** How long Didit keeps a face template, and when the sweep deletes its user, so its name and birth date never outlive the face. */
 export const FACE_KEPT_MS = FACE_RETENTION_DAYS * OPEN_FOR_MS
@@ -355,7 +361,7 @@ export const DELETED_KEPT_MS = 90 * OPEN_FOR_MS
 
 /**
  * 30 days: how long after its first session a payment's hash is kept. A payment opens sessions only
- * in its first day (OPEN_FOR_MS), and Stripe says when it was made, so one forgotten after 30 days
+ * in its first 22 hours (PAYS_FOR_MS), and Stripe says when it was made, so one forgotten after 30 days
  * opens nothing, as one used up does.
  */
 export const PAYMENT_KEPT_MS = 30 * OPEN_FOR_MS
@@ -371,18 +377,21 @@ export const SAME_FACE = 90
 
 /**
  * Every minute: each session whose signature was first signed an hour ago or more deleted in Didit,
- * keeping its face template when its number had none there (store.ts). Then Didit is asked about
- * every session opened that gave no signature, and each it refused, Declined or In Review, is kept
- * with its code (`reasonFor`). Then each session released: refused, deleted in Didit at once, without
- * waiting for the app to ask; any other a day after it opened; face and all. Releasing one, when its
- * number holds no signature and has no other session open, deletes its Didit user first, so Didit
- * keeps a name and a birth date only for a person with a signature. That needs every open session's
+ * keeping its face template when its number had none there (store.ts) and still has its face: one
+ * whose five years ended, or whose person's deletion ran, within the hour keeps none. Then Didit is
+ * asked about every session opened that gave no signature, and each it refused, Declined or In
+ * Review, is kept with its code (`reasonFor`). Then each session released: refused, deleted in Didit
+ * at once, without waiting for the app to ask; any other a day after it opened; face and all.
+ * Releasing one, when Didit holds no face of its number (it holds no signature, or its face was
+ * deleted or its years are over) and it has no other session open, deletes its Didit user first, so
+ * what a check that gave no signature left on it (a name, a birth date, a country) goes with it; a
+ * number whose face Didit holds keeps its user, which holds that face. That needs every open session's
  * `vendor_data`: a sweep Didit did not tell what one came to releases nothing. A deletion or a
  * question Didit does not answer stays, for the next sweep. Then each face its person asked to delete
  * 28 days ago: every session Didit holds of its number erased, with every face template, and, once
  * Didit lists none, its user deleted, its name, birth date and countries with it; and, for each face
- * whose five years since Didit first kept it are over, its user deleted, and with it its number's
- * scrambled copies and the mark of its deletion. Then each deletion that ran 90 days ago, each
+ * whose five years since Didit first kept it are over, its user deleted, deleted by its person or
+ * not, and with it its number's scrambled copies and the mark of its deletion. Then each deletion that ran 90 days ago, each
  * payment first used 30 days ago, and the reference of each gift whose session's hour is over, forgotten.
  * Logs without the session: how many deletions and questions failed and why the last did (`why`), and
  * what Didit said it did with a face when it kept no template it was asked to, when that is shaped as
@@ -414,7 +423,11 @@ export async function sweep(deps: { store: Store; checks: Record<Check, FaceChec
     }
   }
 
-  for (const { sessionId, kind: check, keepFace } of store.due(now - SIGNED_FOR_MS)) {
+  for (const { sessionId, kind: check, keepFace: chosen } of store.due(now - SIGNED_FOR_MS)) {
+    // Kept only if Didit still holds the number's face: its five years may have ended, or its person's
+    // deletion run, within the session's hour, and that end wins.
+    const number = store.signedFor(sessionId)
+    const keepFace = chosen && number !== undefined && store.faceKept(numberHash(deps.vendorKey, number))
     const outcome = await remove(sessionId, check, keepFace)
     if (outcome === null) continue
     store.deleted(sessionId)
@@ -426,7 +439,7 @@ export async function sweep(deps: { store: Store; checks: Record<Check, FaceChec
     const decision = await ask(sessionId, check)
     if (decision === undefined) continue
     asked.set(sessionId, decision)
-    if (decision && refuses(decision)) store.refuse(sessionId, reasonFor(decision, check, now), decision.vendorData)
+    if (decision && refuses(decision)) store.refuse(sessionId, reasonFor(decision, check), decision.vendorData)
   }
 
   const stale = store.stale(now - OPEN_FOR_MS)
@@ -437,14 +450,12 @@ export async function sweep(deps: { store: Store; checks: Record<Check, FaceChec
     const releasing = [...refused, ...stale.filter((session) => !session.gone && !refused.some((r) => r.sessionId === session.sessionId))]
     // The numbers with a session still open once this sweep is done, and those that hold a signature.
     const open = new Set([...asked].filter(([sessionId, decision]) => decision && !refuses(decision) && !dayOver.has(sessionId)).map(([, decision]) => decision!.vendorData))
-    let signed: Set<string> | undefined
     const usersGone = new Set<string>()
     for (const { sessionId, kind: check } of releasing) {
       const decision = asked.has(sessionId) ? asked.get(sessionId) : await ask(sessionId, check)
       if (decision === undefined) continue
       const vendorData = decision?.vendorData
-      signed ??= new Set(store.numbers().map((number) => numberHash(deps.vendorKey, number)))
-      if (vendorData && !signed.has(vendorData) && !open.has(vendorData) && !usersGone.has(vendorData)) {
+      if (vendorData && !store.faceKept(vendorData) && !open.has(vendorData) && !usersGone.has(vendorData)) {
         try {
           await checks[check].deleteUser(vendorData)
           usersGone.add(vendorData)
@@ -473,11 +484,11 @@ export async function sweep(deps: { store: Store; checks: Record<Check, FaceChec
       failed.facesWhy = why(error)
     }
   }
-  // Five years after Didit first kept a face: its user, the copies, and the mark of a deletion go together.
-  // A face its person deleted has no user at Didit any more, so only the file's rows go.
-  for (const { vendorData, deleted } of store.facesEnded(now)) {
+  // Five years after Didit first kept a face: its user, the copies, and the mark of a deletion go
+  // together, the user even when its person deleted the face, as a later check may have made it again.
+  for (const vendorData of store.facesEnded(now)) {
     try {
-      if (!deleted) await checks.face.deleteUser(vendorData)
+      await checks.face.deleteUser(vendorData)
       store.faceGone(vendorData)
     } catch (error) {
       failed.users++
@@ -494,7 +505,7 @@ export async function sweep(deps: { store: Store; checks: Record<Check, FaceChec
 }
 
 /**
- * Cancels each hold Stripe has from the verifier, held two days ago or more, that nothing took or
+ * Cancels each hold Stripe has from the verifier, held 46 hours ago or more, that nothing took or
  * cancelled: whether Stripe answered the search, so the next is due in an hour. Logs, without a
  * payment, why the search failed, or how many cancels Stripe refused and why the last was.
  */
@@ -519,10 +530,9 @@ const UNFINISHED = new Set<string>([...NOT_A_TRY, 'expired'] satisfies string[])
 
 /**
  * The refusals no other try of the same payment can pass: a person, a document or a face seen under
- * another number, and a birth date read that shows under 18. Not `different_face`: a selfie in bad
- * light may pass on the next try.
+ * another number. Not `different_face`: a selfie in bad light may pass on the next try.
  */
-const KNOWN = new Set<string>(['known_person', 'known_document', 'known_face', 'too_young'] satisfies Code[])
+const KNOWN = new Set<string>(['known_person', 'known_document', 'known_face'] satisfies Code[])
 // Not `known_name`: another ID, one that shows a national number, may pass.
 
 export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerResponse) => void {
@@ -595,13 +605,14 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
   const page = deps.payments && payPage(deps.payments.publishableKey, deps.appOrigins ?? [])
 
   /**
-   * An ID session, for a payment, for the number it carries, on the way asked, for a document of the
-   * country picked and, when sent, of the type picked, which Didit is told (`expected_details`):
-   * Stripe is asked each time whether it holds the money, and since when, since the hourly search may
-   * have cancelled it; a payment held a day ago or more opens none. Each session takes one of its
-   * tries, and on the strong way one of its country's when ways.json limits them; a session Didit does
-   * not open gives them back. Kept as opened with the payment and the presets, so only that payment
-   * gives its signatures, and the sweep deletes it.
+   * An ID session, for a payment, for the number it carries, on the way asked, for a document of
+   * the country picked and, when sent, of the type picked, which Didit is told
+   * (`expected_details`): Stripe is asked each time whether it holds the money, and since when,
+   * since the hourly search may have cancelled it; a payment held 22 hours ago or more
+   * (PAYS_FOR_MS) opens none. Each session takes one of its tries, and on the strong way one of its
+   * country's when ways.json limits them; a session Didit does not open gives them back. Kept as
+   * opened with the payment and the presets, so only that payment gives its signatures, and the
+   * sweep deletes it.
    *
    * Didit answers an unfinished session of the same number on the same workflow again, with its own
    * presets (didit.ts): asked again for the same payment and presets, it is the same session, its
@@ -630,7 +641,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     } catch (error) {
       throw unavailable('payment_unavailable', error)
     }
-    if (heldAt === null || now() - heldAt >= OPEN_FOR_MS) throw new HttpError(402, 'not_paid')
+    if (heldAt === null || now() - heldAt >= PAYS_FOR_MS) throw new HttpError(402, 'not_paid')
     const limit = way?.tries === undefined ? undefined : { country, tries: way.tries }
     const taken = store.takeTry(hash, now(), limit)
     if (taken !== 'ok') throw new HttpError(409, taken)
@@ -689,7 +700,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     } catch (error) {
       throw unavailable('face_check_unavailable', error)
     }
-    const refusal = judge(decision, c.workflowId, kind, now())
+    const refusal = judge(decision, c.workflowId, kind)
     if (refusal === 'unknown_session') {
       // Refused and deleted by the sweep while this request waited for Didit.
       kept()
@@ -728,15 +739,15 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
   }
 
   /**
-   * Whether the selfie is the face this number holds a face signature for: for a number with one,
-   * while Didit holds its face, Didit's face search must find, at SAME_FACE or more, a face of this
-   * number's own: the template Didit kept of it, or a session it signed. Its own sessions that gave no
-   * signature are not its face: anyone who knows the number can open one. A number whose face its
-   * person deleted, or whose five years are over, holds none to compare: the check passes (README.md,
-   * FAQ). Otherwise `different_face`.
+   * Whether the selfie is the face Didit holds of this number: while it holds one, Didit's face search
+   * must find, at SAME_FACE or more, a face of this number's own: the template Didit kept of it, or a
+   * session it signed. Its own sessions that gave no signature are not its face: anyone who knows the
+   * number can open one. A number whose face its person deleted, or whose five years are over, holds
+   * none to compare: the check passes (README.md, FAQ). Whether the file still keeps its face
+   * signature does not matter, as after a key change. Otherwise `different_face`.
    */
   async function sameFace(sessionId: string, number: bigint, decision: Decision, photo: Uint8Array): Promise<void> {
-    if (!store.signatures(number).face || store.face(decision.vendorData) !== 'held') return
+    if (!store.faceKept(decision.vendorData)) return
     let matches
     try {
       matches = await checks.face.check.faceSearch(photo)
@@ -763,24 +774,27 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
    * A gift for this reference, asked with this session: a ticket for it, and the reference kept,
    * hashed, next to `key`, for the hour of the session that got it: the number, for the face gift;
    * the session, for an ID check's. The same reference asked for again within that hour gets the same
-   * ticket; another, or any once the hour is over, gets `given`. It rides with the signature, and
-   * never holds it back.
+   * ticket; another, or any once the hour is over, gets `given`, as does a signature that is not new
+   * (`isNew`); a check whose gift is 0, or a verifier with no gifts, `no_gift`. It rides with the
+   * signature, and never holds it back.
    */
-  function giveGift(kind: GiftKind, key: Uint8Array, reference: unknown, sessionId: string): Record<string, string> {
-    const ticket = ticketFor(deps.gift!.gift, kind, reference, deps.gift!.sponsor)
+  function giveGift(kind: GiftKind, key: Uint8Array, reference: unknown, sessionId: string, isNew = true): Record<string, string> {
+    if (!deps.gift || deps.gift.gift.credits[kind] === 0) return { error: 'no_gift' }
+    if (!isNew) return { error: 'given' }
+    const ticket = ticketFor(deps.gift.gift, kind, reference, deps.gift.sponsor)
     if (ticket === 'bad_gift') return { error: ticket }
-    const given = store.giveGift(kind, key, buyOf(reference as string), sessionId, since())
+    const given = store.giveGift(kind, key, referenceHash(reference as string), sessionId, since())
     if (given === 'other' || given === 'over') return { error: 'given' }
     return { ticket }
   }
 
   /**
-   * A signature request's session and number, and `more` fields, and the gift's reference, asked only of a
-   * check that gives one.
+   * A signature request's session and number, and `more` fields, and the gift's reference when one is
+   * asked. A gift asked of a check that gives none is answered `no_gift`, beside its signature.
    */
-  function signatureAsked(kind: GiftKind, body: Record<string, unknown>, more: string[] = []): { sessionId: string; number: bigint; input: Record<string, string>; gift?: { reference: unknown } } {
+  function signatureAsked(body: Record<string, unknown>, more: string[] = []): { sessionId: string; number: bigint; input: Record<string, string>; gift?: { reference: unknown } } {
     const { gift: reference, ...rest } = body
-    const asked = (deps.gift?.gift.credits[kind] ?? 0) > 0 && 'gift' in body
+    const asked = 'gift' in body
     const input = fields(asked ? rest : body, ['sessionId', 'number', ...more])
     return { ...signatureRequest(input), input, ...(asked && { gift: { reference } }) }
   }
@@ -810,11 +824,11 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
   /**
    * A signature from the face key, for this number, from a face check Didit approved, of the face the
    * number holds when it holds one (`sameFace`). The session, asked again within its hour, gives the
-   * same signature: its decision and its salts are the same. A refusal of a session Didit finished is
-   * N's free try (`UNFINISHED`, store.ts).
+   * same signature: its decision and its salts are the same. A session Didit finished, signed or
+   * refused, is N's free try (`UNFINISHED`, store.ts).
    */
   async function faceSignature(body: Record<string, unknown>): Promise<[number, unknown]> {
-    const { sessionId, number, gift } = signatureAsked('face', body)
+    const { sessionId, number, gift } = signatureAsked(body)
     kept(store.check({ sessionId, number, since: since() }))
     const again = store.holds(sessionId)
     let signature
@@ -859,14 +873,14 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
    * An ID check's signatures for this number, from an ID session Didit approved, opened by the
    * payment sent, which gave no signature yet. The session that signed them, sent again within its
    * hour, gives them again with their lists beside them, using nothing. A refusal that ends the
-   * payment cancels its hold: a person, a document or a face seen before, or a birth date under 18
+   * payment cancels its hold: a person, a document or a face seen before
    * (KNOWN), always; any other refusal of a session that will never pass, a face not the number's
    * among them, only for the payment's newest session, its last try, so an older one asked about
    * later never cancels a hold whose newest session may still pass.
    */
   async function idSignature(body: Record<string, unknown>): Promise<[number, unknown]> {
     const payments = forSale()
-    const { sessionId, number, input, gift } = signatureAsked('id', body, ['payment'])
+    const { sessionId, number, input, gift } = signatureAsked(body, ['payment'])
     // The payment's own number is the session's (its vendor_data): `decided` refuses any other.
     const { payment } = openPayment(deps.paymentKey, input.payment!)
     const hash = paymentHash(payment)
@@ -886,7 +900,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
 
   /**
    * Whether another number already holds an ID check for this person, by its scrambled copy
-   * (fingerprint.ts): one that holds the same copy, and
+   * (copies.ts): one that holds the same copy, and
    * - while Didit holds its face, Didit's match list names it (`knownFaces`): the same face is
    *   refused, `known_person`, and a different face passes, a stranger who shares a name and a birth
    *   date, and both are kept;
@@ -918,7 +932,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     const national = nationalOf(decision)
     if (!copy || !national) return new Set()
     const deleted = store.holders(copy).filter((vendorData) => vendorData !== decision.vendorData && store.face(vendorData) === 'deleted')
-    const marked = await Promise.all(deleted.map(async (vendorData) => (store.holdsMark(vendorData, await markOf(deps.hashKeys.fingerprint, vendorData, national)) ? vendorData : null)))
+    const marked = await Promise.all(deleted.map(async (vendorData) => (store.holdsMark(vendorData, await markOf(deps.hashKeys.copies, vendorData, national)) ? vendorData : null)))
     return new Set(marked.filter((vendorData) => vendorData !== null))
   }
 
@@ -952,11 +966,11 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     const person = again ? null : personOf(decision, now())
     if (!again && !person) throw refuse(sessionId, decision, 'id_unclear')
     // Slow on purpose, and on its own thread, outside the queue below.
-    const copy = person ? await copyOf(deps.hashKeys.fingerprint, person) : undefined
+    const copy = person ? await copyOf(deps.hashKeys.copies, person) : undefined
     const national = again ? null : nationalOf(decision)
-    const mark = national ? await markOf(deps.hashKeys.fingerprint, decision.vendorData, national) : undefined
+    const mark = national ? await markOf(deps.hashKeys.copies, decision.vendorData, national) : undefined
     const twoPeople = again ? new Set<string>() : await namesakes(copy, decision)
-    const numbers = again ? [] : await numbersOf(deps.hashKeys.fingerprint, decision)
+    const numbers = again ? [] : await numbersOf(deps.hashKeys.copies, decision)
     if (!again && numbers.length === 0) throw refuse(sessionId, decision, 'id_unclear')
     const { photo, embedded } = await selfie(kind, sessionId, decision)
     if (!again) await sameFace(sessionId, number, decision, photo)
@@ -1008,18 +1022,18 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
         id: kind === 'id' ? lead : id && after.id.some((kept) => kept.facts === BigInt(id.facts)) ? id : null,
         strong: kind === 'strong' ? lead : null,
       }
-      if (a.gift) answer.gift = fresh ? giveGift('id', sessionHash(sessionId), a.gift.reference, sessionId) : { error: 'given' }
+      if (a.gift) answer.gift = giveGift('id', sessionHash(sessionId), a.gift.reference, sessionId, fresh)
       return [200, answer]
     })
   }
 
   /**
-   * The ID check cancelled, for a payment that gave no signature: its hold cancelled at Stripe at
+   * The ID check cancelled, for a payment whose price was not taken: its hold cancelled at Stripe at
    * once, and the payment used up, so it opens no more sessions and gives no signature. In the same
    * queue as an ID check's last steps (`settle`), so a cancel and a signature never both win. A
-   * payment whose price was taken gave a signature, `payment_used`; one that holds nothing, unpaid or
-   * unknown to Stripe, `not_paid`. Cancelled before, by the verifier or this route, it is cancelled:
-   * the same answer.
+   * payment whose price was taken, for a new signature, `payment_used`; one that holds nothing, unpaid
+   * or unknown to Stripe, `not_paid`. One whose hold was cancelled before, by this route or by the
+   * verifier (as after a signature that was not new), gets the same answer as the first time.
    */
   async function cancelId(body: Record<string, unknown>): Promise<[number, unknown]> {
     const payments = forSale()
@@ -1070,14 +1084,13 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
   }
 
   /**
-   * The person asks to delete their face, for a number that holds a signature: in 28 days the sweep
-   * erases every session Didit holds of it and deletes its Didit user (`sweep`). Asked again while it
-   * waits, the same day; after it ran, it waits again.
+   * The person asks to delete their face, for a number whose face Didit holds, whatever signatures the
+   * file keeps for it: in 28 days the sweep erases every session Didit holds of it and deletes its
+   * Didit user (`sweep`). Asked again while it waits, the same day; after it ran, it waits again.
    */
   async function deleteFace(body: Record<string, unknown>): Promise<[number, unknown]> {
     const number = numberOf(fields(body, ['number']).number)
-    const held = store.signatures(number)
-    if (!held.face && held.id.length === 0 && held.strong.length === 0) throw new HttpError(409, 'nothing_to_delete')
+    if (!store.faceKept(vendorData(number))) throw new HttpError(409, 'nothing_to_delete')
     store.askDeletion(vendorData(number), now() + DELETE_AFTER_MS)
     return [200, { deletion: deletionOf(number) }]
   }

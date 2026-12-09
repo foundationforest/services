@@ -1,6 +1,5 @@
 // The scrambled copies of who an ID check is for, so the ID check counts each person and each
-// document once across numbers (server.ts's `signId`). The table and its key keep the old name,
-// `fingerprint`.
+// document once across numbers (server.ts's `signId`).
 //
 // Three kinds, each a label inside the scramble and the table's `kind` beside it, so one kind never
 // matches another:
@@ -19,7 +18,7 @@
 //            not always put the same number in that field. The number itself has its `number` copy.
 //
 // Each is one value, scrambled by scrypt (RFC 7914), a scramble made slow on purpose, with the key the
-// verifier's secret derives under `fingerprint` (secret.ts) as its salt: keyed, one-way, and the same
+// verifier's secret derives under `copies` (secret.ts) as its salt: keyed, one-way, and the same
 // details always the same value, so a check finds a match by its own value alone. Nothing else of the
 // ID is kept, and no copy holds a rule of any country: the same for every ID. The copies go five years
 // after Didit first kept their number's face (store.ts, server.ts's `sweep`).
@@ -42,7 +41,7 @@
 
 import { scrypt } from 'node:crypto'
 
-import { type Decision, yearsOld } from './didit.ts'
+import { type Decision, plausibleBirth } from './didit.ts'
 
 /** The kinds of copy: the label inside the scramble, and the table's `kind`. */
 export type Kind = 'name' | 'number' | 'personal'
@@ -76,7 +75,7 @@ export function personOf(decision: Decision, at: number): Person | null {
       : [document.full_name ?? '', '']
   const person = { firstName: first(given), lastName: first(family), birth: (document.date_of_birth ?? '').trim() }
   if (!person.firstName && !person.lastName) return null
-  if (yearsOld(person.birth, at) === null) return null
+  if (!plausibleBirth(person.birth, at)) return null
   return person
 }
 

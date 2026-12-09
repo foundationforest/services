@@ -1,23 +1,15 @@
 // Every code the verifier answers, as `{"error": "<code>"}`, in one list: the server answers none
 // that is not here (its errors take a `Code`), README.md's Its API says each, and
 // test/readme.test.ts holds the two together. An app imports the list to say each code in its own
-// words. It imports nothing, so an app in a browser imports it as it is. A gift's own `bad_gift`
-// and `given` are not here: they ride inside a signature's answer, in its `gift`, not as its error.
+// words. It imports nothing, so an app in a browser imports it as it is. A gift's own `bad_gift`,
+// `given` and `no_gift` are not here: they ride inside a signature's answer, in its `gift`, not as
+// its error.
 // PAYMENT_DONE, below the list, is no error: it is the one message the payment page posts.
 
 export const CODES = [
-  // 400: a body the route does not take
-  'not_json',
-  'not_an_object',
-  'expected_exactly_number',
-  'expected_exactly_number_and_returnUrl',
-  'expected_exactly_payment',
-  'expected_exactly_payment_and_way_and_country',
-  'expected_exactly_payment_and_way_and_country_and_documentType',
-  'expected_exactly_payment_and_way_and_country_and_returnUrl',
-  'expected_exactly_payment_and_way_and_country_and_documentType_and_returnUrl',
-  'expected_exactly_sessionId_and_number',
-  'expected_exactly_sessionId_and_number_and_payment',
+  // 400: a body the route does not take: not a JSON object of exactly its fields, each a string; or
+  // one of them not what it takes
+  'bad_request',
   'bad_session_id',
   'bad_number',
   'bad_return_url',
@@ -35,7 +27,6 @@ export const CODES = [
   'known_name',
   'different_face',
   'known_face',
-  'too_young',
   'wrong_country',
   'face_mismatch',
   'id_unclear',

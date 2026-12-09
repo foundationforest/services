@@ -26,7 +26,7 @@ test('every key: the standard’s recipe, HKDF-SHA512, an empty salt, the text a
     'vendor-data': 'f8e141a7d2e8aa1b81c987855e928f15efd188e0e4b7bc8e7e821a2c43794998',
     'fact-salt': '88393c930442d19424e6b33a0f06216c62bd9b5ee1d268dc1341767d5020da6c',
     payment: 'dc06ed9296e2b11a11fa9aea1c788af8f8c431ae6b5c206b895c4b9576b38b41',
-    fingerprint: 'a15eb013e0b28b84df0b3f52c2ca59949aebe75bcac5cb7dbab570f363e3b2b7',
+    copies: '788be80f8b5b429dd0846f2e199befa65c8fc06499458924bd64e57848fa70d3',
   }
   assert.deepEqual(Object.values(INFO), Object.keys(known), 'each text, once')
   for (const [info, value] of Object.entries(known)) {
@@ -35,7 +35,7 @@ test('every key: the standard’s recipe, HKDF-SHA512, an empty salt, the text a
     assert.equal(hex.encode(new Uint8Array(hkdfSync('sha512', secret, new Uint8Array(0), info, 32))), value, `${info}, by node:crypto`)
     assert.equal(hex.encode(await secretFrom(secret).derive(info)), value, `${info}, through the secret`)
   }
-  assert.equal((await secretFrom(secret).ed25519(INFO.sponsor)).address, ed25519(hex.decode(known.sponsor)).address, 'the sponsor key, from its 32 bytes')
+  assert.equal((await secretFrom(secret).ed25519(INFO.sponsor)).publicKey, ed25519(hex.decode(known.sponsor)).publicKey, 'the sponsor key, from its 32 bytes')
 })
 
 test('the three verifier keys: under their own texts, never one an old key used, each its own key', async () => {

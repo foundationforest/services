@@ -13,13 +13,13 @@ import { base58 } from '@scure/base'
 import { giftReference, newSalt, redeemGift } from '../../host-next/client/client.ts'
 import { Host } from '../../host-next/src/host.ts'
 
-import { buyOf, ticketFor } from '../src/gift.ts'
+import { referenceHash, ticketFor } from '../src/gift.ts'
 import { INFO, secretFrom } from '../src/secret.ts'
 import { secretJson } from './fakes.ts'
 
 const sponsor = await secretFrom(secretJson().bytes).ed25519(INFO.sponsor)
 const dir = mkdtempSync(join(tmpdir(), 'forest-gift-'))
-const host = new Host({ dataDir: dir, money: { sponsors: [sponsor.address] } })
+const host = new Host({ dataDir: dir, money: { sponsors: [sponsor.publicKey] } })
 await host.listen()
 const gift = { origin: host.origin, credits: { face: 2, id: 3 } }
 after(async () => {
@@ -36,12 +36,12 @@ test('a ticket for the reference, of the check’s gift, which the host takes fr
     const reference = await giftReference(folder, salt)
     const ticket = ticketFor(gift, check, reference, sponsor)
     assert.notEqual(ticket, 'bad_gift')
-    assert.deepEqual(ticket.split('.').slice(0, 2), [sponsor.address, String(n)], 'it names the sponsor and the check’s credits')
+    assert.deepEqual(ticket.split('.').slice(0, 2), [sponsor.publicKey, String(n)], 'it names the sponsor and the check’s credits')
     assert.equal(ticketFor(gift, check, reference, sponsor), ticket, 'the same reference, the same ticket')
     assert.equal(await redeemGift(host.origin, folder, salt, ticket), n * 1_000_000)
     assert.equal(host.store.balance({ folder }), n * 1_000_000, 'the folder holds the gift, in millionths of a credit')
   }
-  assert.deepEqual(host.money!.bill(), { [sponsor.address]: 5 }, 'the host bills the sponsor what its tickets gave')
+  assert.deepEqual(host.money!.bill(), { [sponsor.publicKey]: 5 }, 'the host bills the sponsor what its tickets gave')
 })
 
 test('anything but a reference is bad_gift', () => {
@@ -52,7 +52,7 @@ test('anything but a reference is bad_gift', () => {
 
 test('what the file keeps of the reference: a hash of it', () => {
   const [a, b] = ['7DnNQWuv73SsNFLxVwWVCkiVf8kALjb49FdZTbndc7KA', '2JuNCurwpbDj4YDaMEPQprnGod5cAJFZrAdqHVQogyr9']
-  assert.deepEqual(buyOf(a), buyOf(a))
-  assert.notDeepEqual(buyOf(a), buyOf(b))
-  assert.equal(buyOf(a).length, 32)
+  assert.deepEqual(referenceHash(a), referenceHash(a))
+  assert.notDeepEqual(referenceHash(a), referenceHash(b))
+  assert.equal(referenceHash(a).length, 32)
 })

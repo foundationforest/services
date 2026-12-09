@@ -23,7 +23,7 @@
 //   payment       the AES-256-GCM key a payment's number is locked under, inside the payment the
 //                 verifier answers (server.ts), so the payment opens ID sessions for that number only
 //                 and nothing keeps the two side by side
-//   fingerprint   the key of the scrambled copies an ID signature keeps (fingerprint.ts)
+//   copies        the key of the scrambled copies an ID signature keeps (copies.ts)
 //
 // Each verifier key's facts recipe is fixed for good: a new recipe is a new key, under a new text
 // here. Never `face-facts`, `id-facts`, `face`, `id` or `id-fields`, the texts of the running
@@ -47,11 +47,11 @@ export const INFO = {
   vendorData: 'vendor-data',
   salt: 'fact-salt',
   payment: 'payment',
-  fingerprint: 'fingerprint',
+  copies: 'copies',
 } as const
 
-/** An Ed25519 key: its address (the public key in base58), and its signature of a message. */
-export type Ed25519Key = { address: string; sign(message: Uint8Array): Uint8Array }
+/** An Ed25519 key: its public key in base58, and its signature of a message. */
+export type Ed25519Key = { publicKey: string; sign(message: Uint8Array): Uint8Array }
 
 export type Secret = {
   /** 32 bytes derived from the secret under `info` (`derive`). */
@@ -68,7 +68,7 @@ export function ed25519(secret: Uint8Array): Ed25519Key {
   const key = createPrivateKey({ key: Buffer.concat([PKCS8_ED25519, secret]), format: 'der', type: 'pkcs8' })
   // The public key: the last 32 bytes of its SubjectPublicKeyInfo.
   const publicKey = createPublicKey(key).export({ format: 'der', type: 'spki' }).subarray(-32)
-  return { address: base58.encode(publicKey), sign: (message) => new Uint8Array(sign(null, message, key)) }
+  return { publicKey: base58.encode(publicKey), sign: (message) => new Uint8Array(sign(null, message, key)) }
 }
 
 /** 32 bytes the standard's recipe derives from the secret under `info`. */
