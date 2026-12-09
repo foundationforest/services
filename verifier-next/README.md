@@ -91,7 +91,8 @@ session.
 
 Whoever runs the verifier can do more: its secret makes N's hash, which names N's Didit user, and its
 Didit key reads the name, birth date and ID's country kept there, and, while Didit holds a session,
-its photos and what it read. They still cannot make a proof or learn a profile.
+its photos and what it read. They still cannot make a proof or learn a profile: your profiles' keys
+are made from your seed and their labels, and only your seed connects them.
 
 ### The path of an ID check
 
@@ -394,11 +395,11 @@ Every minute; what Didit or Stripe does not answer is tried at the next.
 | Five years after Didit first kept N's face | N's Didit user deleted, its face deleted before or not |
 
 A session deleted (`DELETE /v3/session/{id}/delete/`) takes all Didit held of it
-([What it keeps](#what-it-keeps)) and its decision. When one that gave no
-signature goes while Didit holds no face of N's and N has no other session open, N's Didit user goes
-first (`POST /v3/users/delete/`), with what that check left on it. Open sessions are known from
-Didit's answers: in a sweep where one goes unanswered no user is deleted, and a session whose user
-would go waits with it, as nothing else names that user; the others still go.
+([What it keeps](#what-it-keeps)) and its decision. When one that gave no signature goes while
+Didit holds no face of N's and N has no other session open that the sweep knows of, N's Didit user
+goes first (`POST /v3/users/delete/`), with what that check left on it. Open sessions are known
+from Didit's answers: in a sweep where one goes unanswered no user is deleted, and a session whose
+user would go waits with it, as nothing else names that user; the others still go.
 
 ### Its logs
 
@@ -525,9 +526,10 @@ write to support@forest.foundation or open a pull request on `APP_ORIGINS`'s lin
 - **A hold** left alone lasts about 7 days at Stripe.
 - **API version:** `Stripe-Version: 2026-10-28.endive` on every request.
 - **Stripe sees,** beside what [What it keeps](#what-it-keeps) lists, the page the person returns
-  to, or the framing app. The verifier sends the Price, `metadata.check`, the button's text and the
-  embedded mode, nothing of the check: no session, way, country or ID. It reads the Price's amount
-  and currency, and a payment's state, time and `metadata.check`.
+  to, or the framing app. The verifier sends the Price, `metadata.check`, `capture_method=manual`,
+  the button's text and the embedded mode, nothing of the check: no session, way, country or ID. It
+  reads the Price's amount and currency; a Checkout Session's id, page, state and `metadata.check`;
+  and its PaymentIntent's id, state and time.
 - **A test key,** `sk_test_…` or `rk_test_…`, takes only Stripe's published test numbers and charges
   nobody; its payments are `not_paid` to a live key. **A live key** is restricted to Prices: Read,
   Checkout Sessions: Write and PaymentIntents: Write, for the foundation's business.
@@ -694,6 +696,8 @@ against the code.
 - Didit's sandbox mocks every government step, so no register or identity app has answered this code for real.
 - Till a face is deleted or past five years, its Didit user shows the countries of its ID checks and the name and birth date of the last one Didit approved, a check that gave no signature among them.
 - A deletion Didit does not answer, or a question the sweep needs answered, leaves a session there, images and all, till a later sweep.
+- A session opened while a sweep is asking Didit is not seen by that sweep: its number's Didit user can be deleted under it, and the check is taken again.
+- A Didit user can be left with no session to delete it by, when its last session goes without a sweep learning whose it was: one deleted at a country change whose replacement failed, or one Didit no longer has.
 - A signature describes the document on the day of the check; a renewed one takes a new, paid ID check.
 - A new seed is a new number, with its own free face check.
 - The answer that signs an ID or strong signature says who the person is: keep it as a key is kept.
@@ -707,7 +711,7 @@ against the code.
 
 ## FAQ
 
-**Why are the salts derived, not drawn at random, as the standard says a verifier draws them?**
+**Why does this verifier derive the salts, not draw them at random?**
 `signPerson` takes the list as the verifier makes it, so a derived salt signs and checks the same.
 Derived, a session signed again within its hour gives the same signatures, after an app lost the
 first answer. Without the secret they are as good as random; its holder already holds every facts

@@ -722,25 +722,33 @@ async function readBody(req: IncomingMessage, limit: number): Promise<Uint8Array
 /**
  * What an error may put in a log line: a code as Node and SQLite write theirs (`ENOSPC`,
  * `ERR_SQLITE_ERROR`, a whole number), Stripe its types, codes and params (`api_error`,
- * `line_items[0][price]`) and S3 its codes (`SlowDown`), 64 characters at most. Never a hash's hex,
- * nor a Stripe key's or a payment's shape, even where one would pass as a code.
+ * `line_items[0][price]`), S3 its codes (`SlowDown`, `XAmzContentSHA256Mismatch`,
+ * `KMS.DisabledException`) and a class its name (`Http2Error`), 64 characters at most. Never a run of
+ * 32 hex characters, in either case, as a hash is written; nor a run of 32 letters and digits with a
+ * digit among them, as a folder id or a key is in base58; nor a Stripe key's or a payment's shape,
+ * even where one would pass as a code.
  */
-const CODE = /^(?:[a-z0-9_.[\]]{1,64}|[A-Z][A-Z0-9_]{0,63}|[A-Z][A-Za-z]{0,63})$/
-const NO_CODE = /^(?:[0-9a-f]{32,}|(?:sk|rk|pk|cs)_(?:test|live)_.*)$/
-const loggable = (code: unknown): code is string | number => (typeof code === 'number' ? Number.isSafeInteger(code) : typeof code === 'string' && CODE.test(code) && !NO_CODE.test(code))
+const CODE = /^(?:[a-z0-9_.[\]]{1,64}|[A-Z][A-Z0-9_]{0,63}|[A-Z][A-Za-z0-9.]{0,63})$/
+const HEX = /[0-9a-f]{32}/i
+const BASE58 = /(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{32}/
+const STRIPE = /^(?:sk|rk|pk|cs)_(?:test|live)_/
+const loggable = (code: unknown): code is string | number =>
+  typeof code === 'number' ? Number.isSafeInteger(code) : typeof code === 'string' && CODE.test(code) && !HEX.test(code) && !BASE58.test(code) && !STRIPE.test(code)
 
 /**
  * The kind of error, never its message, which can carry anything: a payment's id, a push address, a
  * piece of a body. Its class; its name where that says more (a timeout's `TimeoutError`); Node's code
  * (`ENOSPC`) or its cause's (a fetch that failed, `ECONNREFUSED`); SQLite's number (13, full); and
- * what Stripe or the bucket answered, its HTTP status and codes. Each only when shaped as a code.
+ * what Stripe or the bucket answered, its HTTP status and codes. Each only when shaped as a code; with
+ * none, `Error`.
  */
 function kindOf(err: unknown): string {
   if (!(err instanceof Error)) return typeof err
   const { name, code, errcode, cause } = err as Error & { code?: unknown; errcode?: unknown }
   const answered = err instanceof PaymentUnavailable || err instanceof BucketUnavailable ? [err.status, ...err.codes] : []
   const kind = [err.constructor.name, name === 'Error' || name === err.constructor.name ? undefined : name, code, (cause as { code?: unknown } | undefined)?.code, errcode, ...answered]
-  return kind.filter(loggable).join(' ')
+  // Never empty: a class whose name passes as no code is still an error.
+  return kind.filter(loggable).join(' ') || 'Error'
 }
 
 /**
