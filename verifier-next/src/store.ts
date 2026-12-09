@@ -1,4 +1,4 @@
-// The verifier's one file, thirteen tables:
+// The verifier's one file, fourteen tables:
 //
 //   sessions       for each check session that gave a signature: the SHA-256 of its id, the number it
 //                  was signed for, which check it was (`face`, `id` or `strong`), and whether its
@@ -12,7 +12,8 @@
 //                  it was, when it was first signed, and whether Didit keeps its face (one whose
 //                  number's face Didit held none of, `faces`), so it is signed again only within the
 //                  hour after; then the sweep deletes the session in Didit, keeping its face template
-//                  only if `faces` still holds it then; it goes once Didit has deleted the session
+//                  only if `faces` still holds it then, and the hourly pass leaves its Didit user till
+//                  then; it goes once Didit has deleted the session
 //   opened         for each session the verifier opened that gave no signature and is not yet deleted
 //                  in Didit: its id, which check it was, when it opened, and `try`: for an ID session
 //                  which of its payment's tries it was, with the SHA-256 of that payment while it is
@@ -52,10 +53,16 @@
 //                  row for the same value twice; it goes with the number's `faces` row, five years
 //                  after Didit first kept its face
 //   faces          each number's hash whose face Didit holds, and until when: five years after the
-//                  template was kept, when the sweep deletes its Didit user, its copies and the row;
-//                  and whether its person deleted the face, which keeps the same date, so a number
-//                  keeps one template, and the copy knows whether a face is there to compare, and
-//                  whether its person deleted it
+//                  template was kept, when the sweep purges the template and deletes its copies and
+//                  the row; whether Didit no longer holds the face (`deleted`: its person deleted it,
+//                  or Didit kept no template of it), which keeps the same date; the template's id at
+//                  Didit, once Didit says it, so a number keeps one template, the sweep purges it by
+//                  its id, and a match on it is known as this number's though Didit holds it with no
+//                  user; and when Didit says it purges that template (`expires`), as the face is held
+//                  only till then. So the copy knows whether a face is there to compare, and whether
+//                  none is (`Face`)
+//   strays         the id of each face template Didit kept with no user that the verifier did not ask
+//                  it to keep, till the sweep purges it
 //   deletions      each number's hash whose face its person asked to delete: when it runs, 28 days
 //                  after the ask, and when it ran, so the app can say so; it goes 90 days after it ran
 //
@@ -63,7 +70,8 @@
 // signature, of a gift only a hash of its reference for its session's hour, and of a payment nothing of who paid or with what, no
 // amount, and nothing beside a number. A session id is kept as its hash; in clear only in
 // `to_delete`, `opened` and `refused`, with a time in the first two, for a day at most, so then the
-// file names no Didit session. A payment sits beside the sessions it opened only there, and only until
+// file names no Didit session. A face template's id is kept in clear in `faces` till its face ends or its
+// five years do, and in `strays`, beside nothing, till it is purged. A payment sits beside the sessions it opened only there, and only until
 // it is used up. The number links `sessions`, `signatures`, `face_tries` and the face gift: the hashes
 // of the sessions signed for it; its keyed hash, which takes the verifier's secret to make, links
 // `copies`, `faces` and `deletions`. Deleted bytes are overwritten (`secure_delete`).
@@ -120,7 +128,11 @@ const keptSignature = (row: Record<string, unknown>): KeptSignature => ({ facts:
 const owner = (vendorData: string) => Buffer.from(vendorData, 'hex')
 const vendorDataOf = (row: Record<string, unknown>) => Buffer.from(row.owner as Uint8Array).toString('hex')
 
-/** Whether Didit holds a number's face, or its person deleted it; none for one whose years are over, or that it never held. */
+/**
+ * Whether Didit holds a number's face; or holds none, its person deleted it or Didit kept no template
+ * of it, or purged it before its years were over; none for one whose years are over, or that it never
+ * held.
+ */
 export type Face = 'held' | 'deleted' | undefined
 
 /** What became of a number's ask to delete its face: when it runs, or when it ran. */
@@ -172,9 +184,15 @@ export class Store {
   readonly #holdsUnder: StatementSync
   readonly #dropCopies: StatementSync
   readonly #face: StatementSync
+  readonly #heldFace: StatementSync
+  readonly #setTemplate: StatementSync
+  readonly #templateOwners: StatementSync
   readonly #addFace: StatementSync
   readonly #dropFace: StatementSync
   readonly #faceDeleted: StatementSync
+  readonly #addStray: StatementSync
+  readonly #strays: StatementSync
+  readonly #strayGone: StatementSync
   readonly #facesEnded: StatementSync
   readonly #askDeletion: StatementSync
   readonly #deletion: StatementSync
@@ -210,7 +228,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS payments (hash BLOB PRIMARY KEY, tries INTEGER NOT NULL, used INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS country_tries (payment BLOB NOT NULL, country TEXT NOT NULL, tries INTEGER NOT NULL, PRIMARY KEY (payment, country)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS copies (value BLOB NOT NULL, kind TEXT NOT NULL, owner BLOB NOT NULL, key TEXT NOT NULL, PRIMARY KEY (value, owner, key)) WITHOUT ROWID;
-      CREATE TABLE IF NOT EXISTS faces (owner BLOB PRIMARY KEY, until INTEGER NOT NULL, deleted INTEGER NOT NULL) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS faces (owner BLOB PRIMARY KEY, until INTEGER NOT NULL, deleted INTEGER NOT NULL, template TEXT, expires INTEGER) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS strays (template TEXT PRIMARY KEY) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS deletions (owner BLOB PRIMARY KEY, runs_at INTEGER NOT NULL, done_at INTEGER) WITHOUT ROWID;
     `)
     this.#session = this.#db.prepare('SELECT number, kind, gift FROM sessions WHERE hash = ?')
@@ -261,14 +280,24 @@ export class Store {
     this.#holders = this.#db.prepare('SELECT DISTINCT owner FROM copies WHERE value = ?')
     this.#holdsUnder = this.#db.prepare('SELECT 1 FROM copies WHERE value = ? AND owner = ? AND key = ?')
     this.#dropCopies = this.#db.prepare('DELETE FROM copies WHERE owner = ?')
-    this.#face = this.#db.prepare('SELECT deleted FROM faces WHERE owner = ?')
-    // A face kept again after its person deleted one is held again, till the date the first was kept
+    this.#face = this.#db.prepare('SELECT until, deleted, expires FROM faces WHERE owner = ?')
+    // Held: Didit holds it at `at`, its years not over and its template not past the day Didit said.
+    const held = 'deleted = 0 AND until > :at AND (expires IS NULL OR expires > :at)'
+    this.#heldFace = this.#db.prepare(`SELECT until, template FROM faces WHERE owner = :owner AND ${held}`)
+    this.#setTemplate = this.#db.prepare('UPDATE faces SET template = ?, expires = ? WHERE owner = ? AND deleted = 0')
+    // No index: a list's few matches read the table once, an ID check at a time.
+    this.#templateOwners = this.#db.prepare(`SELECT owner, template FROM faces WHERE ${held} AND template IN (SELECT value FROM json_each(:templates))`)
+    // A face kept again after Didit stopped holding one is held again, till the date the first was kept
     // for: the copies, and the face, go five years after Didit first kept it, as the consent says.
-    this.#addFace = this.#db.prepare('INSERT INTO faces (owner, until, deleted) VALUES (?, ?, 0) ON CONFLICT (owner) DO UPDATE SET deleted = 0 WHERE deleted = 1')
+    this.#addFace = this.#db.prepare('INSERT INTO faces (owner, until, deleted, template, expires) VALUES (?, ?, 0, NULL, NULL) ON CONFLICT (owner) DO UPDATE SET deleted = 0, template = NULL, expires = NULL WHERE deleted = 1 OR expires <= ?')
     this.#dropFace = this.#db.prepare('DELETE FROM faces WHERE owner = ?')
-    // Deleted by its person: kept, with its date, so it goes with the copies when the years are over.
-    this.#faceDeleted = this.#db.prepare('UPDATE faces SET deleted = 1 WHERE owner = ?')
-    this.#facesEnded = this.#db.prepare('SELECT owner FROM faces WHERE until <= ? ORDER BY until')
+    // Deleted by its person, or kept by Didit as no template: kept, with its date, so it goes with the
+    // copies when the years are over; its template is purged, or was never kept, and its id goes.
+    this.#faceDeleted = this.#db.prepare('UPDATE faces SET deleted = 1, template = NULL, expires = NULL WHERE owner = ?')
+    this.#addStray = this.#db.prepare('INSERT OR IGNORE INTO strays (template) VALUES (?)')
+    this.#strays = this.#db.prepare('SELECT template FROM strays')
+    this.#strayGone = this.#db.prepare('DELETE FROM strays WHERE template = ?')
+    this.#facesEnded = this.#db.prepare('SELECT owner, template FROM faces WHERE until <= ? ORDER BY until')
     // Asked while one waits, the first stays; asked after one ran, it waits again.
     this.#askDeletion = this.#db.prepare('INSERT INTO deletions (owner, runs_at, done_at) VALUES (?, ?, NULL) ON CONFLICT (owner) DO UPDATE SET runs_at = excluded.runs_at, done_at = NULL WHERE done_at IS NOT NULL')
     this.#deletion = this.#db.prepare('SELECT runs_at, done_at FROM deletions WHERE owner = ?')
@@ -370,10 +399,10 @@ export class Store {
         if (id) add('id', id)
         if (strong) add('strong', strong)
         // Didit keeps one face template a number, of any check: this session's when it holds none, as
-        // after a face deleted, or one whose years are over. The first signing's time and choice stay:
-        // a session signed again within its hour gets no more time.
-        const keepFace = !again && !this.faceKept(input.vendorData)
-        if (keepFace) this.#addFace.run(owner(input.vendorData), input.faceUntil)
+        // after a face deleted or one Didit kept no template of, or one whose years are over. The first
+        // signing's time and choice stay: a session signed again within its hour gets no more time.
+        const keepFace = !again && !this.faceKept(input.vendorData, input.signedAt)
+        if (keepFace) this.#addFace.run(owner(input.vendorData), input.faceUntil, input.signedAt)
         if (input.copy) this.#addCopy.run(input.copy, 'name' satisfies Kind, owner(input.vendorData), '')
         if (input.mark) this.#addCopy.run(input.mark, 'personal' satisfies Kind, owner(input.vendorData), '')
         for (const key of ['id', 'strong'] as const) {
@@ -393,15 +422,57 @@ export class Store {
     }
   }
 
-  /** Whether Didit holds a face of the number under this `vendor_data`, one kept and its years not over, or its person deleted it. */
-  face(vendorData: string): Face {
+  /**
+   * At `at`, whether Didit holds a face of the number under this `vendor_data`: one kept, its years
+   * not over and its template not past the day Didit said; or holds none, its person deleted it,
+   * Didit kept no template of it or purged it before its years were over (`deleted`).
+   */
+  face(vendorData: string, at: number): Face {
     const row = this.#face.get(owner(vendorData))
-    return row === undefined ? undefined : row.deleted === 1 ? 'deleted' : 'held'
+    if (row === undefined || (row.until as number) <= at) return undefined
+    return row.deleted === 1 || (row.expires !== null && (row.expires as number) <= at) ? 'deleted' : 'held'
   }
 
-  /** Whether Didit holds a face of the number under this `vendor_data`. */
-  faceKept(vendorData: string): boolean {
-    return this.face(vendorData) === 'held'
+  /** Whether Didit holds a face of the number under this `vendor_data` at `at`. */
+  faceKept(vendorData: string, at: number): boolean {
+    return this.face(vendorData, at) === 'held'
+  }
+
+  /** The face Didit holds of the number under this `vendor_data` at `at`: until when, and its template's id once Didit said it, else null. */
+  heldFace(vendorData: string, at: number): { until: number; template: string | null } | undefined {
+    const row = this.#heldFace.get({ owner: owner(vendorData), at })
+    return row && { until: row.until as number, template: typeof row.template === 'string' ? row.template : null }
+  }
+
+  /** The template Didit keeps of the number's face, while the file holds that face: its id, and when Didit says it purges it, or null. */
+  setTemplate(vendorData: string, template: string, expires: number | null): void {
+    this.#setTemplate.run(template, expires, owner(vendorData))
+  }
+
+  /** Didit kept no template of the number's face: it holds none, as after a deletion, and the number's next check keeps one. */
+  faceLost(vendorData: string): void {
+    this.#faceDeleted.run(owner(vendorData))
+  }
+
+  /** The numbers, by `vendor_data`, whose face Didit holds at `at` as one of these templates, by template. */
+  templateOwners(templates: string[], at: number): Map<string, string> {
+    if (templates.length === 0) return new Map()
+    return new Map(this.#templateOwners.all({ templates: JSON.stringify(templates), at }).map((row) => [row.template as string, vendorDataOf(row)]))
+  }
+
+  /** Templates Didit kept with no user that the verifier did not ask it to keep, till the sweep purges them. */
+  addStrays(templates: string[]): void {
+    for (const template of templates) this.#addStray.run(template)
+  }
+
+  /** The templates Didit kept unasked, not yet purged. */
+  strays(): string[] {
+    return this.#strays.all().map((row) => row.template as string)
+  }
+
+  /** A template Didit kept unasked, purged. */
+  strayGone(template: string): void {
+    this.#strayGone.run(template)
   }
 
   /** The `vendor_data` of each number that holds this copy, of either kind. */
@@ -419,12 +490,12 @@ export class Store {
     return copies.some((copy) => this.#holdsUnder.get(copy, owner(vendorData), key) !== undefined)
   }
 
-  /** The numbers, by `vendor_data`, whose face template's years are over at `at`, whether or not its person deleted it. */
-  facesEnded(at: number): string[] {
-    return this.#facesEnded.all(at).map(vendorDataOf)
+  /** The numbers, by `vendor_data`, whose face template's years are over at `at`, whether or not its person deleted it, each with its template's id, or null. */
+  facesEnded(at: number): { vendorData: string; template: string | null }[] {
+    return this.#facesEnded.all(at).map((row) => ({ vendorData: vendorDataOf(row), template: typeof row.template === 'string' ? row.template : null }))
   }
 
-  /** The years over: the face's row, its scrambled copies and the mark that its person deleted it go, on the day its Didit user does. */
+  /** The years over: the face's row, its template's id, its scrambled copies and the mark that its person deleted it go, on the day Didit's template does. */
   faceGone(vendorData: string): void {
     this.#db.exec('BEGIN IMMEDIATE')
     try {
@@ -460,7 +531,7 @@ export class Store {
     return this.#deletionsDue.all(at).map(vendorDataOf)
   }
 
-  /** The face deleted by its person, at `at`: Didit holds none of it, the file keeps that it was deleted, and the deletion has run. */
+  /** The face deleted by its person, at `at`: Didit holds none of it, the file keeps that it was deleted, not its template's id, and the deletion has run. */
   faceDeleted(vendorData: string, at: number): void {
     this.#db.exec('BEGIN IMMEDIATE')
     try {

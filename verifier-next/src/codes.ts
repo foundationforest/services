@@ -42,6 +42,7 @@ export const CODES = [
   'payment_used',
   'strong_tries_used',
   'face_tries_used',
+  'face_kept',
   'nothing_to_delete',
   'nothing_to_undo',
   // 404, 405, 413, 502, 503, 500

@@ -14,7 +14,7 @@ import { type Embedder, sface, standIn } from './face.ts'
 import type { Gift } from './gift.ts'
 import { FACE_FACTS, ID_FACTS, RECIPE } from './facts.ts'
 import { INFO, SECRET_FILE, loadOrMakeSecret } from './secret.ts'
-import { HOLDS_EVERY_MS, SWEEP_EVERY_MS, errorKind, handler, sweep, sweepHolds, why } from './server.ts'
+import { HOLDS_EVERY_MS, SWEEP_EVERY_MS, USERS_EVERY_MS, errorKind, handler, sweep, sweepHolds, sweepUsers, why } from './server.ts'
 import { ID_TRIES, Store } from './store.ts'
 import { type Payments, type Price, StripeClient } from './stripe.ts'
 import { WAYS } from './ways.ts'
@@ -163,8 +163,10 @@ export type Verifier = {
   madeSecret: boolean
   /**
    * What the sweep does every minute: deletes in Didit the sessions signed an hour ago or more, and
-   * those that gave no signature and opened a day ago or more; an hour after its last answered search,
-   * cancels the old holds at Stripe; and, until Stripe has said it, asks it for the price.
+   * those that gave no signature and opened a day ago or more; an hour after its last answered list,
+   * deletes the Didit users whose newest session opened 25 hours ago or more; an hour after its last
+   * answered search, cancels the old holds at Stripe; and, until Stripe has said it, asks it for the
+   * price.
    */
   sweep(): Promise<void>
   /** Stops taking requests, and closes the file. */
@@ -274,14 +276,17 @@ export async function startVerifier(
       now: overrides.now,
     }),
   )
-  // One sweep at a time: a slow Didit never has two deleting the same sessions. The holds' search
-  // runs at the first sweep and an hour after each one Stripe answered.
+  // One sweep at a time: a slow Didit never has two deleting the same sessions. The hourly pass over
+  // Didit's users runs at the first sweep and an hour after each list Didit answered, and the holds'
+  // search the same, after each one Stripe answered.
   const clock = overrides.now ?? Date.now
+  let listedAt = -Infinity
   let searchedAt = -Infinity
   let sweeping: Promise<void> | undefined
   const sweepNow = () =>
     (sweeping ??= (async () => {
       await sweep({ store, checks: { face: faceCheck, id: idCheck, strong: strongCheck }, vendorKey: hashKeys.vendorData, now: clock, log: overrides.log })
+      if (clock() - listedAt >= USERS_EVERY_MS && (await sweepUsers({ store, check: faceCheck, vendorKey: hashKeys.vendorData, now: clock, log: overrides.log }))) listedAt = clock()
       if (payments && clock() - searchedAt >= HOLDS_EVERY_MS && (await sweepHolds({ payments, now: clock, log: overrides.log }))) searchedAt = clock()
       await askPrice()
     })().finally(() => {

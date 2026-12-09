@@ -6,26 +6,29 @@
 // ID recipe) and its strong way (the same, and the person's government confirming them: the strong
 // recipe, ways.ts). Didit decides who is the same person: each workflow compares its check with every
 // other user's in the application, faces and documents, and declines a person it has seen, as its
-// settings say. The verifier asks Didit eight things: to open a session on a check's workflow, with
+// settings say. The verifier asks Didit ten things: to open a session on a check's workflow, with
 // the country and document the person picked for an ID check; later what that session decided; the
 // selfie the session took, to compute the face's embedding (face.ts); whose faces it holds that are
-// like that selfie (`faceSearch`); to delete the session; to list a user's sessions and erase them;
-// and to delete a user, with what Didit keeps of them (server.ts's `sweep`). From a decision it reads
-// the session's workflow and `vendor_data`, its status, the status of each step (liveness; for an ID
-// check also the document and the face match; for the strong way the government step), the risk of
-// each warning that set a Declined or In Review status (`decision_trace.status_warnings`), the
-// selfie's address, the `vendor_data` of each other user whose face Didit matched to the selfie,
-// from the document step the text it read on the document (`fieldsOf`), which an ID check's facts
-// are made from (facts.ts), and the names its machine-readable zone holds, which the scrambled copy
-// is made from (copies.ts), and from the government step which step it was and the name and
-// birth date it returned. Everything else Didit returns is dropped the moment the answer is parsed.
-// Nothing Didit says is stored as it is.
+// like that selfie (`faceSearch`); to delete a session, keeping its face template or not; to list its
+// users, and to read one again; to list the face templates kept on a user; to delete a user, keeping
+// its face template or not; and to purge a face template (server.ts's `sweep` and `sweepUsers`). From a
+// decision it reads the session's workflow and `vendor_data`, its status, the status of each step
+// (liveness; for an ID check also the document and the face match; for the strong way the government
+// step), the faces each liveness step found like the selfie (`matches`), the risk of each warning that
+// set a Declined or In Review status (`decision_trace.status_warnings`), the selfie's address, from the
+// document step the text it read on the document (`fieldsOf`), which an ID check's facts are made from
+// (facts.ts), and the names its machine-readable zone holds, which the scrambled copy is made from
+// (copies.ts), and from the government step which step it was and the name and birth date it returned.
+// Everything else Didit returns is dropped the moment the answer is parsed. Nothing Didit says is
+// stored as it is, but a face template's id and when Didit says it purges it (store.ts's `faces`).
 //
-// One Didit user a person: every session the verifier opens for a number, face or ID, carries the
+// One Didit user a number: every session the verifier opens for a number, face or ID, carries the
 // same `vendor_data`, the keyed hash of that number (`numberHash`), and nothing else. Didit leaves a
-// user's own sessions out of its search for a person seen before, so a person's earlier checks never
+// user's own faces out of its search for a person seen before, so a person's earlier checks never
 // refuse their next one, and every other user's count. It names nobody: without the verifier's
-// secret, no number gives its hash.
+// secret, no number gives its hash. A face template kept when its user is deleted has no user, so
+// Didit counts it as anyone's: a number whose face Didit keeps opens no face session (server.ts), and
+// a session's own liveness step lists its number's template among the faces like its selfie.
 //
 // The verifier signs only for an Approved session; Declined and In Review are a refusal, answered as
 // one code (`reasonOf`), from the risks that set the status, the first that applies in REASONS's
@@ -42,22 +45,33 @@
 // `expected_document_types` lists the types it takes; with both, Didit's page skips its country and
 // document screens. An unfinished session of the same `vendor_data` on the workflow's latest
 // version is answered again, its `callback` updated and nothing else, so server.ts never takes one
-// opened with other presets), `GET /v3/session/{id}/decision/` and `DELETE /v3/session/{id}/delete/`
-// (`retain_face_embeddings` true or false, overriding the application's own setting; 200 with
-// `face_retention_outcome`, 404 for a session already gone; with `deletion_instruction:
-// "privacy_erasure"` instead, every face template kept for the session's user goes with it, and no
-// setting keeps one), `GET /v3/sessions/` (`vendor_data`, `page_size`; every session of that user,
-// whatever its status, as `results[]`, each with its `session_id` and `vendor_data`), `POST
-// /v3/users/delete/` (`vendor_data_list`; the user, its name and birth date among what it holds, and
-// every face template kept for it go, its sessions do not; 200 `{deleted}`, 0 for one already gone; a
-// 409 or a 503 deletes nothing, and may be sent again), and `POST /v3/face-search/` (multipart, the
-// image as `user_image`; with `save_api_request` false Didit keeps nothing of the request; its
-// `face_search.matches[]`, at most five, closest first, each with its `similarity_percentage`, its
-// `source` (`session`, or `retained_template` for a face kept when its session was deleted), its
-// `session_id` and its user's `vendor_data`). A liveness step's `reference_image` is a signed URL to
-// the selfie, valid for hours, and its `matches[]` the faces Didit holds that are like the selfie, at
-// most five, closest first, each with its user's `vendor_data`, a face kept as a template among them,
-// the session's own user's never. A decision's `decision_trace.status_warnings[]` lists the warnings
+// opened with other presets), `GET /v3/session/{id}/decision/`, `DELETE /v3/session/{id}/delete/`
+// (`retain_face_embeddings` true with `face_retention_days`, or false, overriding the application's
+// own setting; 200 with `face_retention_outcome`, `retained_with_user` and the kept template's
+// `biometric_template_uuid` and `biometric_template_expires_at`, when Didit purges it, when it kept
+// one; 404 for a session already gone), `GET /v3/users/` (`limit`, `offset`; `results[]`, each user
+// with its `vendor_data`, null for one the verifier did not name, and `last_session_at`, when its
+// newest session was opened, newest first; `next`, the next page's address, or null),
+// `GET /v3/users/{vendor_data}/` (one user, by its exact `vendor_data`, with its `last_session_at`;
+// 404 for none), `GET /v3/biometric-templates/` (`vendor_data`, which matches any user's that
+// contains it, in any case; `limit`, `offset`; `results[]`, each template with its `uuid`, its user's
+// `vendor_data` and its `expires_at`; `next`, as for users; a purged template is never listed),
+// `POST /v3/users/delete/` (`vendor_data_list`; the user goes with every session of it, open ones
+// too, and every face template kept for it, unless `retain_face_embeddings` is true with
+// `face_retention_days`: then each is kept that many days with no user, its `vendor_data` null, and
+// listed in `retained_face_templates[]` by its `uuid`, with its `expires_at`; 200, and nothing done
+// for one already gone; a 409 or a 503 may be sent again), `POST /v3/biometric-templates/delete/`
+// (`template_uuids`; 200, each purged now or before; 404 for one Didit does not have; a 503 may be
+// sent again), and `POST /v3/face-search/` (multipart, the image as `user_image`; with
+// `save_api_request` false Didit keeps nothing of the request; its `face_search.matches[]`, at most
+// five, closest first). A face found like a selfie, in a face search's matches or a liveness step's
+// (`matches[]`, at most five a step, the faces over Didit's own threshold of likeness: those of
+// Approved sessions and kept templates, the session's own user's left out), carries its
+// `similarity_percentage`, its `source` (`session`, or `retained_template` for a face kept when its
+// session or its user was deleted, with its `biometric_template_id`), its `session_id` and its user's
+// `vendor_data`, null for a template whose user is gone. A liveness step's `reference_image` is a
+// signed URL to the selfie, valid for hours.
+// A decision's `decision_trace.status_warnings[]` lists the warnings
 // that set a Declined or In Review status, each with its `risk`; a status set by hand lists none. An
 // ID step's report (`id_verifications[]`, one an ID step) holds its `verification_method`: `document`
 // for the document's photo, `id_lookup` for a register Didit asked (its `id_lookup.comparison[]`,
@@ -154,23 +168,34 @@ export type Decision = {
   government: Government[]
   /** One per face-match step (the selfie against the document's photo), with that step's own status. */
   faceMatches: { status: string }[]
+  /**
+   * The faces Didit found like the selfie as each liveness step ran (`matches[]`), those over its own
+   * threshold: of Approved sessions and kept templates, at most five a step, the session's own user's
+   * left out.
+   */
+  matches: FaceMatch[]
   /** The risk of each warning that set a Declined or In Review status (`decision_trace.status_warnings`), once each. */
   risks: string[]
   /** The first liveness step's selfie: a signed URL. Null when there is none. */
   faceImage: string | null
-  /**
-   * The `vendor_data` of each other user whose face Didit matched to a liveness step's selfie
-   * (`matches[]`), once each: at most five a step, the closest.
-   */
-  knownFaces: string[]
   /** What the first document step read. Null with no document step. */
   document: Document | null
   /** The names in the first document step's machine-readable zone, given and family. Null for a document without one. */
   mrz: { given: string; family: string } | null
 }
 
-/** A face Didit holds that is like a selfie (`faceSearch`): which session's, kept how, under whose `vendor_data`, and how like, in percent. */
-export type FaceMatch = { sessionId: string; source: string; vendorData: string; similarity: number }
+/**
+ * A face Didit holds that is like a selfie (a decision's `matches`, or `faceSearch`): kept how,
+ * `session` or `retained_template`; which session's, or which template; under whose `vendor_data`,
+ * '' for a template whose user is gone; and how like, in percent.
+ */
+export type FaceMatch = { sessionId: string; source: string; templateId: string; vendorData: string; similarity: number }
+
+/** A Didit user (`listUsers`, `user`): its `vendor_data`, and when its newest session was opened, in ms; 0 for one with none. */
+export type DiditUser = { vendorData: string; lastSessionAt: number }
+
+/** A face template Didit keeps: its id, and when Didit says it purges it, in ms, or null when it does not say. */
+export type Template = { template: string; expiresAt: number | null }
 
 export interface FaceCheck {
   /**
@@ -187,27 +212,27 @@ export interface FaceCheck {
   /** The faces Didit holds that are like this photo, closest first, at most five; Didit keeps nothing of the search. Throws if Didit can't answer. */
   faceSearch(photo: Uint8Array): Promise<FaceMatch[]>
   /**
-   * Delete the session, keeping its face template or not: what Didit did with the face
-   * (`retained_with_user` when it kept the template, `deleted` when it did not), or `gone` for a
-   * session Didit no longer has. Throws if Didit can't answer, and the session is then still there.
+   * Delete the session, keeping its face template for `keepDays` days, or none without them: what
+   * Didit did with the face (`retained_with_user` when it kept the template, `deleted` when it did
+   * not), or `gone` for a session Didit no longer has, and the template it kept, or null. Throws if
+   * Didit can't answer, and the session is then still there.
    */
-  deleteSession(sessionId: string, keepFace: boolean): Promise<string>
+  deleteSession(sessionId: string, keepDays?: number): Promise<{ outcome: string; template: Template | null }>
   /**
-   * Delete the Didit user under `vendorData`: what it holds, and every face template kept for it, but
-   * none of its sessions. Throws if Didit can't answer or refuses, and the user is then still there.
+   * Delete the Didit user under `vendorData` and every session of it, open ones too, and every face
+   * template kept for it, or, with `keepDays`, keep each template that many days with no user: the
+   * templates kept. Throws if Didit can't answer or refuses, and the user may still be there.
    */
-  deleteUser(vendorData: string): Promise<void>
-  /** The ids of the sessions Didit holds under `vendorData`, whatever came of them: a page of them. Throws if Didit can't answer. */
-  sessionsOf(vendorData: string): Promise<string[]>
-  /**
-   * Erase the session, as a person's request to delete their face: it goes, and with it every face
-   * template Didit keeps for its user. Throws if Didit can't answer, and the session is then still there.
-   */
-  eraseSession(sessionId: string): Promise<void>
+  deleteUser(vendorData: string, keepDays?: number): Promise<Template[]>
+  /** Every Didit user the verifier named, by its `vendor_data`. Throws if Didit can't answer. */
+  listUsers(): Promise<DiditUser[]>
+  /** The Didit user under `vendorData`, read now, or null when Didit has none. Throws if Didit can't answer. */
+  user(vendorData: string): Promise<DiditUser | null>
+  /** The face templates Didit keeps on the user under `vendorData`, while that user lasts. Throws if Didit can't answer. */
+  templatesOf(vendorData: string): Promise<Template[]>
+  /** Purge these face templates, by id: each goes now, or went before. Throws if Didit can't answer, and some may still be there. */
+  purgeTemplates(templates: string[]): Promise<void>
 }
-
-/** How many days Didit keeps a deleted session's face template: 1825, five years, as long as Forest's Didit plan keeps anything. */
-export const FACE_RETENTION_DAYS = 1825
 
 /**
  * Why Didit refused a check, as the app is told, each with the risks that say it, in order: the first
@@ -455,8 +480,6 @@ export function parseDecision(body: unknown): Decision {
   const status = (step: Record<string, unknown>) => ({ status: text(step.status) })
   const first = documents[0]
   const trace = object(json.decision_trace)
-  const own = text(json.vendor_data)
-  const matched = liveness.flatMap((step) => reports(step.matches).map((match) => text(match.vendor_data)))
   const mrz = object(first?.mrz)
   const given = isText(mrz.name) ? mrz.name : ''
   const family = isText(mrz.surname) ? mrz.surname : ''
@@ -468,22 +491,31 @@ export function parseDecision(body: unknown): Decision {
     documents: documents.map(status),
     government,
     faceMatches: reports(json.face_matches).map(status),
+    matches: liveness.flatMap((step) => matchesOf(step.matches)),
     risks: [...new Set(reports(trace.status_warnings).map((warning) => text(warning.risk)).filter(Boolean))],
     faceImage: text(liveness[0]?.reference_image) || null,
-    knownFaces: [...new Set(matched.filter((v) => v !== '' && v !== own))],
     document: first ? fieldsOf(first) : null,
     mrz: given || family ? { given, family } : null,
   }
 }
 
-/** A face search's matches as Didit returns them, cut down to what the verifier reads. */
-export function parseMatches(body: unknown): FaceMatch[] {
-  return reports(object(object(body).face_search).matches).map((match) => ({
+/** Faces found like a selfie, as Didit lists them, cut down to what the verifier reads. */
+const matchesOf = (list: unknown): FaceMatch[] =>
+  reports(list).map((match) => ({
     sessionId: text(match.session_id),
     source: text(match.source),
+    templateId: text(match.biometric_template_id),
     vendorData: text(match.vendor_data),
     similarity: typeof match.similarity_percentage === 'number' ? match.similarity_percentage : 0,
   }))
+
+/** A face search's matches as Didit returns them, cut down to what the verifier reads. */
+export const parseMatches = (body: unknown): FaceMatch[] => matchesOf(object(object(body).face_search).matches)
+
+/** A time Didit gave, in ms, or null for none or one that is not a time. */
+function timeOf(value: unknown): number | null {
+  const at = isText(value) ? Date.parse(value) : Number.NaN
+  return Number.isNaN(at) ? null : at
 }
 
 /**
@@ -579,45 +611,92 @@ export class DiditClient implements FaceCheck {
   }
 
   /** Keeps the face template, or not, as asked, whatever the application's own setting says. */
-  async deleteSession(sessionId: string, keepFace: boolean): Promise<string> {
+  async deleteSession(sessionId: string, keepDays?: number): Promise<{ outcome: string; template: Template | null }> {
     const res = await this.#fetch(`/v3/session/${encodeURIComponent(sessionId)}/delete/`, {
       method: 'DELETE',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(keepFace ? { retain_face_embeddings: true, face_retention_days: FACE_RETENTION_DAYS } : { retain_face_embeddings: false }),
+      body: JSON.stringify(keepDays === undefined ? { retain_face_embeddings: false } : { retain_face_embeddings: true, face_retention_days: keepDays }),
     })
-    if (res.status === 404) return 'gone'
+    if (res.status === 404) return { outcome: 'gone', template: null }
     if (!res.ok) throw await refused(res, 'a deletion', this.#apiKey)
-    const outcome = ((await body(res)) as { face_retention_outcome?: unknown } | null)?.face_retention_outcome
-    return typeof outcome === 'string' ? outcome : ''
+    const json = object(await body(res))
+    const template = isText(json.biometric_template_uuid) ? { template: json.biometric_template_uuid, expiresAt: timeOf(json.biometric_template_expires_at) } : null
+    return { outcome: text(json.face_retention_outcome), template }
   }
 
-  /** The user, its name and birth date, and every face template kept for it: one who holds no signature, one whose face is deleted, or one whose template's years are over. */
-  async deleteUser(vendorData: string): Promise<void> {
-    const res = await this.#fetch('/v3/users/delete/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ vendor_data_list: [vendorData] }) })
-    if (!res.ok) throw await refused(res, 'a user deletion', this.#apiKey)
-  }
-
-  /** The first page, of up to 100: the sweep erases them and asks again until Didit lists none. */
-  async sessionsOf(vendorData: string): Promise<string[]> {
-    const query = new URLSearchParams({ vendor_data: vendorData, page_size: '100' })
-    const res = await this.#fetch(`/v3/sessions/?${query}`, { method: 'GET' })
-    if (!res.ok) throw await refused(res, 'a list of sessions', this.#apiKey)
-    const json = (await body(res)) as { results?: unknown } | null
-    if (!Array.isArray(json?.results)) throw new DiditUnavailable('Didit answered a list of sessions without its results', { status: res.status })
-    // Only the user's own: Didit's filter is the only thing that says so, and a session is never another's to erase.
-    return reports(json.results)
-      .filter((session) => session.vendor_data === vendorData && typeof session.session_id === 'string')
-      .map((session) => session.session_id as string)
-  }
-
-  async eraseSession(sessionId: string): Promise<void> {
-    const res = await this.#fetch(`/v3/session/${encodeURIComponent(sessionId)}/delete/`, {
-      method: 'DELETE',
+  /** Without `keepDays`, Didit's own default: the user's templates go with it. */
+  async deleteUser(vendorData: string, keepDays?: number): Promise<Template[]> {
+    const res = await this.#fetch('/v3/users/delete/', {
+      method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ deletion_instruction: 'privacy_erasure' }),
+      body: JSON.stringify({ vendor_data_list: [vendorData], ...(keepDays !== undefined && { retain_face_embeddings: true, face_retention_days: keepDays }) }),
     })
-    if (res.status === 404) return
-    if (!res.ok) throw await refused(res, 'an erasure', this.#apiKey)
+    if (!res.ok) throw await refused(res, 'a user deletion', this.#apiKey)
+    return reports(object(await body(res)).retained_face_templates).flatMap((kept) => (isText(kept.uuid) ? [{ template: kept.uuid, expiresAt: timeOf(kept.expires_at) }] : []))
+  }
+
+  /**
+   * Page after page of 100, till Didit says there is no next. A user whose newest session opens while
+   * it pages moves to the first page and can be missed: the next hour's list has it. A user whose
+   * `vendor_data` is no number's hash the verifier did not name, and is left out; so is one whose
+   * `last_session_at` is not a time, so an answer Didit changed deletes nobody.
+   */
+  async listUsers(): Promise<DiditUser[]> {
+    const users = new Map<string, number>()
+    for (let offset = 0; ; ) {
+      const res = await this.#fetch(`/v3/users/?${new URLSearchParams({ limit: '100', offset: String(offset) })}`, { method: 'GET' })
+      if (!res.ok) throw await refused(res, 'a list of users', this.#apiKey)
+      const json = object(await body(res))
+      if (!Array.isArray(json.results)) throw new DiditUnavailable('Didit answered a list of users without its results', { status: res.status })
+      const page = reports(json.results)
+      for (const user of page) {
+        const vendorData = text(user.vendor_data)
+        const at = user.last_session_at === null ? 0 : Date.parse(text(user.last_session_at))
+        if (VENDOR_DATA.test(vendorData) && !Number.isNaN(at)) users.set(vendorData, Math.max(at, users.get(vendorData) ?? 0))
+      }
+      if (!json.next || page.length === 0) break
+      offset += page.length
+    }
+    return [...users].map(([vendorData, lastSessionAt]) => ({ vendorData, lastSessionAt }))
+  }
+
+  /** By its exact `vendor_data`, as Didit asks. One whose `last_session_at` is not a time throws, so an answer Didit changed deletes nobody. */
+  async user(vendorData: string): Promise<DiditUser | null> {
+    const res = await this.#fetch(`/v3/users/${encodeURIComponent(vendorData)}/`, { method: 'GET' })
+    if (res.status === 404) return null
+    if (!res.ok) throw await refused(res, 'a user', this.#apiKey)
+    const json = object(await body(res))
+    const at = json.last_session_at === null ? 0 : Date.parse(text(json.last_session_at))
+    if (text(json.vendor_data) !== vendorData || Number.isNaN(at)) throw new DiditUnavailable('Didit answered a user without its vendor_data or its newest session', { status: res.status })
+    return { vendorData, lastSessionAt: at }
+  }
+
+  /**
+   * Page after page of 100, till Didit says there is no next. Didit matches any user's `vendor_data`
+   * that holds the one asked, in any case, so only the user's own are kept: a number's hash holds no
+   * other's.
+   */
+  async templatesOf(vendorData: string): Promise<Template[]> {
+    const templates: Template[] = []
+    for (let offset = 0; ; ) {
+      const res = await this.#fetch(`/v3/biometric-templates/?${new URLSearchParams({ vendor_data: vendorData, limit: '100', offset: String(offset) })}`, { method: 'GET' })
+      if (!res.ok) throw await refused(res, 'a list of templates', this.#apiKey)
+      const json = object(await body(res))
+      if (!Array.isArray(json.results)) throw new DiditUnavailable('Didit answered a list of templates without its results', { status: res.status })
+      const page = reports(json.results)
+      for (const kept of page) if (isText(kept.uuid) && text(kept.vendor_data) === vendorData) templates.push({ template: kept.uuid, expiresAt: timeOf(kept.expires_at) })
+      if (!json.next || page.length === 0) break
+      offset += page.length
+    }
+    return templates
+  }
+
+  /** One request a template, so Didit's 404 names the one it does not have: gone already, as asked. */
+  async purgeTemplates(templates: string[]): Promise<void> {
+    for (const template of templates) {
+      const res = await this.#fetch('/v3/biometric-templates/delete/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ template_uuids: [template] }) })
+      if (res.status !== 404 && !res.ok) throw await refused(res, 'a purge', this.#apiKey)
+    }
   }
 
   async decision(sessionId: string): Promise<Decision | null> {
