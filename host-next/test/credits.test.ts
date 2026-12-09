@@ -1,6 +1,6 @@
 // The credit routes (src/money.ts), through the client an app uses (client/client.ts): buys paid
 // from a folder's balance, signed by one of its keys, and paid once; pieces spent into any balance,
-// all or none, each once; balances read; gifts redeemed once and billed to their sponsor; card packs
+// all or none, each once; balances read; gifts redeemed once and billed to their sponsor; packs
 // through a stand-in Stripe (stripe.ts); and the piece key, made once.
 
 import assert from 'node:assert/strict'
@@ -8,9 +8,11 @@ import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { newKey as newConversationKey, sign } from '@foundationforest/keys'
-import { addressOf, endKey, profileEntry } from '@foundationforest/hosts'
+import { endKey, profileEntry } from '@foundationforest/hosts'
+import { addressOf } from '@foundationforest/conversations'
+import { genericBatched, publicVerif } from '@cloudflare/privacypass-ts'
 import { base58, base64urlnopad as b64u } from '@scure/base'
-import { DIRECTORY_PATH, HostSaid, MILLION, PATHS, balanceAt, balanceRead, buy, buyMessage, checkout, collect, giftReference, newSalt, pieceList, redeemCards, redeemGift, serviceAt, spendInto } from '../client/client.ts'
+import { DIRECTORY_PATH, HostSaid, MILLION, PATHS, balanceAt, balanceRead, buy, buyMessage, checkout, collect, referenceOf, giftReference, newSalt, pieceList, redeemPayments, redeemGift, serviceAt, spendInto } from '../client/client.ts'
 import { CHOICES } from '../src/choices.ts'
 import type { Host } from '../src/host.ts'
 import { StripeClient } from '../src/stripe.ts'
@@ -81,6 +83,52 @@ describe('buys', () => {
         return true
       })
       assert.equal(await balanceAt(host.origin, f.writer), before, 'nothing taken')
+    } finally {
+      await host.close()
+    }
+  })
+
+  test('a buy pays for the slots it fills: a request for another key gets an empty slot, and costs nothing', async () => {
+    const sponsor = sponsorOf()
+    const host = await moneyHost(sponsor)
+    try {
+      const f = await buyer(host, sponsor, 1)
+      const before = await balanceAt(host.origin, f.writer)
+      const service = (await serviceAt(host.origin))!
+      const slots = [...genericBatched.BatchedTokenRequest.deserialize((await buy(service, 3)).request)]
+      const other = slots[1]!.tokenRequest as InstanceType<typeof publicVerif.TokenRequest>
+      slots[1] = new genericBatched.TokenRequest(new publicVerif.TokenRequest((other.truncatedTokenKeyId + 1) % 256, other.blindedMsg, publicVerif.BLIND_RSA))
+      const request = new genericBatched.BatchedTokenRequest(slots).serialize()
+      const signature = sign(f.writer.key, buyMessage(host.origin, f.id, await referenceOf(request), 3))
+      const res = await fetch(`${host.url}${PATHS.buy}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ folder: f.id, key: f.writer.id, request: b64u.encode(request), signature: b64u.encode(signature) }) })
+      assert.equal(res.status, 200)
+      const answered = [...genericBatched.GenericBatchTokenResponse.deserialize(new Uint8Array(await res.arrayBuffer()))]
+      assert.deepEqual(answered.map((slot) => slot.tokenResponse !== null), [true, false, true])
+      assert.equal(await balanceAt(host.origin, f.writer), before - 2 * CHOICES.piece, 'two pieces, for the two slots filled')
+    } finally {
+      await host.close()
+    }
+  })
+
+  test('a folder that left, its profile entry here naming another host: no balance read and no buy, until it comes back; its balance waits', async () => {
+    const sponsor = sponsorOf()
+    const host = await moneyHost(sponsor)
+    try {
+      const f = await buyer(host, sponsor, 1)
+      const before = await balanceAt(host.origin, f.writer)
+      const service = (await serviceAt(host.origin))!
+      const t = Date.now()
+      const here = f.body
+      const left = await profile(f, { ...here, hosts: ['https://elsewhere.example'] }, t)
+      assert.deepEqual((await post(host.url, '/v1/entries', left.bytes)).map((r) => r.ok), [true])
+      // Its profile entry may have grown a few bytes, paid for: what is left is the balance here now.
+      const waiting = host.store.balance({ folder: f.id })
+      assert.ok(waiting > before - CHOICES.piece)
+      await assert.rejects(balanceAt(host.origin, f.writer), said(403, 'not_signed'))
+      await assert.rejects(collect(host.origin, f.writer, await buy(service, 1)), said(403, 'not_signed'))
+      const back = await profile(f, here, t + 1)
+      assert.deepEqual((await post(host.url, '/v1/entries', back.bytes)).map((r) => r.ok), [true])
+      assert.equal(await balanceAt(host.origin, f.writer), waiting, 'all of it, back with the folder')
     } finally {
       await host.close()
     }
@@ -207,15 +255,15 @@ describe('gifts', () => {
   })
 })
 
-describe('cards', () => {
+describe('payments', () => {
   const PRICES = { price_small: { unit_amount: 500, currency: 'usd' }, price_large: { unit_amount: 2500, currency: 'usd' } }
   const APP = 'https://app.example'
-  const cardHost = (stripe: { url: string }, dataDir = scratch()) =>
-    startHost({ dataDir, money: { cards: { stripe: new StripeClient({ secretKey: STRIPE_KEY, baseUrl: stripe.url }), packs: { 500: 'price_small', 2500: 'price_large' }, appOrigins: [APP] } } })
+  const paymentHost = (stripe: { url: string }, dataDir = scratch()) =>
+    startHost({ dataDir, money: { payments: { stripe: new StripeClient({ secretKey: STRIPE_KEY, baseUrl: stripe.url }), packs: { 500: 'price_small', 2500: 'price_large' }, appOrigins: [APP] } } })
 
   test('a pack: Stripe’s page, its payment kept first, then redeemed into the folder once paid, once', async () => {
     const stripe = await stripeStub(PRICES)
-    const host = await cardHost(stripe)
+    const host = await paymentHost(stripe)
     try {
       assert.deepEqual((await serviceAt(host.origin))!.packs, [
         { credits: 500, price: { amount: 500, currency: 'usd' } },
@@ -229,20 +277,20 @@ describe('cards', () => {
       assert.equal(url, session.url)
       assert.deepEqual([session.metadata, session.price, session.success_url], [{ forest: 'credits', folder, credits: '500' }, 'price_small', `${APP}/#/credits`])
 
-      assert.deepEqual(await redeemCards(host.origin, kept), { added: 0, left: kept }, 'not paid yet: kept')
+      assert.deepEqual(await redeemPayments(host.origin, kept), { added: 0, left: kept }, 'not paid yet: kept')
       stripe.pay(kept[0]!)
-      assert.deepEqual(await redeemCards(host.origin, kept), { added: 500 * MILLION, left: [] })
+      assert.deepEqual(await redeemPayments(host.origin, kept), { added: 500 * MILLION, left: [] })
       assert.equal(host.store.balance({ folder }), 500 * MILLION)
-      assert.deepEqual(await refused(host, PATHS.redeem, { card: kept[0] }), [409, 'used'])
-      assert.deepEqual(await redeemCards(host.origin, kept), { added: 0, left: [] }, 'redeemed before: dropped')
+      assert.deepEqual(await refused(host, PATHS.redeem, { payment: kept[0] }), [409, 'used'])
+      assert.deepEqual(await redeemPayments(host.origin, kept), { added: 0, left: [] }, 'redeemed before: dropped')
 
       const late = await checkout(host.origin, folder, 2500, APP, () => {})
       const expired = [...stripe.sessions.values()].find((s) => s.url === late)!.id
       stripe.expire(expired)
-      assert.deepEqual(await refused(host, PATHS.redeem, { card: expired }), [410, 'expired'])
+      assert.deepEqual(await refused(host, PATHS.redeem, { payment: expired }), [410, 'expired'])
       stripe.other('cs_test_theirs')
-      for (const card of ['cs_test_nothere', 'cs_test_theirs']) assert.deepEqual(await refused(host, PATHS.redeem, { card }), [404, 'unknown'], card)
-      assert.deepEqual(await redeemCards(host.origin, [expired, 'cs_test_nothere']), { added: 0, left: [] }, 'expired or unknown: dropped')
+      for (const payment of ['cs_test_nothere', 'cs_test_theirs']) assert.deepEqual(await refused(host, PATHS.redeem, { payment }), [404, 'unknown'], payment)
+      assert.deepEqual(await redeemPayments(host.origin, [expired, 'cs_test_nothere']), { added: 0, left: [] }, 'expired or unknown: dropped')
       assert.equal(host.store.balance({ folder }), 500 * MILLION)
     } finally {
       await host.close()
@@ -250,9 +298,9 @@ describe('cards', () => {
     }
   })
 
-  test('refused: a return page on an origin it does not list, a pack it does not sell; and with no Stripe, no cards', async () => {
+  test('refused: a return page on an origin it does not list, a pack it does not sell; and with no Stripe, no packs', async () => {
     const stripe = await stripeStub(PRICES)
-    const host = await cardHost(stripe)
+    const host = await paymentHost(stripe)
     const none = await startHost({ money: {} })
     try {
       const folder = randomId()
@@ -261,10 +309,10 @@ describe('cards', () => {
         [{ folder, credits: 500, returnUrl: 'not a page' }, 'bad_return_url'],
         [{ folder, credits: 100, returnUrl: APP }, 'bad_request'],
         [{ folder: 'x', credits: 500, returnUrl: APP }, 'bad_request'],
-      ] as const) assert.deepEqual(await refused(host, PATHS.card, body), [400, code], JSON.stringify(body))
+      ] as const) assert.deepEqual(await refused(host, PATHS.payment, body), [400, code], JSON.stringify(body))
       assert.equal(stripe.sessions.size, 0)
       assert.deepEqual((await serviceAt(none.origin))!.packs, [])
-      for (const [path, body] of [[PATHS.card, { folder, credits: 500, returnUrl: APP }], [PATHS.redeem, { card: 'cs_test_any' }]] as const) {
+      for (const [path, body] of [[PATHS.payment, { folder, credits: 500, returnUrl: APP }], [PATHS.redeem, { payment: 'cs_test_any' }]] as const) {
         assert.deepEqual(await refused(none, path, body), [503, 'not_for_sale'], path)
       }
     } finally {
@@ -276,7 +324,7 @@ describe('cards', () => {
 
   test('Stripe failing: 502 payment_unavailable, logged by its status and codes, naming no payment; a pack’s price null until Stripe answers', async () => {
     const stripe = await stripeStub(PRICES)
-    const host = await cardHost(stripe)
+    const host = await paymentHost(stripe)
     const logged: string[] = []
     const log = console.error
     console.error = (text: string) => void logged.push(text)
@@ -286,21 +334,21 @@ describe('cards', () => {
       await checkout(host.origin, folder, 500, APP, (p) => void kept.push(p))
       stripe.pay(kept[0]!)
       stripe.fail(true)
-      for (const [path, body] of [[PATHS.card, { folder, credits: 500, returnUrl: APP }], [PATHS.redeem, { card: kept[0] }]] as const) {
+      for (const [path, body] of [[PATHS.payment, { folder, credits: 500, returnUrl: APP }], [PATHS.redeem, { payment: kept[0] }]] as const) {
         assert.deepEqual(await refused(host, path, body), [502, 'payment_unavailable'], path)
       }
-      assert.deepEqual(await redeemCards(host.origin, kept), { added: 0, left: kept }, 'kept, to redeem later')
-      assert.deepEqual(logged.slice(0, 2), ['502 /credits/card: Stripe answered 500 to a new payment (api_error)', '502 /credits/redeem: Stripe answered 500 to a payment (api_error)'])
+      assert.deepEqual(await redeemPayments(host.origin, kept), { added: 0, left: kept }, 'kept, to redeem later')
+      assert.deepEqual(logged.slice(0, 2), ['502 /credits/payment: Stripe answered 500 to a new payment (api_error)', '502 /credits/redeem: Stripe answered 500 to a payment (api_error)'])
       assert.ok(logged.every((l) => !l.includes('cs_test') && !l.includes(folder)), 'no payment and no folder in the log')
 
-      const later = await cardHost(stripe)
+      const later = await paymentHost(stripe)
       try {
         assert.deepEqual((await serviceAt(later.origin))!.packs.map((p) => p.price), [null, null])
       } finally {
         await later.close()
       }
       stripe.fail(false)
-      assert.deepEqual(await redeemCards(host.origin, kept), { added: 500 * MILLION, left: [] })
+      assert.deepEqual(await redeemPayments(host.origin, kept), { added: 500 * MILLION, left: [] })
     } finally {
       console.error = log
       await host.close()

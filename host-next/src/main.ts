@@ -7,7 +7,7 @@
 //   FILES_ENDPOINT, FILES_BUCKET, FILES_ACCESS_KEY_ID, FILES_SECRET_ACCESS_KEY, FILES_REGION
 //   (us-east-1), FILES_STYLE (path or virtual): the bucket, when FILES is s3
 //   SPONSORS        the sponsors whose tickets it takes: Ed25519 public keys in base58, by commas
-//   STRIPE_SECRET_KEY, STRIPE_PACKS (credits:Price id, by commas), APP_ORIGINS (by commas): card
+//   STRIPE_SECRET_KEY, STRIPE_PACKS (credits:Price id, by commas), APP_ORIGINS (by commas): payment
 //                   packs, and the apps' origins Stripe's page sends a person back to; no packs
 //                   without the first two
 //   PUSH_HOSTS      the push services' hosts it pings, by commas, a leading dot for any name under
@@ -59,7 +59,7 @@ function origin(name: string, value: string): string {
   return value
 }
 
-let cards: MoneyOptions['cards']
+let payments: MoneyOptions['payments']
 if (env.STRIPE_SECRET_KEY) {
   // Never quoted: it is a secret.
   if (!/^(sk|rk)_(test|live)_[A-Za-z0-9]+$/.test(env.STRIPE_SECRET_KEY)) throw new Error('STRIPE_SECRET_KEY is a Stripe secret key, sk_…, or a restricted one, rk_…')
@@ -72,13 +72,13 @@ if (env.STRIPE_SECRET_KEY) {
   if (!Object.keys(packs).length) throw new Error('STRIPE_SECRET_KEY needs STRIPE_PACKS, the packs it sells')
   const appOrigins = list('APP_ORIGINS').map((o) => origin('APP_ORIGINS', o))
   if (!appOrigins.length) throw new Error('STRIPE_SECRET_KEY needs APP_ORIGINS, the apps Stripe’s page sends a person back to')
-  cards = { stripe: new StripeClient({ secretKey: env.STRIPE_SECRET_KEY }), packs, appOrigins }
+  payments = { stripe: new StripeClient({ secretKey: env.STRIPE_SECRET_KEY }), packs, appOrigins }
 }
 
 const pushHosts = env.PUSH_HOSTS === undefined ? PUSH_HOSTS : list('PUSH_HOSTS')
 for (const h of pushHosts) if (!/^\.?[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(h)) throw new Error('PUSH_HOSTS is host names, by commas, a leading dot for any name under one: fcm.googleapis.com,.notify.windows.com')
 
-const host = new Host({ dataDir, files, origin: need('PUBLIC_ORIGIN'), money: { sponsors: list('SPONSORS'), ...(cards && { cards }) }, pushes: { hosts: pushHosts } })
+const host = new Host({ dataDir, files, origin: need('PUBLIC_ORIGIN'), money: { sponsors: list('SPONSORS'), ...(payments && { payments }) }, pushes: { hosts: pushHosts } })
 await host.listen(Number(env.PORT ?? 8080), true)
 console.log(`host-next at ${host.origin}, listening on port ${env.PORT ?? 8080}`)
 

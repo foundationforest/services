@@ -1,4 +1,5 @@
-// The standard's host check against a running copy of this host, paid as an app pays:
+// The standard's host check against a running copy of this host, paid as an app pays: conversations'
+// check, which runs hosts' checks, then its own, with the same folders:
 //
 //   SEED=<64 hex> [SPONSOR_KEY=<64 hex>] npm run check-host -- https://host.example
 //
@@ -19,8 +20,9 @@ import { createPrivateKey, createPublicKey, sign as signEd25519 } from 'node:cry
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { accessKey, mainKey } from '@foundationforest/keys'
-import { type Payment, type Writer, folderIdOf, giveNotes, listKey, normalizeOrigin, profileEntry, readItem, readKnock, splitUnits } from '@foundationforest/hosts'
-import { CHECK_LABELS, type HostCheck, checkHost } from '@foundationforest/hosts/check'
+import { type Payment, type Writer, folderIdOf, giveNotes, listKey, normalizeOrigin, profileEntry, splitUnits } from '@foundationforest/hosts'
+import { readItem, readKnock } from '@foundationforest/conversations'
+import { CHECK_LABELS, type CheckOptions, type HostCheck, checkHost } from '@foundationforest/conversations/check'
 import { base58, base64urlnopad as b64u } from '@scure/base'
 import { HostSaid, MILLION, type Piece, balanceAt, bought, giftReference, newSalt, pieceList, redeemGift, serviceAt, spendInto, ticketMessage } from '../client/client.ts'
 import { CHOICES } from '../src/choices.ts'
@@ -30,8 +32,8 @@ import { priceOf } from '../src/money.ts'
 export const BANK_LABEL = 'check/bank'
 /** The bank folder's one access key: its id fixed, so each run derives the same key from the seed. */
 const BANK_KEY_ID = '0'.repeat(31) + '1'
-/** Pieces for one run: into each check folder's balance (a run takes about 0.36 credits from the first, 7 pieces), and for its knocks and items (about 12). */
-export const FOLDER_PIECES = 10
+/** Pieces for one run: into each check folder's balance (a run takes about 0.1 credits from the first, 2 pieces), and for its knocks and items (about 13). */
+export const FOLDER_PIECES = 4
 export const OTHER_PIECES = 16
 export const RUN_PIECES = CHECK_LABELS.length * FOLDER_PIECES + OTHER_PIECES
 /** What the bank folder keeps for its own profile entry, the first time: a credit, more than its size costs. */
@@ -93,8 +95,11 @@ async function bankBalance(origin: string, writer: Writer): Promise<number | nul
   }
 }
 
-/** The host check, run once against the host at `origin` with this seed, paid from its bank folder, topped up by `sponsor`'s gift if given. */
-export async function checkPaid(origin: string, seed: Uint8Array, sponsor?: Sponsor): Promise<HostCheck[]> {
+/**
+ * The host check, run once against the host at `origin` with this seed, paid from its bank folder,
+ * topped up by `sponsor`'s gift if given: conversations' unless another is given, such as hosts'.
+ */
+export async function checkPaid(origin: string, seed: Uint8Array, sponsor?: Sponsor, check: (url: string, options: CheckOptions) => Promise<HostCheck[]> = checkHost): Promise<HostCheck[]> {
   const service = await serviceAt(origin)
   if (!service) throw new Error(`${origin} sells no pieces`)
   const bank = await bankOf(seed)
@@ -117,7 +122,7 @@ export async function checkPaid(origin: string, seed: Uint8Array, sponsor?: Spon
   const stock: Piece[] = []
   for (let left = RUN_PIECES; left > 0; left -= 100) stock.push(...(await bought(service, bank.writer, Math.min(left, 100))))
   for (const label of CHECK_LABELS) await spendInto(origin, { folder: folderIdOf((await mainKey(seed, label)).publicKey) }, stock.splice(-FOLDER_PIECES))
-  return checkHost(origin, { seed, payment: payFrom(stock) })
+  return check(origin, { seed, payment: payFrom(stock) })
 }
 
 /** 32 bytes from 64 hex characters in the environment, or null when not set. */

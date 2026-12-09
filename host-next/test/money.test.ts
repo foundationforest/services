@@ -9,7 +9,8 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test } from 'node:test'
 import { newKey as newConversationKey } from '@foundationforest/keys'
-import { type Entry, addressOf, entry, fileOf, flagsFor, knock, leaveKnocks, listKnocks, listRequest, lockFile, messageItem, profileEntry, raiseFlags, startItem } from '@foundationforest/hosts'
+import { type Entry, entry, fileOf, lockFile, profileEntry, readEntry } from '@foundationforest/hosts'
+import { addressOf, flagsFor, knock, leaveKnocks, listKnocks, listRequest, messageItem, raiseFlags, startItem } from '@foundationforest/conversations'
 import { base64urlnopad as b64u } from '@scure/base'
 import { DIRECTORY_PATH, MILLION, PATHS, type Piece, buy, collect, creditsText, giftReference, knockPayment, newSalt, pieceList, redeemGift, serviceAt, spendInto, spentBy } from '../client/client.ts'
 import { CHOICES } from '../src/choices.ts'
@@ -44,7 +45,7 @@ describe('what a write costs', () => {
     }
   })
 
-  test('a profile entry pays only for the bytes above the largest its folder has paid for here, which outlives a delete', async () => {
+  test('a profile entry pays only for the bytes above the largest its folder has paid for here, which outlives leaving and a delete', async () => {
     const sponsor = sponsorOf()
     const host = await moneyHost(sponsor)
     try {
@@ -64,12 +65,77 @@ describe('what a write costs', () => {
       assert.ok(again.bytes.length < p2.bytes.length)
       assert.deepEqual(await entries(host, profileEntry(f.main, null, t + 2), again), [true, true])
       assert.equal(balance(host, f), paid, 'a delete and a new start no larger: free')
+      // Leaving for another host, then coming back: each no larger, free too.
+      const here = f.body
+      const away = await profile(f, { ...here, hosts: ['https://a.example'] }, t + 4)
+      const back = await profile(f, here, t + 5)
+      assert.deepEqual(await entries(host, away, back), [true, true])
+      assert.equal(balance(host, f), paid, 'leaving and coming back no larger: free')
       const k2 = await newKey(f)
       const k3 = await newKey(f)
-      const p4 = await profile(f, { ...f.body, keys: [...(f.body.keys ?? []), k2.listed, k3.listed] }, t + 4)
+      const p4 = await profile(f, { ...f.body, keys: [...(f.body.keys ?? []), k2.listed, k3.listed] }, t + 6)
       assert.deepEqual(await entries(host, p4), [true])
       assert.equal(balance(host, f), paid - priceOf(p4.bytes.length - p2.bytes.length, dataPerKB), 'larger than any before: the bytes above the largest')
       assert.equal(host.store.profileMark(f.id), p4.bytes.length)
+    } finally {
+      await host.close()
+    }
+  })
+
+  test('leaving is free up to the largest profile entry paid for here plus a full list of hosts; above that it pays its extra bytes', async () => {
+    const sponsor = sponsorOf()
+    const host = await moneyHost(sponsor)
+    try {
+      const f = await folderOf(seed(), 'money/room')
+      await gift(host, sponsor, f.id, 1)
+      const t = Date.now()
+      assert.deepEqual(await entries(host, await first(f, [host.origin], t)), [true])
+      const here = f.body
+      const mark = host.store.profileMark(f.id)
+      let paid = balance(host, f)
+      // Leaving, padded with a field of its own to exactly `size` bytes.
+      const leaving = async (size: number, time: number) => {
+        const at = (n: number) => profile(f, { ...here, hosts: ['https://elsewhere.example'], about: 'x'.repeat(n) }, time)
+        const e = await at(size - (await at(0)).bytes.length)
+        assert.equal(e.bytes.length, size)
+        return e
+      }
+      const room = CHOICES.leavingRoom
+      assert.deepEqual(await entries(host, await leaving(mark + room, t + 1)), [true])
+      assert.equal(balance(host, f), paid, 'up to the bound: free')
+      assert.equal(host.store.profileMark(f.id), mark, 'and the mark stays')
+      assert.deepEqual(await entries(host, await profile(f, here, t + 2)), [true])
+      assert.equal(balance(host, f), paid, 'coming back no larger than the mark: free')
+      assert.deepEqual(await entries(host, await leaving(mark + room + 1_000, t + 3)), [true])
+      paid -= priceOf(1_000, dataPerKB)
+      assert.equal(balance(host, f), paid, 'above it: its extra bytes')
+      assert.equal(host.store.profileMark(f.id), mark + 1_000, 'and the mark rises by them alone')
+    } finally {
+      await host.close()
+    }
+  })
+
+  test('of a folder it does not hold, it takes only a delete at profile or a profile entry that names this host', async () => {
+    const sponsor = sponsorOf()
+    const host = await moneyHost(sponsor)
+    try {
+      const f = await buyer(host, sponsor, 1)
+      const t = Date.now() + 1
+      const left = balance(host, f)
+      const large = async (time: number, hosts: string[]) => {
+        const keys = await Promise.all([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(async () => (await newKey(f)).listed))
+        return profile(f, { ...f.body, hosts, keys: [...(f.body.keys ?? []), ...keys] }, time)
+      }
+      const away = await profile(f, { ...f.body, hosts: ['https://elsewhere.example'] }, t)
+      assert.deepEqual(await entries(host, away), [true], 'leaving')
+      assert.deepEqual(await entries(host, await large(t + 1, ['https://elsewhere.example']), await large(t + 2, ['https://another.example'])), ['refused', 'refused'], 'a second and a third, large, naming other hosts')
+      const deleted = profileEntry(f.main, null, t + 3)
+      assert.deepEqual(await entries(host, deleted), [true], 'a delete')
+      const elsewhere = await first(f, ['https://elsewhere.example'], t + 4)
+      assert.deepEqual(await entries(host, elsewhere), ['refused'], 'a new start naming another host')
+      assert.deepEqual(host.store.entries(0, { count: 100, bytes: 1e9 }, f.id).entries.map((e) => readEntry(e).id), [deleted.id], 'it keeps the delete alone')
+      assert.equal(balance(host, f), left, 'and charged nothing')
+      assert.deepEqual(await entries(host, await first(f, [host.origin], t + 5)), [true], 'a new start naming this host')
     } finally {
       await host.close()
     }
@@ -119,6 +185,13 @@ describe('what a write costs', () => {
       assert.deepEqual([refused.status, refused.answer.error, refused.answer.message], [400, 'refused', `costs 1.11 credits, more than any balance of the folders and conversations naming it here holds; credits come in at ${PATHS.redeem}, and pieces are sold at ${DIRECTORY_PATH}`])
       assert.equal((await read(host.url, `/v1/files/${names[1]!.sha256}`)).status, 200)
       assert.equal(host.store.file(fileOf(lone, 'image/png').sha256), undefined, 'not kept')
+      // A newer folder that names the same hash with another type does not pay for these bytes.
+      const other = crypto.getRandomValues(new Uint8Array(1000))
+      const right = fileOf(other, 'image/png')
+      assert.deepEqual(await entries(host, entry(b.writer, 'listing/g', body('b'), t + 5, [right]), entry(a.writer, 'listing/g', body('a'), t + 6, [{ ...right, type: 'image/jpeg' }])), [true, true])
+      const [ca, cb] = [balance(host, a), balance(host, b)]
+      assert.equal((await put(host.url, other, 'image/png')).status, 200)
+      assert.deepEqual([balance(host, a), balance(host, b)], [ca, cb - priceOf(1000, filePerKB)], 'the folder that named it so')
 
       // A locked file only an item names: its conversation pays.
       const key = newConversationKey()
@@ -241,11 +314,18 @@ describe('free, and refused', () => {
       assert.ok((await post(host.url, '/v1/knocks', k.bytes, { 'forest-payment': `piece ${pieceList([pieces[0]!])[0]}` }))[0]!.ok)
       const [flagged] = await raiseFlags([host.origin], await flagsFor(key, [f.id]))
       assert.ok(flagged!.results[0]!.ok, 'a flag')
-      assert.equal((await listKnocks(host.origin, listRequest(f.writer, Date.now()))).rows.length, 1, 'a list')
+      assert.equal((await listKnocks(host.origin, f.writer, Date.now())).rows.length, 1, 'a list')
       assert.equal((await read(host.url, `/v1/entries?folder=${f.id}`)).status, 200, 'a read')
       const same = await profile(f, { ...f.body, start: t + 1 }, t + 1)
-      assert.deepEqual(await entries(host, same, profileEntry(f.main, null, t + 2)), [true, true], 'an update no larger, and leaving')
+      assert.deepEqual(await entries(host, same), [true], 'an update no larger')
       assert.equal(balance(host, f), left)
+      // Nothing left at all: leaving to a full list of hosts, so larger than any profile entry it paid
+      // for; then a delete.
+      assert.ok(host.store.take({ folder: f.id }, left))
+      const away = await profile(f, { ...f.body, hosts: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => `https://host-${i}.example.org`) }, t + 2)
+      assert.ok(away.bytes.length > host.store.profileMark(f.id))
+      assert.deepEqual(await entries(host, away, profileEntry(f.main, null, t + 3)), [true, true], 'leaving to more hosts, and a delete')
+      assert.equal(balance(host, f), 0)
     } finally {
       await host.close()
     }
@@ -260,9 +340,9 @@ describe('free, and refused', () => {
       const f = await buyer(host, sponsor, 1)
       const before = balance(host, f)
       const takeEntry = host.store.takeEntry.bind(host.store)
-      host.store.takeEntry = (e: Entry) => {
+      host.store.takeEntry = (e: Entry, held: boolean) => {
         if (e.fields.path === 'listing/boom') throw new Error('the disk is full')
-        return takeEntry(e)
+        return takeEntry(e, held)
       }
       const t = Date.now() + 1
       const res = await fetch(`${host.url}/v1/entries`, { method: 'POST', body: Buffer.concat([entry(f.writer, 'listing/fine', body('fine'), t).bytes, entry(f.writer, 'listing/boom', body('boom'), t).bytes]) })

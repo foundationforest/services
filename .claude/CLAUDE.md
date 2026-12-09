@@ -97,6 +97,11 @@ Plain words, no em-dashes.
 ## How to work in this repo
 
 - Work in plan mode. One task per session.
+- A rule is only for what a person cannot see or cannot leave. A service that misbehaves where
+  people can see it loses them: they switch, and the standard keeps switching possible. So our
+  services are good by default, say plainly what they keep, what they choose and what they cannot do
+  yet, and make leaving easy. They do not have to prove they could never turn bad, and a choice of
+  ours is never written as a rule for others.
 - A task is not only a list to carry out: question its requirements, and look for gaps, mistakes
   and simpler ways to the same result. When a finding changes a decision the task states, stop
   before building on it and report what you found; one that stays inside a decision, make, and list

@@ -1,4 +1,4 @@
-// A Stripe stand-in on loopback, for the card packs: the Prices it knows, the Checkout Sessions the
+// A Stripe stand-in on loopback, for the packs: the Prices it knows, the Checkout Sessions the
 // host makes, each paid or expired by the test, and Stripe failing on demand. It checks the key and
 // the API version on every request, and the fields a session is made with.
 

@@ -16,8 +16,8 @@ import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 
-import { canonical, parseCanonical } from '@foundationforest/hosts'
-import { proofNumber } from '@foundationforest/keys'
+import { canonical, folderIdOf, parseCanonical } from '@foundationforest/hosts'
+import { mainKey, profileId } from '@foundationforest/keys'
 import {
   VERIFICATION_PATH,
   type VerifierSignature,
@@ -255,8 +255,8 @@ async function face(h: Harness, who: string, n: bigint, over: Partial<Decision> 
 /** A verification proof made from `signature` for one profile, and its check, with the key its path names, or another's. */
 async function proofOf(seed: Uint8Array, signature: VerifierSignature, label: string) {
   const { path, body } = await verificationProof({ seed, signature, label, artifacts: ARTIFACTS })
-  const number = await proofNumber(seed, label)
-  return { path, check: (key = path.slice(VERIFICATION_PATH.length + 1)) => checkVerificationProof({ path: `${VERIFICATION_PATH}/${key}`, body, proofNumber: number, label }) }
+  const folder = folderIdOf((await mainKey(seed, label)).publicKey)
+  return { path, profileId: await profileId(seed, label), check: (key = path.slice(VERIFICATION_PATH.length + 1)) => checkVerificationProof({ path: `${VERIFICATION_PATH}/${key}`, body, folder, label }) }
 }
 
 test('GET /: the name; for each key, face, ID and strong, its verifier key and the names of its facts; the face check’s consent and deletion texts; the ID check’s sale, price and tries; the strong way’s countries; the recipe, the line the person ticks, and the right to cancel', async () => {
@@ -377,7 +377,7 @@ test('a face signature: the standard’s, signed by the face key for the number 
     // The signature does what it is for: a verification proof, made with the standard's own code, that holds for its key.
     const proof = await proofOf(p.seed, json, 'lessons/seller')
     assert.equal(proof.path, `${VERIFICATION_PATH}/${published.face.key}`)
-    assert.deepEqual(await proof.check(), { key: published.face.key, name: VERIFIER_NAME })
+    assert.deepEqual(await proof.check(), { key: published.face.key, name: VERIFIER_NAME, profileId: proof.profileId })
     assert.equal(await proof.check(published.id.key), null, 'a face signature is no ID signature')
     assert.equal(await proof.check(published.strong.key), null, 'nor a strong one')
     assert.deepEqual(h.logs, [], 'nothing is logged')
@@ -414,7 +414,7 @@ test('an ID signature, the photo way: signed by the ID key, its facts the list o
 
     const label = 'lessons/buyer'
     const proof = await proofOf(p.seed, json, label)
-    assert.deepEqual(await proof.check(), { key: published.id.key, name: VERIFIER_NAME })
+    assert.deepEqual(await proof.check(), { key: published.id.key, name: VERIFIER_NAME, profileId: proof.profileId })
     assert.equal(await proof.check(published.face.key), null, 'an ID signature is no face signature')
 
     // An ID check is a face check and a document: the number held no face signature, so the same
@@ -424,13 +424,14 @@ test('an ID signature, the photo way: signed by the ID key, its facts the list o
     assert.deepEqual([faceJson.key, faceJson.number], [published.face.key, p.number.toString()])
     assert.ok(checkSignature(faceJson))
     assert.deepEqual(faceJson.factList, list.slice(0, 2), 'the model and the embedding, as the ID signature has them')
-    assert.deepEqual(await (await proofOf(p.seed, faceJson, label)).check(), { key: published.face.key, name: VERIFIER_NAME }, 'both')
+    const both = await proofOf(p.seed, faceJson, label)
+    assert.deepEqual(await both.check(), { key: published.face.key, name: VERIFIER_NAME, profileId: both.profileId }, 'both')
     assert.deepEqual((await signatureBack(h, p.number)).body.face, own(faceJson), 'the one POST /signature gives')
 
     // What the list is for: the standard's facts proof shows two of its facts, and nothing else, to one reader.
     const reader = 'a reader’s folder id'
     const body = await factsProof({ seed: p.seed, signature: json, label, show: [{ name: 'last_name', value: 'LoveLace' }, { name: 'confirmed_by', value: 'photo' }], time: Date.now(), to: reader, artifacts: setupOf('facts') })
-    const shown = await checkFactsProof({ body, proofNumber: await proofNumber(p.seed, label), label, to: reader, oldest: Date.now() - 60_000 })
+    const shown = await checkFactsProof({ body, folder: folderIdOf((await mainKey(p.seed, label)).publicKey), label, to: reader, oldest: Date.now() - 60_000 })
     assert.ok(shown && 'key' in shown)
     assert.equal(shown.key, published.id.key)
 
@@ -477,7 +478,7 @@ test('a strong signature, the strong way: signed by the strong key, its facts th
     assert.deepEqual(faceJson.factList, strong.factList.slice(0, 2))
     assert.equal(faceJson.key, published.face.key)
     const proof = await proofOf(p.seed, strong, 'lessons/tutor')
-    assert.deepEqual(await proof.check(), { key: published.strong.key, name: VERIFIER_NAME })
+    assert.deepEqual(await proof.check(), { key: published.strong.key, name: VERIFIER_NAME, profileId: proof.profileId })
     assert.equal(await proof.check(published.id.key), null, 'a strong signature is no ID signature: each key, its own proof')
     assert.equal(h.payments.state(h.paidFor.get(sessionId)!), 'taken', 'a new strong signature takes the hold')
     assert.deepEqual((await signatureBack(h, p.number)).body, { face: own(faceJson), id: [own(id)], strong: [own(strong)], faceTriesLeft: FACE_TRIES, deletion: null })

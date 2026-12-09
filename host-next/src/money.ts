@@ -4,8 +4,8 @@
 //
 //   GET  /.well-known/private-token-issuer-directory  its piece key, what a piece is worth, its packs
 //   POST /credits/redeem   { folder, salt, ticket }    a gift: a sponsor's ticket, into the folder
-//                          { card }                   a card payment, once paid, into its folder
-//   POST /credits/card     { folder, credits, returnUrl }  Stripe's page for a pack, into the folder
+//                          { payment }                a payment, once paid, into its folder
+//   POST /credits/payment  { folder, credits, returnUrl }  Stripe's page for a pack, into the folder
 //   POST /credits/buy      { folder, key, request, signature }  pieces, paid from the folder's balance
 //   POST /credits/spend    { folder | conversation, pieces }    pieces into a balance
 //   POST /credits/balance  { folder, key, time, signature } or { conversation }   a balance
@@ -13,8 +13,8 @@
 // What a write costs is its size at a rate (choices.ts), in millionths of a credit, rounded up, with
 // no minimum, taken inside the transaction that stores it (host.ts): both commit, or neither. An
 // entry pays from its folder's balance; a profile entry only for the bytes above the largest one its
-// folder has paid for here, so updating and leaving and starting again cost nothing more; a delete
-// over a live entry nothing. A file pays once, at its upload, from the first that can pay of the
+// folder has paid for here, and one that leaves only above that plus `leavingRoom`, so updating,
+// leaving and starting again cost nothing more; a delete over a live entry nothing. A file pays once, at its upload, from the first that can pay of the
 // folders whose current entries name it, newest first, then the conversations whose items do. An
 // item pays from its conversation's balance. A knock pays with one piece, given beside it in the
 // request's forest-payment header, so it names no balance. Reads, flags, lists and removes are free.
@@ -27,7 +27,8 @@
 import { createPublicKey, verify } from 'node:crypto'
 import { join } from 'node:path'
 import { check } from '@foundationforest/keys'
-import { PROFILE_PATH, REQUEST_WINDOW_MS, isDelete, keysOf, readEntry } from '@foundationforest/hosts'
+import { PROFILE_PATH, hostsOf, isDelete, keysOf, readEntry } from '@foundationforest/hosts'
+import { REQUEST_WINDOW_MS } from '@foundationforest/conversations'
 import { base58, base64urlnopad as b64u } from '@scure/base'
 import { DIRECTORY_PATH, MILLION, PATHS, PIECE_TYPE, balanceMessage, buyMessage, creditsText, giftReference, referenceOf, ticketMessage } from '../client/client.ts'
 import type { Choices, Hooks, Take } from './choices.ts'
@@ -42,13 +43,13 @@ export type MoneyCode = (typeof MONEY_CODES)[number]
 /** What one credit buys here, as the directory says it. */
 export const UNIT = 'writes at this host'
 
-/** The money's routes: each one's method, and the most bytes its body may hold. A buy holds up to `maxBuy` requests of about 260 bytes and a full signature, a spend up to `maxSpend` pieces, all in base64url. */
+/** The money's routes: each one's method, and the most bytes its body may hold. A buy holds up to `maxBuy` requests of about 260 bytes and a signature, a spend up to `maxSpend` pieces, all in base64url. */
 export const MONEY_ROUTES: { [path: string]: { method: 'GET' | 'POST'; limit: (c: Choices) => number } } = {
   [DIRECTORY_PATH]: { method: 'GET', limit: () => 0 },
   [PATHS.buy]: { method: 'POST', limit: (c) => 8 * 1024 + c.maxBuy * 400 },
   [PATHS.spend]: { method: 'POST', limit: (c) => 1024 + c.maxSpend * 500 },
   [PATHS.balance]: { method: 'POST', limit: (c) => c.maxAsk },
-  [PATHS.card]: { method: 'POST', limit: (c) => c.maxAsk },
+  [PATHS.payment]: { method: 'POST', limit: (c) => c.maxAsk },
   [PATHS.redeem]: { method: 'POST', limit: (c) => c.maxAsk },
 }
 
@@ -56,8 +57,8 @@ export const MONEY_ROUTES: { [path: string]: { method: 'GET' | 'POST'; limit: (c
 export type MoneyOptions = {
   /** The sponsors whose tickets it takes, by their Ed25519 public key, 32 bytes in base58. */
   sponsors?: string[]
-  /** Card packs: Stripe, each pack's credits and the Price it sells at, and the origins a `returnUrl` may be on. No cards without it. */
-  cards?: { stripe: Packs; packs: { [credits: number]: string }; appOrigins: string[] }
+  /** Packs, paid at Stripe: Stripe, each pack's credits and the Price it sells at, and the origins a `returnUrl` may be on. No packs without it. */
+  payments?: { stripe: Packs; packs: { [credits: number]: string }; appOrigins: string[] }
 }
 
 /** What a route answers: a status, a body (JSON, or bytes with their type), and a failure for host.ts to log. */
@@ -147,7 +148,7 @@ export class Money {
     const options = (this.options = made.options)
     for (const s of options.sponsors ?? []) if (!is32(s)) throw new Error('a sponsor is an Ed25519 public key, 32 bytes in base58')
     this.sponsors = new Set(options.sponsors)
-    for (const credits of Object.keys(options.cards?.packs ?? {})) this.prices.set(Number(credits), null)
+    for (const credits of Object.keys(options.payments?.packs ?? {})) this.prices.set(Number(credits), null)
     this.hooks = { entry: (ask) => this.entry(ask.entry, ask.size), file: (ask) => this.file(ask.size, ask.folders, ask.conversations), item: (ask) => this.item(ask.item.fields.address, ask.size), knock: (ask, payment) => this.knock(ask.i, payment) }
   }
 
@@ -169,7 +170,7 @@ export class Money {
     for (const [credits, price] of this.prices) {
       if (price) continue
       try {
-        this.prices.set(credits, await this.options.cards!.stripe.price(this.options.cards!.packs[credits]!))
+        this.prices.set(credits, await this.options.payments!.stripe.price(this.options.payments!.packs[credits]!))
       } catch {
         // Asked again in a minute: until then its price is null in the directory.
       }
@@ -209,11 +210,14 @@ export class Money {
   private entry(e: Parameters<Hooks['entry']>[0]['entry'], size: number): Take {
     const folder = e.fields.folder
     if (e.fields.path === PROFILE_PATH) {
-      // Only the bytes above the largest profile entry its folder has paid for here.
+      // Only the bytes above the largest profile entry its folder has paid for here. One that leaves,
+      // naming this host no longer, also gets what a full list of hosts can add. The mark rises only
+      // by bytes paid, so leaving and coming back never raise it free.
       const mark = this.store.profileMark(folder)
-      const price = priceOf(Math.max(0, size - mark), this.choices.dataPerKB)
+      const room = hostsOf(e.fields.body).includes(this.origin()) ? 0 : this.choices.leavingRoom
+      const price = priceOf(Math.max(0, size - room - mark), this.choices.dataPerKB)
       if (!this.store.take({ folder }, price)) return this.short(price, "its folder's balance")
-      if (size > mark) this.store.markProfile(folder, size)
+      if (size - room > mark) this.store.markProfile(folder, size - room)
       return TAKE
     }
     // A delete over a live entry costs nothing; over nothing, or over a delete, it is paid.
@@ -263,8 +267,8 @@ export class Money {
           return this.spend(body)
         case PATHS.balance:
           return this.balance(body)
-        case PATHS.card:
-          return await this.card(body)
+        case PATHS.payment:
+          return await this.payment(body)
         case PATHS.redeem:
           return await this.redeem(body)
       }
@@ -275,10 +279,14 @@ export class Money {
     return refuse('bad_request', 404)
   }
 
-  /** The signing key of a key the folder's profile entry here lists with `write` and no end, or null. */
+  /**
+   * The signing key of a key the folder's profile entry here lists with `write` and no end, the entry
+   * naming this host, or null. A folder this host does not hold reads no balance and buys nothing:
+   * what is left in its balance waits until it comes back.
+   */
   private writeKey(folder: string, key: unknown): Uint8Array | null {
     const held = this.store.profile(folder)
-    if (!held || isDelete(held.entry)) return null
+    if (!held || !hostsOf(held.entry.fields.body).includes(this.origin())) return null
     const listed = keysOf(held.entry.fields.body).find((k) => k.id === key && k.rights.includes('write') && k.end === undefined)
     return listed ? bytesOf(listed.signing) : null
   }
@@ -308,10 +316,13 @@ export class Money {
     if (count > this.choices.maxBuy) return refuse('too_many', 400, `at most ${this.choices.maxBuy} pieces a buy`)
     const reference = await referenceOf(request!)
     if (!this.signedBy(b.folder, b.key, buyMessage(this.origin(), b.folder, reference, count), b.signature)) {
-      return refuse('not_signed', 403, "signed by a key the folder's profile entry here lists with write and no end")
+      return refuse('not_signed', 403, "signed by a key the folder's profile entry here, naming this host, lists with write and no end")
     }
+    // Signed first, so it pays only for the slots filled: a request for another key or type, or one
+    // the key cannot sign, gets an empty slot and costs nothing. The answer stays here unless paid.
     // A buy is paid once: sent again, the same answer, and nothing more is taken.
-    const price = count * this.choices.piece
+    const { response, filled } = answer(request!, this.key!)
+    const price = filled * this.choices.piece
     try {
       this.store.tx(() => {
         if (this.store.paid(reference) && !this.store.take({ folder: b.folder as string }, price)) throw new Short()
@@ -320,7 +331,7 @@ export class Money {
       if (err instanceof Short) return refuse('not_paid', 402, `costs ${credits(price)}, more than the folder's balance here holds`)
       throw err
     }
-    return { status: 200, body: answer(request!, this.key!), type: 'application/private-token-generic-batch-response' }
+    return { status: 200, body: response, type: 'application/private-token-generic-batch-response' }
   }
 
   private spend(body: Uint8Array): MoneyAnswer {
@@ -347,34 +358,34 @@ export class Money {
     if (!b || !is32(b.folder) || !Number.isSafeInteger(b.time) || (b.time as number) < 0) return refuse('bad_request', 400, 'a balance read is { folder, key, time, signature } or { conversation }')
     if (Math.abs((b.time as number) - this.now()) > REQUEST_WINDOW_MS) return refuse('not_signed', 403, 'dated more than ten minutes from this host’s clock')
     if (!this.signedBy(b.folder, b.key, balanceMessage(this.origin(), b.folder, b.time as number), b.signature)) {
-      return refuse('not_signed', 403, "signed by a key the folder's profile entry here lists with write and no end")
+      return refuse('not_signed', 403, "signed by a key the folder's profile entry here, naming this host, lists with write and no end")
     }
     return ok({ balance: this.store.balance({ folder: b.folder }) })
   }
 
-  private async card(body: Uint8Array): Promise<MoneyAnswer> {
-    const cards = this.options.cards
-    if (!cards) return refuse('not_for_sale', 503, 'this host sells no packs by card')
+  private async payment(body: Uint8Array): Promise<MoneyAnswer> {
+    const payments = this.options.payments
+    if (!payments) return refuse('not_for_sale', 503, 'this host sells no packs')
     const b = fields(body, 'folder', 'credits', 'returnUrl')
-    const price = typeof b?.credits === 'number' ? cards.packs[b.credits] : undefined
-    if (!b || !is32(b.folder) || !price) return refuse('bad_request', 400, `a card payment is { folder, credits, returnUrl }, credits one of the packs: ${Object.keys(cards.packs).join(', ')}`)
+    const price = typeof b?.credits === 'number' ? payments.packs[b.credits] : undefined
+    if (!b || !is32(b.folder) || !price) return refuse('bad_request', 400, `a payment is { folder, credits, returnUrl }, credits one of the packs: ${Object.keys(payments.packs).join(', ')}`)
     let returnUrl: string | null = null
     try {
       const url = new URL(b.returnUrl as string)
-      if (cards.appOrigins.includes(url.origin)) returnUrl = url.href
+      if (payments.appOrigins.includes(url.origin)) returnUrl = url.href
     } catch {
       // Refused below.
     }
     if (!returnUrl) return refuse('bad_return_url', 400, "returnUrl is a page on an app's origin this host lists")
-    return ok(await cards.stripe.checkout(price, returnUrl, { folder: b.folder, credits: b.credits as number }))
+    return ok(await payments.stripe.checkout(price, returnUrl, { folder: b.folder, credits: b.credits as number }))
   }
 
   private async redeem(body: Uint8Array): Promise<MoneyAnswer> {
-    const card = fields(body, 'card')
-    if (card) return this.redeemCard(card.card)
+    const paid = fields(body, 'payment')
+    if (paid) return this.redeemPayment(paid.payment)
     const b = fields(body, 'folder', 'salt', 'ticket')
     const ticket = b && readTicket(b.ticket)
-    if (!b || !is32(b.folder) || !is32(b.salt) || !ticket) return refuse('bad_request', 400, 'a redeem is { folder, salt, ticket } or { card }')
+    if (!b || !is32(b.folder) || !is32(b.salt) || !ticket) return refuse('bad_request', 400, 'a redeem is { folder, salt, ticket } or { payment }')
     const reference = await giftReference(b.folder, b.salt)
     const key = createPublicKey({ key: Buffer.concat([ED25519_SPKI, base58.decode(ticket.sponsor)]), format: 'der', type: 'spki' })
     if (!this.sponsors.has(ticket.sponsor) || !verify(null, ticketMessage(this.origin(), reference, ticket.credits), key, ticket.signature)) {
@@ -391,20 +402,20 @@ export class Money {
     return taken ? ok({ added }) : refuse('used', 409, 'this gift was redeemed before')
   }
 
-  private async redeemCard(payment: unknown): Promise<MoneyAnswer> {
-    const cards = this.options.cards
-    if (!cards) return refuse('not_for_sale', 503, 'this host sells no packs by card')
-    if (typeof payment !== 'string' || !PAYMENT.test(payment)) return refuse('bad_request', 400, 'card is a card payment’s id, cs_…')
-    const paid = await cards.stripe.paid(payment)
-    if (!paid) return refuse('unknown', 404, 'no card payment this host made')
+  private async redeemPayment(payment: unknown): Promise<MoneyAnswer> {
+    const payments = this.options.payments
+    if (!payments) return refuse('not_for_sale', 503, 'this host sells no packs')
+    if (typeof payment !== 'string' || !PAYMENT.test(payment)) return refuse('bad_request', 400, 'payment is a payment’s id, cs_…')
+    const paid = await payments.stripe.paid(payment)
+    if (!paid) return refuse('unknown', 404, 'no payment this host made')
     if (!paid.paid) return paid.expired ? refuse('expired', 410, 'its page expired unpaid') : refuse('not_paid', 402, 'not paid yet')
-    if (!is32(paid.folder)) return refuse('unknown', 404, 'no card payment this host made')
+    if (!is32(paid.folder)) return refuse('unknown', 404, 'no payment this host made')
     const added = paid.credits * MILLION
     const taken = this.store.tx(() => {
       if (!this.store.use(payment)) return false
       this.store.add({ folder: paid.folder }, added)
       return true
     })
-    return taken ? ok({ added }) : refuse('used', 409, 'this card payment was redeemed before')
+    return taken ? ok({ added }) : refuse('used', 409, 'this payment was redeemed before')
   }
 }

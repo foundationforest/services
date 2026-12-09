@@ -3,15 +3,18 @@
 //   entries    every entry that counts, one a path in each folder, as it came on the wire, numbered
 //              in the order taken (`seq`, the cursor: AUTOINCREMENT, so a number is never used twice)
 //   items      every item, numbered in its conversation 1, 2, 3, with the host's time, as it came
-//   names      each file a held entry or item names: its hash, type and size, and which one names it
+//   names      each file a current entry of a folder it holds, or an item, names: its hash, type and
+//              size, and which one names it
 //   files      the bytes held, by hash, with the type they came in with; the bytes are on the disk
 //              or in the bucket (files.ts)
 //   pending    bytes being written, so a stop halfway deletes them at the next start
 //   doomed     bytes no entry or item names any more, until they are deleted from the disk or bucket
 //   knocks     each knock held for a folder, its place in the folder's list (`seq`, moved by a flag),
 //              when it came, when its flag last rose
-//   closed     each knock id removed for a folder: no knock or flag with it is taken again
-//   counters   the knocks' own sequence
+//   closed     each knock id removed for a folder: no knock or flag with it is taken again. An id of
+//              a knock it held stays for good; of ids it never held, the latest `maxClosed`
+//              (choices.ts) a folder, by the order they were removed in (`seq`)
+//   counters   the knocks' own sequence, and the closed ids'
 //
 // and its money (money.ts), with no time in any of it, and each table keyed by what it lists
 // (WITHOUT ROWID), so no row number counts them in as they arrive:
@@ -21,7 +24,7 @@
 //   conversation_balances  each conversation's balance, by address
 //   spent                  each piece spent, by its id
 //   buys                   each buy paid for, by its reference, so a buy is paid once
-//   used                   each gift's reference and each card payment redeemed, so each is redeemed
+//   used                   each gift's reference and each payment redeemed, so each is redeemed
 //                          once: nothing beside it, so nothing ties a gift to the folder it credited
 //   bill                   how many credits each sponsor's tickets gave
 //
@@ -31,10 +34,11 @@
 //                          push service's endpoint alone
 //
 // It keeps only what counts. Taking an entry drops, in the same transaction, what the standard says
-// no longer counts (hosts/README.md, Taking an entry in, and Which entry counts): the entry it
-// replaces; on a delete at `profile`, every other entry of the folder and its knocks; on a profile
-// entry, every entry dated before its `start`, by a key it no longer lists with `write`, or by an
-// ended key dated after its end. The standard's viewFolder says the same, but checks every
+// no longer counts (hosts/README.md, The profile entry, Taking an entry in, and Which entry counts):
+// the entry it replaces; on a profile entry that no longer names this host, or a delete at
+// `profile`, every other entry of the folder and its knocks, so the folder keeps that profile entry
+// alone and it names no file; on a profile entry, every entry dated before its `start`, by a key it
+// no longer lists with `write`, or by an ended key dated after its end. The standard's viewFolder says the same, but checks every
 // signature again each time it sees an entry it did not make itself, about 7 ms each; every entry
 // here was checked as it came in, so these few statements apply its rules to what is held instead
 // (test/keep.test.ts holds them to the standard's own test host). A file no held entry or item names
@@ -47,11 +51,12 @@
 // the disk or bucket before `files` names them, and `files` forgets them before they are deleted.
 
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite'
-import { type Entry, type Item, type Knock, PROFILE_PATH, isDelete, keysOf, readEntry, startOf } from '@foundationforest/hosts'
+import type { Item, Knock } from '@foundationforest/conversations'
+import { type Entry, PROFILE_PATH, keysOf, readEntry, startOf } from '@foundationforest/hosts'
 
 /** Marks the file as this host's: a file in any other layout, today's host's among them, is refused. */
 const APPLICATION_ID = 0x466f7265
-const VERSION = 3
+const VERSION = 4
 
 const LAYOUT = `
   CREATE TABLE entries (
@@ -101,9 +106,11 @@ const LAYOUT = `
     PRIMARY KEY (folder, knock)
   ) WITHOUT ROWID;
   CREATE INDEX knocks_by_seq ON knocks (folder, seq);
-  CREATE TABLE closed (folder TEXT NOT NULL, knock TEXT NOT NULL, PRIMARY KEY (folder, knock)) WITHOUT ROWID;
+  -- seq: NULL for the id of a knock it held, kept for good; else the order it was removed in.
+  CREATE TABLE closed (folder TEXT NOT NULL, knock TEXT NOT NULL, seq INTEGER, PRIMARY KEY (folder, knock)) WITHOUT ROWID;
+  CREATE INDEX closed_by_seq ON closed (folder, seq);
   CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
-  INSERT INTO counters VALUES ('knocks', 0);
+  INSERT INTO counters VALUES ('knocks', 0), ('closed', 0);
   CREATE TABLE folder_balances (folder TEXT PRIMARY KEY, millionths INTEGER NOT NULL, profile INTEGER NOT NULL) WITHOUT ROWID;
   CREATE TABLE conversation_balances (address TEXT PRIMARY KEY, millionths INTEGER NOT NULL) WITHOUT ROWID;
   CREATE TABLE spent (id TEXT PRIMARY KEY) WITHOUT ROWID;
@@ -140,7 +147,12 @@ export class Store {
     const id = (this.db.prepare('PRAGMA application_id').get() as Got).application_id
     const version = (this.db.prepare('PRAGMA user_version').get() as Got).user_version
     if (id === 0 && version === 0 && !this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table'").get()) this.db.exec(`BEGIN; ${LAYOUT} COMMIT;`)
-    else if (id !== APPLICATION_ID || version !== VERSION) {
+    else if (id === APPLICATION_ID && typeof version === 'number' && version < VERSION) {
+      // An older layout of this host's: nothing here reads it, and nothing turns it into this one.
+      // Whoever runs the copy starts it empty by hand (README.md, The database).
+      this.db.close()
+      throw new Error(`${file} is this host's database in an older layout (version ${version}), which this version does not read: refused and left as it is. To start empty, move it away, or delete it, with the files it names (DATA_DIR/files, or the bucket's) and the piece key (DATA_DIR/credits/key.der), whose spent pieces it lists.`)
+    } else if (id !== APPLICATION_ID || version !== VERSION) {
       this.db.close()
       throw new Error(`${file} is not this host's database: another layout, refused and left as it is`)
     }
@@ -197,17 +209,20 @@ export class Store {
 
   /**
    * Store an entry the host takes, in place of what it replaces, then drop what no longer counts.
-   * Inside the caller's transaction.
+   * `held`: whether the host holds the folder once it is taken, false only for a profile entry that
+   * does not name this host or is a delete. Then the folder keeps that profile entry and nothing
+   * else: its other entries and its knocks go, and it names no file, its own included. Inside the
+   * caller's transaction.
    */
-  takeEntry(e: Entry): void {
+  takeEntry(e: Entry, held: boolean): void {
     const { folder, path, time, key } = e.fields
-    if (path === PROFILE_PATH && isDelete(e)) {
+    if (!held) {
       this.q('DELETE FROM entries WHERE folder = ?').run(folder)
       this.q('DELETE FROM knocks WHERE folder = ?').run(folder)
     } else this.q('DELETE FROM entries WHERE folder = ? AND path = ?').run(folder, path)
     const seq = Number(this.q('INSERT INTO entries (id, folder, path, time, key, bytes) VALUES (?, ?, ?, ?, ?, ?)').run(e.id, folder, path, time, key ?? null, e.bytes).lastInsertRowid)
-    for (const f of e.fields.files ?? []) this.q('INSERT INTO names (sha256, type, size, entry) VALUES (?, ?, ?, ?)').run(f.sha256, f.type, f.size, seq)
-    if (path === PROFILE_PATH && !isDelete(e)) {
+    if (held) for (const f of e.fields.files ?? []) this.q('INSERT INTO names (sha256, type, size, entry) VALUES (?, ?, ?, ?)').run(f.sha256, f.type, f.size, seq)
+    if (held && path === PROFILE_PATH) {
       const body = e.fields.body
       // Which entry counts, steps 3 and 7, for what the folder holds: by a key listed with `write`,
       // dated at or before its end if it ended, and not before `start`.
@@ -300,11 +315,20 @@ export class Store {
     }
   }
 
-  /** Drop a folder's knock, held or not, and close its id here for good. */
-  removeKnock(folder: string, knock: string): void {
+  /**
+   * Drop a folder's knock, held or not, and close its id here: for good, the id of a knock it held;
+   * among the latest `keep` a folder, one it never held, the oldest of those forgotten past them.
+   */
+  removeKnock(folder: string, knock: string, keep: number): void {
     this.tx(() => {
-      this.q('DELETE FROM knocks WHERE folder = ? AND knock = ?').run(folder, knock)
-      this.q('INSERT OR IGNORE INTO closed (folder, knock) VALUES (?, ?)').run(folder, knock)
+      if (this.q('DELETE FROM knocks WHERE folder = ? AND knock = ?').run(folder, knock).changes === 1) {
+        this.q('INSERT INTO closed (folder, knock, seq) VALUES (?, ?, NULL) ON CONFLICT (folder, knock) DO UPDATE SET seq = NULL').run(folder, knock)
+        return
+      }
+      const seq = (this.q("UPDATE counters SET value = value + 1 WHERE name = 'closed' RETURNING value").get() as Got).value as number
+      // Removed again, it counts as removed now; an id closed for good stays so.
+      this.q('INSERT INTO closed (folder, knock, seq) VALUES (?, ?, ?) ON CONFLICT (folder, knock) DO UPDATE SET seq = excluded.seq WHERE closed.seq IS NOT NULL').run(folder, knock, seq)
+      this.q('DELETE FROM closed WHERE folder = ? AND seq <= (SELECT seq FROM closed WHERE folder = ? AND seq IS NOT NULL ORDER BY seq DESC LIMIT 1 OFFSET ?)').run(folder, folder, keep)
     })
   }
 
@@ -316,10 +340,10 @@ export class Store {
     return (this.q('SELECT DISTINCT type, size FROM names WHERE sha256 = ?').all(sha256) as Got[]).map((r) => ({ type: r.type as string, size: r.size as number }))
   }
 
-  /** The folders whose current entries name a hash, and the conversations whose items do, each newest first: the one that named it last, likely the one uploading it. */
-  namedBy(sha256: string): { folders: string[]; conversations: string[] } {
-    const folders = this.q('SELECT e.folder AS folder FROM names AS n JOIN entries AS e ON n.entry = e.seq WHERE n.sha256 = ? GROUP BY e.folder ORDER BY max(e.seq) DESC').all(sha256) as Got[]
-    const conversations = this.q('SELECT i.address AS address FROM names AS n JOIN items AS i ON n.item = i.id WHERE n.sha256 = ? GROUP BY i.address ORDER BY max(i.id) DESC').all(sha256) as Got[]
+  /** The folders whose current entries name these bytes, by hash, type and size, and the conversations whose items do, each newest first: the one that named it last, likely the one uploading it. */
+  namedBy(sha256: string, type: string, size: number): { folders: string[]; conversations: string[] } {
+    const folders = this.q('SELECT e.folder AS folder FROM names AS n JOIN entries AS e ON n.entry = e.seq WHERE n.sha256 = ? AND n.type = ? AND n.size = ? GROUP BY e.folder ORDER BY max(e.seq) DESC').all(sha256, type, size) as Got[]
+    const conversations = this.q('SELECT i.address AS address FROM names AS n JOIN items AS i ON n.item = i.id WHERE n.sha256 = ? AND n.type = ? AND n.size = ? GROUP BY i.address ORDER BY max(i.id) DESC').all(sha256, type, size) as Got[]
     return { folders: folders.map((r) => r.folder as string), conversations: conversations.map((r) => r.address as string) }
   }
 
@@ -415,7 +439,7 @@ export class Store {
     return this.q('INSERT OR IGNORE INTO buys (reference) VALUES (?)').run(reference).changes === 1
   }
 
-  /** A gift's reference or a card payment, redeemed: false if it was before. Inside the caller's transaction. */
+  /** A gift's reference or a payment, redeemed: false if it was before. Inside the caller's transaction. */
   use(reference: string): boolean {
     return this.q('INSERT OR IGNORE INTO used (reference) VALUES (?)').run(reference).changes === 1
   }

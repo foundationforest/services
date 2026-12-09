@@ -8,7 +8,7 @@
 //   POST /push   { folder, key, time, subscription, signature }   registers a subscription;
 //                the same with no `subscription` removes it
 //
-// A request is signed, a full signature, by a key the folder's profile entry here lists with
+// A request is signed by a key the folder's profile entry here lists with
 // `read-conversations` and no end, the entry naming this host, over the host, the folder, the time
 // and the endpoint (../client/client.ts, pushMessage), within ten minutes of the host's clock. One
 // subscription a folder and key: registering again replaces it. Of a subscription the host keeps
@@ -27,7 +27,8 @@
 import { type KeyObject, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
 import { join } from 'node:path'
 import { check } from '@foundationforest/keys'
-import { type Entry, REQUEST_WINDOW_MS, hostsOf, isDelete, keysOf } from '@foundationforest/hosts'
+import { type Entry, hostsOf, isDelete, keysOf } from '@foundationforest/hosts'
+import { REQUEST_WINDOW_MS } from '@foundationforest/conversations'
 import { base64urlnopad as b64u } from '@scure/base'
 import { pushMessage } from '../client/client.ts'
 import type { Choices } from './choices.ts'

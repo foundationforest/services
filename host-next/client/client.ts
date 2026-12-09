@@ -5,7 +5,7 @@
 //
 // A credit is a cent. A balance is the credits a host keeps for a folder, by its folder id, or for a
 // conversation, by its address, in millionths of a credit, and pays that folder's or conversation's
-// writes by their size. Credits come in as a gift (a sponsor's ticket) or a pack (a card payment),
+// writes by their size. Credits come in as a gift (a sponsor's ticket) or a pack (a payment),
 // each into the folder the app names, and never come out. A piece is worth 1/20 of a credit: a
 // Privacy Pass token of type 2 (RFC 9578), an RSA signature the host made blind over a nonce only the
 // app knows. A folder buys pieces from its balance, signed by one of its keys; a piece spent later,
@@ -15,9 +15,9 @@
 //
 // What an app keeps, for each host: a small stock of pieces, refilled at a random time once it runs
 // low (STOCK, `refillDelay`), never right before a spend, so a buy and the spend after it are not
-// side by side in time; a buy waiting for its answer (`Pending`); and each card payment not yet
+// side by side in time; a buy waiting for its answer (`Pending`); and each payment not yet
 // redeemed, kept before Stripe's page opens (`checkout`), redeemed when the app starts
-// (`redeemCards`), so closing the page after paying loses nothing.
+// (`redeemPayments`), so closing the page after paying loses nothing.
 //
 // It also registers a folder's push subscription at a host, this host's own (`registerPush`; see
 // ../README.md, Pushes). A host that answers busy is waited on, a short while at most, and sent the
@@ -25,7 +25,8 @@
 
 import { AuthenticatorInput, Token, TokenChallenge, genericBatched, publicVerif } from '@cloudflare/privacypass-ts'
 import { sign } from '@foundationforest/keys'
-import { type Knock, MAX_BUSY_WAIT_MS, type Payment, type Result, type Writer, splitUnits } from '@foundationforest/hosts'
+import { MAX_BUSY_WAIT_MS, type Payment, type Result, type Writer, splitUnits } from '@foundationforest/hosts'
+import { type Knock } from '@foundationforest/conversations'
 import { base58, base64urlnopad } from '@scure/base'
 
 const { BLIND_RSA, BlindRSAMode, TokenRequest, convertRSASSAPSSToEnc } = publicVerif
@@ -37,7 +38,7 @@ export const DIRECTORY_PATH = '/.well-known/private-token-issuer-directory'
 /** The header a knock's piece goes in: the standard's payment header. */
 export const PAYMENT_HEADER = 'forest-payment'
 /** The credit routes, each a POST of JSON. */
-export const PATHS = { buy: '/credits/buy', spend: '/credits/spend', balance: '/credits/balance', card: '/credits/card', redeem: '/credits/redeem' } as const
+export const PATHS = { buy: '/credits/buy', spend: '/credits/spend', balance: '/credits/balance', payment: '/credits/payment', redeem: '/credits/redeem' } as const
 /** A balance and a price are in millionths of a credit, so the fractions of a cent a write costs add up. */
 export const MILLION = 1_000_000
 /** A piece's size: type, nonce, challenge digest, key id, and the 256-byte signature. */
@@ -62,7 +63,7 @@ const utf8 = (text: string) => new TextEncoder().encode(text)
  */
 const own = (bytes: Uint8Array): Uint8Array => new Uint8Array(bytes)
 
-/** A pack of credits a card pays for: how many, and its price in the currency's smallest unit, or null while the host does not know it. */
+/** A pack of credits a payment buys: how many, and its price in the currency's smallest unit, or null while the host does not know it. */
 export type Pack = { credits: number; price: { amount: number; currency: string } | null }
 
 /** A host that sells pieces, as its directory describes it. */
@@ -75,7 +76,7 @@ export type Service = {
   unit: string
   /** What a piece is worth, in millionths of a credit. */
   piece: number
-  /** The packs a card pays for: none when it sells none. */
+  /** The packs a payment buys: none when it sells none. */
   packs: Pack[]
 }
 
@@ -418,29 +419,29 @@ export async function redeemGift(origin: string, folder: string, salt: string, t
 }
 
 /**
- * A card payment for a pack of `credits` into `folder`'s balance at the host at `origin`: Stripe's
+ * A payment for a pack of `credits` into `folder`'s balance at the host at `origin`: Stripe's
  * page to open, once the payment's id is kept. `keep` is the app keeping it, and it is called before
  * this answers, so the page is never opened for a payment the app does not hold.
  */
 export async function checkout(origin: string, folder: string, credits: number, returnUrl: string, keep: (payment: string) => void | Promise<void>, fetchWith: typeof fetch = fetch): Promise<string> {
-  const { payment, url } = await answered<{ payment: string; url: string }>(origin, await postJson(fetchWith, `${origin}${PATHS.card}`, { folder, credits, returnUrl }), 'opened no card payment')
+  const { payment, url } = await answered<{ payment: string; url: string }>(origin, await postJson(fetchWith, `${origin}${PATHS.payment}`, { folder, credits, returnUrl }), 'opened no payment')
   await keep(payment)
   return url
 }
 
 /**
- * The card payments an app holds, redeemed at the host at `origin`: the millionths they added, and
+ * The payments an app holds, redeemed at the host at `origin`: the millionths they added, and
  * those still to keep, not yet paid. One redeemed before, or whose page expired unpaid, is dropped.
  */
-export async function redeemCards(origin: string, payments: string[], fetchWith: typeof fetch = fetch): Promise<{ added: number; left: string[] }> {
+export async function redeemPayments(origin: string, payments: string[], fetchWith: typeof fetch = fetch): Promise<{ added: number; left: string[] }> {
   let added = 0
   const left: string[] = []
-  for (const card of payments) {
+  for (const payment of payments) {
     try {
-      added += (await answered<{ added: number }>(origin, await postJson(fetchWith, `${origin}${PATHS.redeem}`, { card }), 'redeemed no card payment')).added
+      added += (await answered<{ added: number }>(origin, await postJson(fetchWith, `${origin}${PATHS.redeem}`, { payment }), 'redeemed no payment')).added
     } catch (err) {
       if (err instanceof HostSaid && (err.code === 'used' || err.code === 'expired' || err.code === 'unknown')) continue
-      left.push(card)
+      left.push(payment)
     }
   }
   return { added, left }

@@ -72,22 +72,28 @@ function blindSign(key: PieceKey, blinded: Uint8Array): Uint8Array {
   return new Uint8Array(s)
 }
 
-/** The answer to a paid buy: a blind signature for each request under `key`, an empty slot for any other. Deterministic: the same buy gets the same answer. */
-export function answer(request: Uint8Array, key: PieceKey): Uint8Array {
+/**
+ * The answer to a buy: a blind signature for each request under `key`, an empty slot for any other,
+ * and how many slots it filled, which is what the buy pays for. Deterministic: the same buy gets the
+ * same answer. It stays in memory until the buy is paid: an answer whose charge fails is never sent.
+ */
+export function answer(request: Uint8Array, key: PieceKey): { response: Uint8Array; filled: number } {
   const id = key.id.at(-1)
   const responses: genericBatched.OptionalTokenResponse[] = []
+  let filled = 0
   for (const one of genericBatched.BatchedTokenRequest.deserialize(own(request))) {
     let response = null
     if (one.tokenType === PIECE_TYPE && one.truncatedTokenKeyId === id) {
       try {
         response = new publicVerif.TokenResponse(blindSign(key, (one.tokenRequest as InstanceType<typeof publicVerif.TokenRequest>).blindedMsg))
+        filled++
       } catch {
         // A blinded message the key cannot sign: an empty slot, as for any other request.
       }
     }
     responses.push(new genericBatched.OptionalTokenResponse(response))
   }
-  return new genericBatched.GenericBatchTokenResponse(responses).serialize()
+  return { response: new genericBatched.GenericBatchTokenResponse(responses).serialize(), filled }
 }
 
 /** What a piece is named by on the spent list: its nonce, lowercase hex. */

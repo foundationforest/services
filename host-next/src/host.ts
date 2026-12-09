@@ -1,10 +1,16 @@
-// The host: the eleven requests of the standard's host API (the standard's hosts/README.md, Hosts),
-// each checked in the order the standard gives and by its hosts library, and nothing more: an entry,
-// a knock, and a list or remove request by the library's own intake checks, the ones its test host
-// (@foundationforest/hosts/test-host) runs. Its own part is what it keeps (store.ts, files.ts) and
-// what it chooses (choices.ts): its sizes, before those checks, and its hooks, after them. The steps
-// follow the test host one for one, so a reader can hold the two side by side; where this host
-// differs, a comment says why.
+// The host: the requests of the standard's host API, hosts' five (the standard's hosts/README.md,
+// Hosts) and the six conversations add (conversations/README.md), each checked in the order the
+// standard gives and by its libraries, and nothing more: an entry by hosts' intake check, a knock and
+// a list or remove request by conversations', the ones their test hosts
+// (@foundationforest/conversations/test-host, built on hosts') run. Its own part is what it keeps
+// (store.ts, files.ts) and what it chooses (choices.ts): its sizes, before those checks, and its
+// hooks, after them. The steps follow the test hosts one for one, so a reader can hold them side by
+// side; where this host differs, a comment says why.
+//
+// It holds a folder while the folder's profile entry here names it. For one it does not hold, a
+// delete at `profile` or a profile entry that names other hosts, it keeps that profile entry and
+// nothing else: the folder's other entries, the files only they named, its knocks and its push
+// subscriptions go in the transaction that takes it. Its balance stays, and its closed knock ids.
 //
 // Every write of entries, items, knocks or flags is one transaction, synchronous from its first check
 // to its commit: a later entry in a request sees an earlier one's profile entry, and a hook that
@@ -29,25 +35,22 @@ import {
   type Entry,
   type Here,
   HostError,
-  type Item,
   PATH,
   PROFILE_PATH,
   type Result,
   blocks,
   canonical,
   checkEntryIn,
-  checkFlag,
-  checkKnockIn,
-  checkKnocksRequest,
+  hostsOf,
   isDelete,
   isMediaType,
   normalizeOrigin,
   readEntry,
-  readItem,
   refusal,
   splitEntries,
   splitUnits,
 } from '@foundationforest/hosts'
+import { type Item, type KnockHere, checkFlag, checkKnockIn, checkKnocksRequest, readItem } from '@foundationforest/conversations'
 import { CHOICES, type Choices, FREE, type Hooks } from './choices.ts'
 import { type Files, type FilesAt, filesAt } from './files.ts'
 import { PATHS, PUSH_PATH } from '../client/client.ts'
@@ -126,7 +129,7 @@ export class Host {
    * This host as the standard's intake checks ask it: its clock, its origin, and lookups into what it
    * holds. A request of entries gives its own `profile` lookup, the profile entries it has read.
    */
-  private here(now: number, profile = (folder: string) => this.store.profile(folder)?.entry): Here {
+  private here(now: number, profile = (folder: string) => this.store.profile(folder)?.entry): Here & KnockHere {
     return {
       now,
       origin: this.origin,
@@ -161,6 +164,11 @@ export class Host {
     return profiles.get(folder)
   }
 
+  /** Whether a profile entry names this host, so that with it here the host holds its folder: a delete names none. */
+  private names(profile: Entry): boolean {
+    return hostsOf(profile.fields.body).includes(this.origin)
+  }
+
   private acceptOne(bytes: Uint8Array, here: Here, profiles: Map<string, HeldProfile | undefined>, payment?: string): Answer {
     const size = bytes.length
     let e: Entry
@@ -171,28 +179,32 @@ export class Host {
     }
     const { folder, path } = e.fields
     const profile = this.heldProfile(profiles, folder)
-    // Step 4's MUST NOT: a profile entry for a folder held here, no larger than the one held, is
-    // never refused by this host's choice, its size included. Only such an entry gets past a size
+    // The standard's MUST NOT: a profile entry for a folder held here, no larger than the one held,
+    // is never refused by this host's choice, its size included. Only such an entry gets past a size
     // the host would refuse, and only such an entry is never put to the hook.
-    const owed = path === PROFILE_PATH && profile !== undefined && size <= profile.size
+    const owed = path === PROFILE_PATH && profile !== undefined && this.names(profile.entry) && size <= profile.size
     if (size > this.choices.maxEntry && !owed) return { id: e.id, ...this.tooLarge() }
     const checked = checkEntryIn(e, here)
     if (checked) return checked
     if (path === PROFILE_PATH) {
+      // Its own choices, for a folder it does not hold: its first profile entry only when it names
+      // this host; after that, only a delete at `profile`, or a profile entry that names this host
+      // again. Any other would be kept and served for nothing: this host holds none of the folder.
+      const naming = this.names(e)
+      if (!naming && !profile) return { id: e.id, ok: false, error: 'refused', message: "this host takes a folder's first profile entry only when it names this host" }
+      if (!naming && !isDelete(e) && !this.names(profile!.entry)) return { id: e.id, ok: false, error: 'refused', message: 'of a folder this host does not hold, it takes only a delete at profile, or a profile entry that names this host' }
       if (!owed) {
-        const take = this.hooks.entry({ entry: e, size, ...(profile && { replaces: profile.size }), joining: !profile || isDelete(profile.entry) }, payment)
+        const take = this.hooks.entry({ entry: e, size }, payment)
         if (!take.take) return { id: e.id, ok: false, error: 'refused', message: take.reason }
       }
-      this.store.takeEntry(e)
+      this.store.takeEntry(e, naming)
       this.pushes?.held(e)
       profiles.set(folder, { entry: e, size })
       return { id: e.id, ok: true }
     }
-    // The size of the entry it replaces at its path, if any, for the hook.
-    const replaces = this.store.atPath(folder, path)?.length
-    const take = this.hooks.entry({ entry: e, size, ...(replaces !== undefined && { replaces }), joining: false }, payment)
+    const take = this.hooks.entry({ entry: e, size }, payment)
     if (!take.take) return { id: e.id, ok: false, error: 'refused', message: take.reason }
-    this.store.takeEntry(e)
+    this.store.takeEntry(e, true)
     return { id: e.id, ok: true }
   }
 
@@ -241,7 +253,7 @@ export class Host {
         if (!names.length) out = { ok: false, error: 'unnamed', message: 'no current entry or item here names these bytes' }
         else if (!names.some((n) => n.type === type && n.size === size)) out = { ok: false, error: 'shape', message: 'no current entry or item here names these bytes with this type and size' }
         else {
-          const take = this.hooks.file({ sha256, type, size, ...this.store.namedBy(sha256) }, payment)
+          const take = this.hooks.file({ sha256, type, size, ...this.store.namedBy(sha256, type, size) }, payment)
           out = take.take ? { ok: true } : { ok: false, error: 'refused', message: take.reason }
         }
         if (out.ok) this.store.keep(sha256, type, size)
@@ -345,7 +357,7 @@ export class Host {
   }
 
   /** One knock: taken, its folder added to `taken`, or why not. */
-  private leaveKnock(bytes: Uint8Array, i: number, here: Here, taken: string[], payment?: string): Answer {
+  private leaveKnock(bytes: Uint8Array, i: number, here: KnockHere, taken: string[], payment?: string): Answer {
     if (bytes.length > this.choices.maxKnock) return { ok: false, error: 'size', message: `larger than the ${this.choices.maxKnock} bytes this host takes` }
     const k = checkKnockIn(bytes, here)
     if ('ok' in k) return k
@@ -400,6 +412,8 @@ export class Host {
     this.timer.unref()
     this.server = createServer((req, res) => {
       this.handle(req, res).catch((err: unknown) => {
+        // A client that hung up mid-request is no failure of this host's: nothing to log or answer.
+        if (hungUp(req, err)) return void res.destroy()
         logFailure(URL.parse(req.url ?? '/', 'http://host.invalid')?.pathname ?? '?', err)
         if (!res.headersSent) res.writeHead(500, CORS).end()
         else res.destroy()
@@ -514,14 +528,14 @@ export class Host {
       }
     }
 
-    const body = await readBody(req, LIMIT[url.pathname]!(this.choices))
-    if (!body) return unread(res, 413)
-    const after = afterOf(url)
-    if (after === undefined) return void res.writeHead(400, CORS).end()
     if (req.method === 'GET') {
+      const after = afterOf(url)
+      if (after === undefined) return void res.writeHead(400, CORS).end()
       const page = this.store.entries(after, this.limits)
       return sendPage(res, page.cursor, page.entries)
     }
+    const body = await readBody(req, LIMIT[url.pathname]!(this.choices))
+    if (!body) return unread(res, 413)
     switch (url.pathname) {
       case '/v1/folder': {
         const asked = readAsk(new TextDecoder().decode(body))
@@ -538,6 +552,8 @@ export class Host {
       case '/v1/knocks/list': {
         const r = this.knocksRequest(body, 'list')
         if (!('value' in r)) return sendJson(res, 400, r)
+        // The cursor, signed with the rest of the request.
+        const after = r.value.after!
         const page = this.store.knocks(r.value.folder, after, this.limits)
         // A knock taken after the cursor whole; one only flagged after it, its flag and two empty blocks.
         const one = (h: (typeof page.knocks)[number]) =>
@@ -547,7 +563,7 @@ export class Host {
       case '/v1/knocks/remove': {
         const r = this.knocksRequest(body, 'remove')
         if (!('value' in r)) return sendJson(res, 400, r)
-        this.store.removeKnock(r.value.folder, r.value.knock!)
+        this.store.removeKnock(r.value.folder, r.value.knock!, this.choices.maxClosed)
         return sendJson(res, 200, { ok: true })
       }
     }
@@ -672,6 +688,15 @@ function busy(req: IncomingMessage, res: ServerResponse, choices: Choices) {
 function unread(res: ServerResponse, status: number, value?: object) {
   const headers = { ...CORS, connection: 'close', ...(value && { 'content-type': 'application/json' }) }
   res.writeHead(status, headers).end(value && JSON.stringify(value))
+}
+
+/**
+ * Whether a request failed because its client hung up: its body stopped before its end, or the
+ * connection was reset or closed under it, by Node's codes for each.
+ */
+function hungUp(req: IncomingMessage, err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code
+  return (req.destroyed && !req.complete) || code === 'ECONNRESET' || code === 'EPIPE' || code === 'ERR_STREAM_PREMATURE_CLOSE'
 }
 
 /** The body's size as the request declares it, if it does. */
