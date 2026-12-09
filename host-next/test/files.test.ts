@@ -99,6 +99,26 @@ describe('files', () => {
     }
   })
 
+  test('a bucket that refuses: 500, logged by the route without the hash, the error’s kind, and the bucket’s status and code', async () => {
+    const s3 = await s3Stub()
+    const host = await startHost({ files: { kind: 's3', endpoint: s3.url, bucket: 'forest', ...CREDENTIALS, secretAccessKey: 'not-the-secret' } })
+    const logged: unknown[][] = []
+    const error = console.error
+    console.error = (...args: unknown[]) => void logged.push(args)
+    try {
+      const clip = random(900)
+      await named(host, [{ bytes: clip, type: 'video/mp4' }])
+      assert.equal((await put(host.url, clip, 'video/mp4')).status, 500)
+      assert.deepEqual(logged[0], ['500 /v1/files/…: BucketUnavailable 403 SignatureDoesNotMatch'])
+    } finally {
+      await host.close()
+      console.error = error
+      await s3.close()
+    }
+    // The bytes it could not write are left to delete, which the bucket refuses too.
+    assert.ok(logged.every(([line]) => /^500 (\/v1\/files\/…|sweep): BucketUnavailable 403 SignatureDoesNotMatch$/.test(String(line))), JSON.stringify(logged))
+  })
+
   test('bytes a stop cut short, or left to delete, are deleted at the next start', async () => {
     const dataDir = scratch()
     let host = new Host({ dataDir })

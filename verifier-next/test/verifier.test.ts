@@ -1246,18 +1246,31 @@ test('releasing a session whose number’s face Didit does not hold, and that ha
     await h.verifier.sweep()
     assert.ok(deleted(refusedQ) && users().includes(vendorDataOf(refusedQ)))
 
-    // Didit not saying what an open session came to: whose it is is not known, so nothing is released.
+    // Didit not saying what an open session came to: whose it is is not known, so no user is deleted,
+    // and a session whose user would go waits with it. Every other session is released on time: one of
+    // a number whose face Didit holds, and one of a number with another session known open.
     const p = await aNumber()
     const refusedP = await h.session(refusedWith([]), p)
     assert.equal((await faceSignature(h, refusedP, p)).status, 403)
+    const w = await aNumber()
+    const refusedW = await h.session(refusedWith(['LOW_LIVENESS_SCORE']), w)
+    await face(h, 'wim', w)
+    const j = await aNumber()
+    const refusedJ = await h.session(refusedWith(['DUPLICATED_FACE']), j)
+    const openJ = await h.session(passed('jo', { status: 'In Progress' }), j)
     const openX = await h.idSession(passedId('xia', doc('Xia')), await aNumber())
+    const before = users().length
     h.ids.down = true
     await h.verifier.sweep()
-    assert.equal(deleted(refusedP), false)
+    assert.equal(deleted(refusedP), false, 'its user would go: it waits')
+    assert.ok(deleted(refusedW), 'Didit holds its number’s face, so its user stays: released on time')
+    assert.ok(deleted(refusedJ), 'its number has another session open, so its user stays: released on time')
+    assert.equal(users().length, before, 'no user deleted without every answer')
     h.ids.down = false
     await h.verifier.sweep()
     assert.ok(deleted(refusedP) && users().includes(vendorDataOf(refusedP)))
     assert.equal(users().includes(vendorDataOf(openX)), false, 'and the open one’s stays')
+    assert.equal(deleted(openJ), false)
 
     // One that holds signatures but whose person deleted the face: an ID check left unfinished, or one
     // refused, made its user again, with a name, a birth date and a country; it goes within the day.

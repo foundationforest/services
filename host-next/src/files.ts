@@ -166,6 +166,21 @@ export function presignS3(request: { url: URL; amzDate: string; seconds: number 
   return url
 }
 
+/**
+ * The bucket refused a request: its HTTP status, and its error's `Code` as S3 writes one
+ * (`AccessDenied`, `SlowDown`), the two things host.ts logs. The rest of its answer, which names the
+ * object and so a file's hash, is dropped.
+ */
+export class BucketUnavailable extends Error {
+  readonly status: number
+  readonly codes: unknown[]
+  constructor(message: string, answer: { status: number; codes: unknown[] }) {
+    super(message)
+    this.status = answer.status
+    this.codes = answer.codes
+  }
+}
+
 /** Now, as SigV4 writes a time: `YYYYMMDDTHHMMSSZ`. */
 const amzNow = () => new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
 
@@ -176,12 +191,13 @@ function s3Files(options: S3Options): Files {
     return fetch(url, { method, headers: signed, ...(body && { body: new Uint8Array(body) }), signal: AbortSignal.timeout(S3_TIMEOUT_MS) })
   }
   const fail = async (what: string, res: Response): Promise<never> => {
-    throw new Error(`S3 ${what}: ${res.status} ${(await res.text()).slice(0, 200)}`)
+    const code = /<Code>([^<]{1,64})<\/Code>/.exec((await res.text()).slice(0, 2000))?.[1]
+    throw new BucketUnavailable(`the bucket answered ${res.status} to a ${what}`, { status: res.status, codes: code === undefined ? [] : [code] })
   }
   return {
     async put(sha256, type, bytes) {
       const res = await send('PUT', s3Url(options, object(sha256)), bytes, { 'content-type': type })
-      if (!res.ok) await fail('PUT', res)
+      if (!res.ok) await fail('write', res)
       await res.body?.cancel()
     },
     async serve(sha256, seconds) {
@@ -189,7 +205,7 @@ function s3Files(options: S3Options): Files {
     },
     async delete(sha256) {
       const res = await send('DELETE', s3Url(options, object(sha256)))
-      if (!res.ok && res.status !== 404) await fail('DELETE', res)
+      if (!res.ok && res.status !== 404) await fail('delete', res)
       await res.body?.cancel()
     },
     async *list() {

@@ -114,11 +114,12 @@ describe('the hooks', () => {
     }
   })
 
-  test('a hook that fails leaves nothing of the request written', async () => {
+  test('a hook that fails leaves nothing of the request written, and is logged by its route and kind alone', async () => {
     const hooks: Hooks = {
       ...FREE,
       entry: (ask) => {
-        if (ask.entry.fields.path === 'listing/boom') throw new Error('the charge failed')
+        // A message that carries what a real one could: a payment's id and a push address.
+        if (ask.entry.fields.path === 'listing/boom') throw new Error('the charge failed for cs_test_a1B2c3 at https://fcm.googleapis.com/fcm/send/abc')
         return { take: true }
       },
     }
@@ -132,8 +133,7 @@ describe('the hooks', () => {
       const res = await fetch(`${host.url}/v1/entries`, { method: 'POST', body: Buffer.concat([(await first(f, [host.origin], t)).bytes, entry(f.writer, 'listing/boom', body('boom'), t + 1).bytes]) })
       assert.equal(res.status, 500)
       assert.equal(host.store.profile(f.id), undefined, 'the profile entry before it in the request is not kept either')
-      assert.equal(logged.length, 1)
-      assert.ok(!String(logged[0]).includes(f.id), 'the log line holds no folder id')
+      assert.deepEqual(logged, [['500 /v1/entries: Error']], 'what failed and the error’s kind, never its message')
     } finally {
       console.error = error
       await host.close()
