@@ -385,8 +385,10 @@ export const SAME_FACE = 90
  * Releasing one, when Didit holds no face of its number (it holds no signature, or its face was
  * deleted or its years are over) and it has no other session open, deletes its Didit user first, so
  * what a check that gave no signature left on it (a name, a birth date, a country) goes with it; a
- * number whose face Didit holds keeps its user, which holds that face. That needs every open session's
- * `vendor_data`: a sweep Didit did not tell what one came to releases nothing. A deletion or a
+ * number whose face Didit holds keeps its user, which holds that face. Deleting a user needs every
+ * open session's `vendor_data`, to know its number has none open: in a sweep Didit did not tell what
+ * one came to, no user is deleted, and a session whose user would go waits with it, as only Didit's
+ * answer about that session names its user. Every other session is still released. A deletion or a
  * question Didit does not answer stays, for the next sweep. Then each face its person asked to delete
  * 28 days ago: every session Didit holds of its number erased, with every face template, and, once
  * Didit lists none, its user deleted, its name, birth date and countries with it; and, for each face
@@ -444,31 +446,34 @@ export async function sweep(deps: { store: Store; checks: Record<Check, FaceChec
 
   const stale = store.stale(now - OPEN_FOR_MS)
   for (const { sessionId } of stale.filter((session) => session.gone)) store.deleted(sessionId)
-  if (failed.asked === 0) {
-    const dayOver = new Set(stale.map((session) => session.sessionId))
-    const refused = store.refusedNotGone()
-    const releasing = [...refused, ...stale.filter((session) => !session.gone && !refused.some((r) => r.sessionId === session.sessionId))]
-    // The numbers with a session still open once this sweep is done, and those that hold a signature.
-    const open = new Set([...asked].filter(([sessionId, decision]) => decision && !refuses(decision) && !dayOver.has(sessionId)).map(([, decision]) => decision!.vendorData))
-    const usersGone = new Set<string>()
-    for (const { sessionId, kind: check } of releasing) {
-      const decision = asked.has(sessionId) ? asked.get(sessionId) : await ask(sessionId, check)
-      if (decision === undefined) continue
-      const vendorData = decision?.vendorData
-      if (vendorData && !store.faceKept(vendorData) && !open.has(vendorData) && !usersGone.has(vendorData)) {
-        try {
-          await checks[check].deleteUser(vendorData)
-          usersGone.add(vendorData)
-        } catch (error) {
-          failed.users++
-          failed.usersWhy = why(error)
-          continue
-        }
+  // Whether Didit said what every open session came to: only then is `open`, below, every number with one.
+  const everyAnswer = failed.asked === 0
+  const dayOver = new Set(stale.map((session) => session.sessionId))
+  const refused = store.refusedNotGone()
+  const releasing = [...refused, ...stale.filter((session) => !session.gone && !refused.some((r) => r.sessionId === session.sessionId))]
+  // The numbers with a session still open once this sweep is done.
+  const open = new Set([...asked].filter(([sessionId, decision]) => decision && !refuses(decision) && !dayOver.has(sessionId)).map(([, decision]) => decision!.vendorData))
+  const usersGone = new Set<string>()
+  for (const { sessionId, kind: check } of releasing) {
+    const decision = asked.has(sessionId) ? asked.get(sessionId) : await ask(sessionId, check)
+    if (decision === undefined) continue
+    const vendorData = decision?.vendorData
+    if (vendorData && !store.faceKept(vendorData) && !open.has(vendorData) && !usersGone.has(vendorData)) {
+      // Its user is to go first. Without every answer its number may have a session open, and once this
+      // session is deleted nothing names the user: both wait for the next sweep.
+      if (!everyAnswer) continue
+      try {
+        await checks[check].deleteUser(vendorData)
+        usersGone.add(vendorData)
+      } catch (error) {
+        failed.users++
+        failed.usersWhy = why(error)
+        continue
       }
-      if ((await remove(sessionId, check, false)) === null) continue
-      if (dayOver.has(sessionId)) store.deleted(sessionId)
-      else store.gone(sessionId)
     }
+    if ((await remove(sessionId, check, false)) === null) continue
+    if (dayOver.has(sessionId)) store.deleted(sessionId)
+    else store.gone(sessionId)
   }
 
   // A face deleted: Didit is asked again each sweep until it lists no session of the number.

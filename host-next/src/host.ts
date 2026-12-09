@@ -52,7 +52,7 @@ import {
 } from '@foundationforest/hosts'
 import { type Item, type KnockHere, checkFlag, checkKnockIn, checkKnocksRequest, readItem } from '@foundationforest/conversations'
 import { CHOICES, type Choices, FREE, type Hooks } from './choices.ts'
-import { type Files, type FilesAt, filesAt } from './files.ts'
+import { BucketUnavailable, type Files, type FilesAt, filesAt } from './files.ts'
 import { PATHS, PUSH_PATH } from '../client/client.ts'
 import { MONEY_ROUTES, Money, type MoneyOptions } from './money.ts'
 import { type PushOptions, Pushes } from './pushes.ts'
@@ -720,12 +720,43 @@ async function readBody(req: IncomingMessage, limit: number): Promise<Uint8Array
 }
 
 /**
- * The one thing it logs: a request it failed on (500), or Stripe failed on (502), by its path and the
- * error's message, with any folder id, address, knock id or key id in them taken out, and for
- * Stripe its status and codes. No query, no body, no network address.
+ * What an error may put in a log line: a code as Node and SQLite write theirs (`ENOSPC`,
+ * `ERR_SQLITE_ERROR`, a whole number), Stripe its types, codes and params (`api_error`,
+ * `line_items[0][price]`), S3 its codes (`SlowDown`, `XAmzContentSHA256Mismatch`,
+ * `KMS.DisabledException`) and a class its name (`Http2Error`), 64 characters at most. Never a run of
+ * 32 hex characters, in either case, as a hash is written; nor a run of 32 letters and digits with a
+ * digit among them, as a folder id or a key is in base58; nor a Stripe key's or a payment's shape,
+ * even where one would pass as a code.
+ */
+const CODE = /^(?:[a-z0-9_.[\]]{1,64}|[A-Z][A-Z0-9_]{0,63}|[A-Z][A-Za-z0-9.]{0,63})$/
+const HEX = /[0-9a-f]{32}/i
+const BASE58 = /(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{32}/
+const STRIPE = /^(?:sk|rk|pk|cs)_(?:test|live)_/
+const loggable = (code: unknown): code is string | number =>
+  typeof code === 'number' ? Number.isSafeInteger(code) : typeof code === 'string' && CODE.test(code) && !HEX.test(code) && !BASE58.test(code) && !STRIPE.test(code)
+
+/**
+ * The kind of error, never its message, which can carry anything: a payment's id, a push address, a
+ * piece of a body. Its class; its name where that says more (a timeout's `TimeoutError`); Node's code
+ * (`ENOSPC`) or its cause's (a fetch that failed, `ECONNREFUSED`); SQLite's number (13, full); and
+ * what Stripe or the bucket answered, its HTTP status and codes. Each only when shaped as a code; with
+ * none, `Error`.
+ */
+function kindOf(err: unknown): string {
+  if (!(err instanceof Error)) return typeof err
+  const { name, code, errcode, cause } = err as Error & { code?: unknown; errcode?: unknown }
+  const answered = err instanceof PaymentUnavailable || err instanceof BucketUnavailable ? [err.status, ...err.codes] : []
+  const kind = [err.constructor.name, name === 'Error' || name === err.constructor.name ? undefined : name, code, (cause as { code?: unknown } | undefined)?.code, errcode, ...answered]
+  // Never empty: a class whose name passes as no code is still an error.
+  return kind.filter(loggable).join(' ') || 'Error'
+}
+
+/**
+ * The one thing it logs beside its start line (main.ts): what failed, and the error's kind. What
+ * failed is a request, by its status and its route, 500 for one this host failed on and 502 for one
+ * Stripe failed on, a file's route without its hash; or `sweep`, deleting a file's bytes. No message,
+ * no query, no body, no network address.
  */
 export function logFailure(path: string, err: unknown, status = 500): void {
-  const codes = err instanceof PaymentUnavailable && err.codes.length ? ` (${err.codes.join(', ')})` : ''
-  const text = `${status} ${path}: ${err instanceof Error ? err.message : String(err)}${codes}`
-  console.error(text.replace(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g, '…').replace(/\b[0-9a-f]{32,}\b/g, '…'))
+  console.error(`${status} ${FILE_PATH.test(path) ? '/v1/files/…' : path}: ${kindOf(err)}`)
 }

@@ -322,7 +322,7 @@ describe('payments', () => {
     }
   })
 
-  test('Stripe failing: 502 payment_unavailable, logged by its status and codes, naming no payment; a pack’s price null until Stripe answers', async () => {
+  test('Stripe failing: 502 payment_unavailable, logged by its route, its kind, its status and codes, naming no payment; a pack’s price null until Stripe answers', async () => {
     const stripe = await stripeStub(PRICES)
     const host = await paymentHost(stripe)
     const logged: string[] = []
@@ -338,7 +338,7 @@ describe('payments', () => {
         assert.deepEqual(await refused(host, path, body), [502, 'payment_unavailable'], path)
       }
       assert.deepEqual(await redeemPayments(host.origin, kept), { added: 0, left: kept }, 'kept, to redeem later')
-      assert.deepEqual(logged.slice(0, 2), ['502 /credits/payment: Stripe answered 500 to a new payment (api_error)', '502 /credits/redeem: Stripe answered 500 to a payment (api_error)'])
+      assert.deepEqual(logged.slice(0, 2), ['502 /credits/payment: PaymentUnavailable 500 api_error', '502 /credits/redeem: PaymentUnavailable 500 api_error'])
       assert.ok(logged.every((l) => !l.includes('cs_test') && !l.includes(folder)), 'no payment and no folder in the log')
 
       const later = await paymentHost(stripe)

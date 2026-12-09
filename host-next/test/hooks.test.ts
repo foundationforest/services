@@ -1,7 +1,8 @@
 // The hooks: what each is asked, with the request's forest-payment; a refusal answered `refused`
 // with its reason; never asked for a profile entry of a folder held here no larger than the one
 // held, so a person can always update and leave; and asked inside the write's transaction, so a
-// hook that fails leaves nothing written.
+// hook that fails leaves nothing written. And the log line a failure leaves: what failed and the
+// error's kind, never a message, a hash or an id.
 
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -10,6 +11,8 @@ import { newKey as newConversationKey } from '@foundationforest/keys'
 import { entry, fileOf, lockFile, profileEntry } from '@foundationforest/hosts'
 import { knock, messageItem, startItem } from '@foundationforest/conversations'
 import { type EntryAsk, FREE, type FileAsk, type Hooks, type ItemAsk, type KnockAsk } from '../src/choices.ts'
+import { BucketUnavailable } from '../src/files.ts'
+import { logFailure } from '../src/host.ts'
 import { body, first, folderOf, newKey, post, profile, put, startHost } from './world.ts'
 
 const sha256Hex = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
@@ -114,11 +117,12 @@ describe('the hooks', () => {
     }
   })
 
-  test('a hook that fails leaves nothing of the request written', async () => {
+  test('a hook that fails leaves nothing of the request written, and is logged by its route and kind alone', async () => {
     const hooks: Hooks = {
       ...FREE,
       entry: (ask) => {
-        if (ask.entry.fields.path === 'listing/boom') throw new Error('the charge failed')
+        // A message that carries what a real one could: a payment's id and a push address.
+        if (ask.entry.fields.path === 'listing/boom') throw new Error('the charge failed for cs_test_a1B2c3 at https://fcm.googleapis.com/fcm/send/abc')
         return { take: true }
       },
     }
@@ -132,11 +136,47 @@ describe('the hooks', () => {
       const res = await fetch(`${host.url}/v1/entries`, { method: 'POST', body: Buffer.concat([(await first(f, [host.origin], t)).bytes, entry(f.writer, 'listing/boom', body('boom'), t + 1).bytes]) })
       assert.equal(res.status, 500)
       assert.equal(host.store.profile(f.id), undefined, 'the profile entry before it in the request is not kept either')
-      assert.equal(logged.length, 1)
-      assert.ok(!String(logged[0]).includes(f.id), 'the log line holds no folder id')
+      assert.deepEqual(logged, [['500 /v1/entries: Error']], 'what failed and the error’s kind, never its message')
     } finally {
       console.error = error
       await host.close()
     }
   })
+})
+
+test('the log line: codes with digits and dots, never a hash, an id or a Stripe key, and never an empty kind', () => {
+  const logged: unknown[] = []
+  const error = console.error
+  console.error = (...args: unknown[]) => logged.push(args[0])
+  try {
+    const coded = (code: unknown) => Object.assign(new Error('a message that names cs_test_a1B2c3'), { code })
+    const hex = 'ab12'.repeat(16)
+    class Http2Error extends Error {}
+    logFailure('/v1/entries', new Http2Error('x'))
+    logFailure('sweep', new BucketUnavailable('x', { status: 400, codes: ['XAmzContentSHA256Mismatch'] }))
+    logFailure('sweep', new BucketUnavailable('x', { status: 400, codes: ['KMS.DisabledException'] }))
+    logFailure('/v1/entries', coded('ENOSPC'))
+    logFailure('/v1/entries', coded(hex.toUpperCase()))
+    logFailure('/v1/entries', coded(`file_${hex}`))
+    logFailure('/v1/entries', coded('7g6wJ6KJeacYUqnGufApreUbAZxgqTt84p5vb3wHZFXW'))
+    logFailure('/v1/entries', coded('sk_live_abc'))
+    logFailure('/v1/entries', new (class extends Error {})('x'))
+    logFailure(`/v1/files/${'0'.repeat(64)}`, 'thrown text')
+    logFailure('/credits/payment', coded('api_error'), 502)
+  } finally {
+    console.error = error
+  }
+  assert.deepEqual(logged, [
+    '500 /v1/entries: Http2Error',
+    '500 sweep: BucketUnavailable 400 XAmzContentSHA256Mismatch',
+    '500 sweep: BucketUnavailable 400 KMS.DisabledException',
+    '500 /v1/entries: Error ENOSPC',
+    '500 /v1/entries: Error',
+    '500 /v1/entries: Error',
+    '500 /v1/entries: Error',
+    '500 /v1/entries: Error',
+    '500 /v1/entries: Error',
+    '500 /v1/files/…: string',
+    '502 /credits/payment: Error api_error',
+  ])
 })
