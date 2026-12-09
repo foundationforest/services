@@ -28,7 +28,7 @@ account.
 
 ### What it keeps
 
-One SQLite file of its own, thirteen tables, each column here in backticks; hashed is SHA-256, and
+One SQLite file of its own, fourteen tables, each column here in backticks; hashed is SHA-256, and
 `secure_delete` overwrites what it deletes.
 
 | Table | What | For how long |
@@ -44,13 +44,14 @@ One SQLite file of its own, thirteen tables, each column here in backticks; hash
 | `payments` | Each payment that opened a session, hashed (`hash`): how many sessions it opened (`tries`), whether it is used up (`used`), and when it opened its first (`at`) | 30 days after its first session |
 | `country_tries` | For a payment, hashed (`payment`), and a country [`ways.json`](#the-ways) limits (`country`), its strong sessions of that country (`tries`) | With its payment |
 | `copies` | After an ID check, each scrambled copy (`value`) and its `kind`, `name`, `number` or `personal` ([below](#counting-each-person-once)); for a `number` copy, which of this verifier's keys signed for its document, ID or strong (`key`); beside N's hash (`owner`) | Five years after Didit first kept N's face |
-| `faces` | N's hash (`owner`), once Didit keeps its face: the day its five years end (`until`), whether its person deleted it (`deleted`), and the id Didit gave the template (`template`), so the sweep purges it by its id and a face search's match on it is known as N's | Till that day; `template` till the template is purged |
+| `faces` | N's hash (`owner`), once Didit keeps its face: the day its five years end (`until`); whether it ended before, deleted by its person or not kept by Didit (`deleted`); the id Didit gave the template (`template`), so the sweep purges it by its id and a match on it is known as N's; and the day Didit said it purges it (`expires`). N's face is held till the earlier of the two days | Till its five years end; `template` and `expires` till then, unless the face ends before |
+| `strays` | The id of each template Didit kept under no user beside N's one, unasked, when it deleted N's Didit user (`template`) | Till the sweep purges it |
 | `deletions` | N's hash (`owner`), once its person asks to delete its face: the day it runs (`runs_at`) and the day it ran (`done_at`) | Till undone, or 90 days after it ran |
 
 | Elsewhere | What | For how long |
 |---|---|---|
-| Didit | A template of your face (numbers, no photo), on N's Didit user while it lasts, then under no user: only the file says whose it is | Till you [delete your face](#leaving), or the five years end |
-| Didit | N's Didit user: when its newest session opened, and after an ID check your name, birth date and ID's country | 25 hours after its newest session opened, at the next [hourly pass](#the-sweep) |
+| Didit | A template of your face (numbers, no photo), on N's Didit user while it lasts, then under no user: only the file says whose it is | Till you [delete your face](#leaving), the five years end, or the day Didit said it purges it, the first of these |
+| Didit | N's Didit user: when its newest session opened, and after an ID check your name, birth date and ID's country | 25 to about 26 hours after its newest session opened, at the [hourly pass](#the-sweep); longer while Didit does not answer |
 | Didit | A session's selfie, short video, ID photos, what it read and the government step's answer | An hour after its first signing; one that gives no signature, a day at most |
 | Stripe | How you paid, your email, name and country, sometimes a postal code, your network address | As Stripe's own terms say |
 
@@ -114,7 +115,7 @@ sequenceDiagram
     V-->>A: the session and its page
     A->>D: the person takes the check
     A->>V: POST /id/signature, the session, N, the payment and a gift
-    V->>D: the decision, the selfie, a face search
+    V->>D: the decision, with its faces like the selfie, and the selfie
     Note over V: its rules, then the scrambled copies, one check at a time
     V->>S: take the price for a new signature, else cancel the hold
     V-->>A: the signatures, and a ticket
@@ -219,22 +220,25 @@ sorts Didit's warnings into them:
 ### The same face
 
 A number whose face Didit holds gets a signature, of any check, only for a selfie of that face, so a
-number someone learned, or a seed two people share, gets none for a second face. The verifier sends
-the selfie to Didit's face search (`POST /v3/face-search/`, `save_api_request` false, so Didit keeps
-nothing of it), once a check and not again within its hour: on every ID or strong check, for this
-rule and for [the copies](#counting-each-person-once), and on a face check of an N whose face Didit
-holds. It answers up to five faces most like the selfie, each with whose it is:
+number someone learned, or a seed two people share, gets none for a second face. Each session's
+decision lists the faces Didit found like its selfie, past Didit's own threshold
+(`liveness_checks[].matches`): five at most a liveness step, faces of Approved sessions and templates
+Didit kept, never of the session's own Didit user. Once N's Didit user is gone, Didit keeps N's
+template under no user, so the list names it, by the id `faces` keeps, when the selfie is like it.
+Only when it does not, as in the day N's Didit user lasts, when Didit keeps N's face on that user and
+leaves it out of the list, the verifier sends the selfie to Didit's face search
+(`POST /v3/face-search/`, `save_api_request` false, so Didit keeps nothing of it), once a check and
+not again within its hour. It answers up to five faces most like the selfie, of every Didit user. A
+face is N's when it is:
 
-- **a template Didit kept,** by its id: the number whose `faces` row holds that id, or, while N's
-  Didit user lasts, the user it is kept on;
-- **a session,** the number it gave a signature to, under that number's hash, never one that gave
-  none, which anyone knowing N can open. For the copies it is read in step 11's queue, so of two
-  checks of one face at once, the second sees the first's signature.
+- **a template Didit kept:** N's, by the id `faces` keeps, or one still on N's Didit user;
+- **a session** N gave a signature to, under N's hash, never one that gave none, which anyone knowing
+  N can open.
 
 It passes when one, at a similarity of 90 or more (`SAME_FACE`), Didit's strong match, is N's.
-Whatever signatures N holds, it is skipped only when Didit holds no face of N's, never kept, deleted
-or past its five years ([FAQ](#faq)), and for a session asked again within its hour. The only photo
-the verifier sends Didit.
+Whatever signatures N holds, it is skipped only when Didit holds no face of N's, never kept, deleted,
+not kept by Didit, or past its five years or the day Didit said ([FAQ](#faq)), and for a session
+asked again within its hour. The face search's selfie is the only photo the verifier sends Didit.
 
 ### Counting each person once
 
@@ -260,11 +264,16 @@ At step 11, against another number's copies, the first that applies:
 
 | What matches | That number's face | Then |
 |---|---|---|
-| The name copy | Held at Didit, and the check's face search finds it like the selfie, at 70 or more (`POSSIBLE_FACE`), where Didit's possible match starts | `known_person` |
+| The name copy | Held at Didit, and the session's list of faces like the selfie names it | `known_person` |
 | A number copy | Any | `known_document` |
-| The name copy | Deleted by its person | `known_name`, unless both IDs are of one country and type and show national numbers, which then differ: two people |
-| The name copy | Held, not found so | Passes: namesakes, both kept |
+| The name copy | No longer held: deleted by its person, not kept by Didit, or past the day Didit said | `known_name`, unless both IDs are of one country and type and show national numbers, which then differ: two people |
+| The name copy | Held, not named so | Passes: namesakes, both kept |
 
+- **Whose face the list names** is the list's own answer ([The same face](#the-same-face)): Didit
+  names only faces past its own threshold, so a face named is the same face. A template is the
+  number's whose `faces` row holds its id, or, one the file does not know, the number whose Didit
+  user it is on; a session, the number it gave a signature to, read in step 11's queue, so a check
+  whose list names another check of the same face sees that one's signature once it is given.
 - **A number that holds an ID or strong signature** is never refused by the name copy, and its own
   document is no match.
 - **One at a time:** step 11 shares one queue with taking the hold; scrypt runs before, on its own
@@ -403,8 +412,8 @@ Every minute; what Didit or Stripe does not answer is tried at the next.
 |---|---|
 | A session refused | Deleted at once, face and all, whether an app asked or not |
 | A day after a session opened, unfinished | Deleted, face and all |
-| An hour after a session's first signing | Deleted, keeping one face template (`retain_face_embeddings`, `face_retention_days` the days left till that face's day, rounded up, one at least) if Didit held no face of N's when it was signed, a first or one deleted before, and none was deleted or past its five years within the hour: numbers, no image, for its face search alone. Its id (`biometric_template_uuid`) goes in `faces` |
-| Every hour, at the first sweep an hour after the last list Didit answered | Each Didit user whose newest session opened 25 hours ago or more (`GET /v3/users/`, `last_session_at`) deleted, with every session of it (`POST /v3/users/delete/`). While Didit holds N's face, it is kept under no user for the days left, rounded up, and any second template purged; else Didit's default purges the user's templates with it. A user waits while N has a session that gave a signature and is not yet deleted |
+| An hour after a session's first signing | Deleted, keeping one face template (`retain_face_embeddings`, `face_retention_days` the days left till that face's day, rounded up, one at least) if Didit held no face of N's when it was signed, a first or one ended before, and none ended within the hour: numbers, no image, for face searches alone. Its id (`biometric_template_uuid`) and the day Didit says it purges it (`biometric_template_expires_at`) go in `faces`. When Didit keeps none, or the session is gone already, N holds no face, as after a deletion |
+| The hourly pass: at the first sweep, then at the first an hour after the last list Didit answered | Each Didit user whose newest session opened 25 hours ago or more (`GET /v3/users/`, `last_session_at`), read again just before it goes (`GET /v3/users/{vendor_data}/`), deleted, with every session of it (`POST /v3/users/delete/`). It waits while that read says a newer session, or while N has a session that gave a signature and is not yet deleted, as the file says then. While Didit holds N's face, the templates on the user are listed (`GET /v3/biometric-templates/`), every one but N's purged, and only then the user deleted, N's kept under no user for the days left, rounded up, and the day Didit says it purges it put in `faces`. A purge Didit does not answer leaves the user till the next hour; a template Didit keeps beside N's unasked goes in `strays`, purged at the next sweep. Else Didit's default purges the user's templates with it |
 | A face delete's day | N's template purged by its id (`POST /v3/biometric-templates/delete/`), then N's Didit user deleted, with every session of it and any template on it |
 | Five years after Didit first kept N's face | N's template purged by its id, unless its person deleted it before |
 
@@ -418,8 +427,10 @@ them newest first.
 ### Its logs
 
 **Logged:** its port, that it made its secret, an error's kind, what Didit said it did with a face it
-was to keep and did not, and why Stripe or Didit failed (a `502`, a cancel, the hourly search, the
-price, a sweep's steps): the error's kind, its HTTP status and codes (Stripe's `type`, `code`,
+was to keep and kept no template of (its `face_retention_outcome`, or `gone` for a session it no
+longer had), and why Stripe or Didit failed (a `502`, a cancel, the hourly search, the price, a
+sweep's steps, the hourly pass's list, and how many users it could not delete and how many templates
+in `strays` it could not purge, never which): the error's kind, its HTTP status and codes (Stripe's `type`, `code`,
 `param`; Didit's `code`), each code only when shaped as one (lower case, digits, `_`, `.`, brackets,
 64 at most, not a Stripe key or Checkout Session), else left out, or for the face, `no code`. Never
 words.
@@ -510,8 +521,9 @@ write to support@forest.foundation or open a pull request on `APP_ORIGINS`'s lin
 
 ### Didit
 
-- **Prices,** on Didit's list: $0.10 a face check, $0.30 an ID check, $0.048 a face search; a
-  government step at its catalog price, from $0.19 to South Africa's register at $2.63, which is why
+- **Prices,** on Didit's list: $0.10 a face check, $0.30 an ID check, $0.048 a face search, which
+  runs only when Didit holds N's face and the session's list does not name it
+  ([The same face](#the-same-face)); a government step at its catalog price, from $0.19 to South Africa's register at $2.63, which is why
   `ways.json` gives it one try. A prepaid balance, no auto-refill, caps it.
 - **"forest id",** one application, three workflows, three takes each, none asking an age:
   - face: liveness with face search; a duplicated face declined;
@@ -530,8 +542,8 @@ write to support@forest.foundation or open a pull request on `APP_ORIGINS`'s lin
 - **The price:** $5, either way, in US dollars, held for the key's business; Stripe takes its fee
   from it.
 - **Three tries in a day:** an ID check fails mostly to glare, blur or a moved face, which another
-  try fixes. Didit's share of three, each with a face search, is $1.04: about a fifth of the price
-  after Stripe's fee. More would help fake documents.
+  try fixes. Didit's share of three is $0.90, $1.04 when each runs a face search: about a fifth of
+  the price after Stripe's fee. More would help fake documents.
 - **By the Pay button.** Stripe's page says "You are charged only if the check passes.", its
   `custom_text[submit][message]`.
 - **Methods:** what the key's settings allow among those that can hold money. On the page: Stripe's
@@ -698,10 +710,11 @@ against the code.
 - So do names written otherwise (no machine-readable zone, `Ø` for `OE`, another name first) and a number read otherwise (a space, a letter for a digit).
 - Someone who has Didit erase their data, not by `POST /delete`, can get an ID signature on another seed with another document.
 - A deleted face lets its person get a face signature on another seed.
-- A twin or look-alike is refused the face check, `known_face`, and the ID check too when they share the name and birth date and Didit's face search finds the twin's face.
+- A twin or look-alike is refused the face check, `known_face`, and the ID check too when they share the name and birth date and Didit's list names the twin's face.
 - One person can hold a face signature on one seed and an ID and a face one on another ([Didit](#didit)).
 - Two face checks finished at the same moment do not see each other.
-- Didit lists five face matches at most: a face like more than five others' can miss the one that counts.
+- Two ID checks of one person at once, on two numbers, can both pass: Didit's list for the selfie it took first cannot name the other.
+- A session's list names five faces at most a liveness step, and a face search five: a face like more than five others' can miss the one that counts.
 - A much-changed face, or a selfie in bad light on every try, is refused, `different_face`, till the face is deleted.
 - Nobody reviews a refusal.
 - It is one process: an ID check's last step waits behind Stripe for others', and making a face's numbers holds every route for about a third of a second.
@@ -709,13 +722,13 @@ against the code.
 - The strong way is as strong as Didit's government step, and its name rule is simple.
 - Didit's sandbox mocks every government step, so no register or identity app has answered this code for real.
 - A deletion Didit does not answer, or a question the sweep needs answered, leaves a session there, images and all, till a later sweep.
-- A check opened in the instant between the hourly list and its delete goes with its Didit user, and is taken again.
-- A number whose face Didit keeps opens no face check, `face_kept`, so one whose first check was an ID check gets no face gift.
+- A check opened or signed in the instant between the hourly pass's last read of a Didit user and its delete goes with that user: one opened is taken again, and one signed keeps no face.
+- A number whose face Didit keeps opens no face check, `face_kept`, so one whose first check was an ID check gets no face gift while its face is kept.
 - A signature describes the document on the day of the check; a renewed one takes a new, paid ID check.
 - A new seed is a new number, with its own free face check.
 - The answer that signs an ID or strong signature says who the person is: keep it as a key is kept.
 - For a gift's hour, whoever runs our host and this verifier could tie a gifted folder to a check.
-- A lost volume loses the copies, kept signatures and whose face each template is, as Didit keeps them under no user: nobody can then tell whose faces Didit holds, and a person whose copies were lost can get an ID signature on another seed.
+- A lost volume loses the copies, kept signatures and whose face each template is: Didit keeps those templates till the day it said, which nobody can then tie to a number or ask deleted; their people are refused the face check, `known_face`, and can get an ID signature on another seed.
 - A lost volume and locked copy mean new keys, no signed handover, and new hashes, so Didit refuses each person it knows till the checks move to a new application.
 - SFace's training data (CASIA-WebFace, VGGFace2, MS-Celeb-1M) has research-only terms; no widely used face model's data is cleaner.
 - The face test, three NASA portraits, two of one person, shows the model tells them apart, not how often it errs.
@@ -730,15 +743,14 @@ Derived, a session signed again within its hour gives the same signatures, after
 first answer. Without the secret they are as good as random; its holder already holds every facts
 number.
 
-**Why does a deleted face skip that comparison?**
+**Why does a face Didit no longer holds skip that comparison?**
 There is nothing to compare with. Refusing would lock the person out of their own number for deleting
-their face, and stop nobody else: the face check on any other number finds nothing of theirs either.
+their face, or for Didit's purging it, and stop nobody else: the face check on any other number finds nothing of theirs either.
 
-**Why does N's own face need 90, and another number's face count from 70?**
-Each errs toward refusing. N's own face must be Didit's strong match, so a second person on someone's
-number does not pass; a selfie in bad light costs one try. Another number's face counts from 70,
-where Didit's face search documents start a possible match, so the same person in other light does
-not pass as a namesake. Didit does not publish where its own duplicate warnings start.
+**Why does N's own face need 90, and another number's face only Didit's list?**
+N's own face must be Didit's strong match, so a second person on someone's number does not pass; a
+selfie in bad light costs one try. Another number's face counts when the session's list names it, as
+Didit's own duplicate check counts it: the bar is Didit's, which it does not publish.
 
 **Why must the two IDs be of one country and one type for a national number to tell two people
 apart?** A national number is one country's. And an identity document and a passport of one country

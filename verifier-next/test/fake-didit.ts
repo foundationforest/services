@@ -13,7 +13,10 @@
 //                                       Approved; a scenario that names `duplicated_face` is a face
 //                                       Didit has seen under another user, Declined, its
 //                                       `decision_trace.status_warnings` naming DUPLICATED_FACE; its
-//                                       `vendor_data`; one liveness step of that status, with a selfie;
+//                                       `vendor_data`; one liveness step of that status, with a selfie
+//                                       and its `matches`: each template kept of its user once that user
+//                                       was deleted keeping it, at 99%, as its own user's faces are left
+//                                       out;
 //                                       on the ID and strong workflows, one document step and one face
 //                                       match of that status too, the document read as a name and a
 //                                       document number made up for that session, a fixed birth date,
@@ -29,12 +32,18 @@
 //                                       `vendor_data`, or none once that user was deleted keeping it
 //   DELETE /v3/session/{id}/delete/     deletes the session: its decision and its photo are gone; 200
 //                                       {session_id, face_retention_outcome}, `retained_with_user` and
-//                                       the new template's `biometric_template_uuid` when the body asks
-//                                       to retain the face (`retain_face_embeddings`, for
-//                                       `face_retention_days`), the template kept under its user, else
-//                                       `deleted`; 404 for a session it does not have
+//                                       the new template's `biometric_template_uuid` and
+//                                       `biometric_template_expires_at` when the body asks to retain
+//                                       the face (`retain_face_embeddings`, for `face_retention_days`),
+//                                       the template kept under its user, else `deleted`; 404 for a
+//                                       session it does not have
 //   GET  /v3/users/?limit=&offset=      its users, newest session first: {count, next, previous,
 //                                       results}, each result its vendor_data and last_session_at
+//   GET  /v3/users/{vendor_data}/       one user, its vendor_data and last_session_at; 404 for none
+//   GET  /v3/biometric-templates/?vendor_data=&limit=&offset=
+//                                       the templates kept on each user whose vendor_data holds the one
+//                                       asked, in any case: {count, next, previous, results}, each its
+//                                       uuid, its user's vendor_data and when it expires
 //   POST /v3/users/delete/              deletes the users of `vendor_data_list` and every session of
 //                                       theirs, open ones too; their templates purged, or, when the body
 //                                       asks to retain them, kept with no user: 200 {deleted,
@@ -52,8 +61,8 @@
 // loopback; nothing in the verifier's image starts it. It keeps in memory the sessions it holds, their
 // workflows, `vendor_data`, scenarios and presets and, for an ID or strong session, the name and the
 // number it made up; its users, with when each one's newest session opened; and the templates it
-// kept, each with the user it was of, and the ids of those it purged, nothing else, and forgets them
-// when it stops. It logs nothing per request.
+// kept, each with the user it was of and when it expires, and the ids of those it purged, nothing
+// else, and forgets them when it stops. It logs nothing per request.
 
 import { randomBytes, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -69,14 +78,18 @@ type Session = { workflow: string; vendorData: string; status: string; seen: boo
 const opened = new Map<string, Session>()
 /** Each user, by `vendor_data`: when its newest session opened. */
 const users = new Map<string, number>()
-/** Each template kept, by its id: whose face it is, and the user it is kept under, or null once that user was deleted keeping it. */
-const templates = new Map<string, { of: string; user: string | null }>()
+/** Each template kept, by its id: whose face it is, the user it is kept under, or null once that user was deleted keeping it, and when it expires. */
+const templates = new Map<string, { of: string; user: string | null; expires: string }>()
 /** The ids of the templates it purged. */
 const purged = new Set<string>()
 const decision = /^\/v3\/session\/([0-9a-f-]{36})\/decision\/$/
 const deletion = /^\/v3\/session\/([0-9a-f-]{36})\/delete\/$/
 const photo = /^\/photo\/([0-9a-f-]{36})$/
 const list = /^\/v3\/users\/\?(.*)$/
+const oneUser = /^\/v3\/users\/([^/?]+)\/$/
+const kept = /^\/v3\/biometric-templates\/\?(.*)$/
+/** When a template kept now for `days` days expires. */
+const expiry = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString()
 /** A number of days a template may be kept for, as Didit takes it. */
 const retention = (days: unknown) => Number.isInteger(days) && (days as number) >= 1 && (days as number) <= 3650
 /** What the selfie's bytes say: no face, and its session. */
@@ -154,7 +167,8 @@ const server = createServer((req, res) => {
           continue
         }
         template.user = null
-        kept.push({ uuid: id, expires_at: new Date(Date.now() + (body.face_retention_days as number) * 86_400_000).toISOString() })
+        template.expires = expiry(body.face_retention_days as number)
+        kept.push({ uuid: id, expires_at: template.expires })
       }
       return send(200, { deleted, retained_face_templates: kept })
     }
@@ -176,8 +190,9 @@ const server = createServer((req, res) => {
       opened.delete(deleted[1]!)
       if (!retain) return send(200, { session_id: deleted[1], session_number: 0, face_retention_outcome: 'deleted', deleted_child_verifications: 0 })
       const template = randomUUID()
-      templates.set(template, { of: gone.vendorData, user: gone.vendorData })
-      return send(200, { session_id: deleted[1], session_number: 0, face_retention_outcome: 'retained_with_user', biometric_template_uuid: template, deleted_child_verifications: 0 })
+      const expires = expiry(body.face_retention_days as number)
+      templates.set(template, { of: gone.vendorData, user: gone.vendorData, expires })
+      return send(200, { session_id: deleted[1], session_number: 0, face_retention_outcome: 'retained_with_user', biometric_template_uuid: template, biometric_template_expires_at: expires, deleted_child_verifications: 0 })
     }
     const listed = req.method === 'GET' ? list.exec(req.url ?? '') : null
     if (listed) {
@@ -187,6 +202,22 @@ const server = createServer((req, res) => {
       const results = all.slice(offset, offset + limit).map(([vendorData, at]) => ({ vendor_data: vendorData, last_session_at: new Date(at).toISOString() }))
       const next = offset + limit < all.length ? `http://127.0.0.1:${port}/v3/users/?limit=${limit}&offset=${offset + limit}` : null
       return send(200, { count: Math.min(all.length, 100), next, previous: null, results })
+    }
+    const one = req.method === 'GET' ? oneUser.exec(req.url ?? '') : null
+    if (one) {
+      const at = users.get(decodeURIComponent(one[1]!))
+      if (at === undefined) return send(404, { detail: 'Not found.' })
+      return send(200, { vendor_data: decodeURIComponent(one[1]!), last_session_at: new Date(at).toISOString(), session_count: 1 })
+    }
+    const templatesAsked = req.method === 'GET' ? kept.exec(req.url ?? '') : null
+    if (templatesAsked) {
+      const query = new URLSearchParams(templatesAsked[1])
+      const [limit, offset] = [Number(query.get('limit') ?? 50), Number(query.get('offset') ?? 0)]
+      const of = (query.get('vendor_data') ?? '').toLowerCase()
+      const all = [...templates].filter(([, template]) => template.user !== null && template.user.toLowerCase().includes(of))
+      const results = all.slice(offset, offset + limit).map(([id, template]) => ({ uuid: id, vendor_data: template.user, status: 'active', expires_at: template.expires }))
+      const next = offset + limit < all.length ? `http://127.0.0.1:${port}/v3/biometric-templates/?limit=${limit}&offset=${offset + limit}` : null
+      return send(200, { count: all.length, next, previous: null, results })
     }
     const asked = req.method === 'GET' ? photo.exec(req.url ?? '') : null
     if (asked && opened.has(asked[1]!)) {
@@ -215,6 +246,9 @@ const server = createServer((req, res) => {
             ...(session.seen && { warnings: [seen] }),
             method: 'PASSIVE',
             reference_image: `http://127.0.0.1:${port}/photo/${match[1]}`,
+            matches: [...templates]
+              .filter(([, template]) => template.of === session.vendorData && template.user === null)
+              .map(([id, template]) => ({ session_id: null, biometric_template_id: id, similarity_percentage: 99, source: 'retained_template', vendor_data: template.user })),
           },
         ],
         face_matches: session.lastName ? [step] : null,

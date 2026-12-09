@@ -78,21 +78,21 @@
 // check and a document, and the strong way is the photo way and the government. Before it signs, the
 // verifier refuses, with codes of its own:
 //
-//   different_face   Didit holds N's face, and Didit's face search finds the selfie like no face of
-//                    N's, at SAME_FACE or more (`sameFace`): a try like any other, which ends a
-//                    payment only as its last
+//   different_face   Didit holds N's face, and finds the selfie like no face of N's, at SAME_FACE or
+//                    more: the session's own list, when it names N's template, else a face search
+//                    (`sameFace`): a try like any other, which ends a payment only as its last
 //   wrong_country    the document's issuing country is not the one the session was opened for
 //   government_mismatch  on the strong way, the government step is not the country's in ways.json
 //   id_unclear       a document with no birth date, no name, or no document number: it would count
 //                    nobody
 //   known_person     another number holds the scrambled copy of its first name, first last name and
 //                    birth date (copies.ts), and is the same person (`seenBefore`): while Didit
-//                    holds that number's face, when the check's face search finds the selfie like
-//                    it, at POSSIBLE_FACE or more; only for a number that holds no ID or strong
-//                    signature
+//                    holds that number's face, when the session's own list of faces like its selfie
+//                    names it; only for a number that holds no ID or strong signature
 //   known_document   another number holds the scrambled copy of one of the document's numbers
-//   known_name       the same copy, held by another number whose person deleted the face, so no face
-//                    can tell them apart: refused unless both IDs are of one country and one type and
+//   known_name       the same copy, held by another number whose face Didit no longer holds (its
+//                    person deleted it, or Didit kept no template of it), so no face can tell them
+//                    apart: refused unless both IDs are of one country and one type and
 //                    show different national numbers, two people. A try like any other, as another ID
 //                    that shows a national number may pass
 //
@@ -127,9 +127,11 @@
 // deletes one Didit refused at once, face and all; deletes any other a day after it opened; 28 days
 // after its person asked to delete their face, purges N's template and deletes its Didit user, every
 // session of it with it; and, five years after Didit first kept a face, purges its template and
-// deletes the number's scrambled copies and the mark that its person deleted the face. Every hour
-// (`sweepUsers`), it deletes each Didit user whose newest session opened 25 hours ago or more, keeping
-// N's face, with no user, while Didit holds it.
+// deletes the number's scrambled copies and the mark that its person deleted the face. N's face is
+// held only while Didit keeps its template: a session deleted that kept none, or a template past the
+// day Didit said, leaves N with none, as after a deletion. The hourly pass (`sweepUsers`) deletes each
+// Didit user whose newest session opened 25 hours ago or more, keeping N's one template, with no user,
+// while Didit holds N's face.
 //
 // No request is logged, and the client's address is never read.
 
@@ -140,7 +142,7 @@ import { type Fact, type VerifierKey, type VerifierSignature, factsNumber, signP
 import { base64urlnopad } from '@scure/base'
 
 import type { Code } from './codes.ts'
-import { type Check, DOCUMENT_TYPES, type Decision, DiditUnavailable, type Expected, type FaceCheck, type FaceMatch, judge, numberHash, reasonFor, refuses } from './didit.ts'
+import { type Check, DOCUMENT_TYPES, type Decision, type DiditUser, DiditUnavailable, type Expected, type FaceCheck, type FaceMatch, judge, numberHash, reasonFor, refuses } from './didit.ts'
 import { type Embedder, FaceError } from './face.ts'
 import { type Gift, type GiftKind, referenceHash, ticketFor } from './gift.ts'
 import { PHOTO, faceList, idList, saltsOf } from './facts.ts'
@@ -392,24 +394,19 @@ export const PAYMENT_KEPT_MS = 30 * OPEN_FOR_MS
  * leaves the threshold to its customer: its Face Search documents read 90 and above as a strong
  * likelihood of one person, 70 to 89 as possible, and below 70 as likely two. The rule is there to
  * catch a second person checking on someone's number, so only a strong match passes; a refusal uses
- * one try and ends no payment, so a person in bad light tries again.
+ * one try and ends no payment, so a person in bad light tries again. Another number's face needs no
+ * such bar (`seenBefore`): a face Didit's own list names counts, as Didit lists only faces past its
+ * own threshold.
  */
 export const SAME_FACE = 90
 
 /**
- * How like another number's face, in Didit's percent, an ID check's selfie is to count as that
- * person's (`seenBefore`): 70, where Didit's Face Search documents start a possible match; below it
- * they read two faces as likely two people. Didit does not publish the bands its own duplicate
- * warnings split at. Not SAME_FACE: at 90, the same person in a selfie in other light could pass as a
- * namesake.
- */
-export const POSSIBLE_FACE = 70
-
-/**
  * Every minute: each session whose signature was first signed an hour ago or more deleted in Didit,
  * keeping its face template when its number had none there (store.ts) and still has its face, for the
- * days left till that face's day (`keepDays`), and the template's id kept: one whose five years
- * ended, or whose person's deletion ran, within the hour keeps none. Then Didit is asked about every
+ * days left till that face's day (`keepDays`), and the template's id kept, with the day Didit says it
+ * purges it: one whose five years ended, or whose person's deletion ran, within the hour keeps none.
+ * When Didit kept no template it was asked to, the number holds no face (`faceLost`), so its next
+ * check keeps one. Then Didit is asked about every
  * session opened that gave no signature, and each it refused, Declined or In Review, is kept with its
  * code (`reasonFor`). Then each session released: refused, deleted in Didit at once, without waiting
  * for the app to ask; any other a day after it opened; face and all. Its Didit user goes in the
@@ -417,17 +414,18 @@ export const POSSIBLE_FACE = 70
  * purged by its id, and its Didit user deleted, every session of it and any template kept on it with
  * it; and, for each face whose five years since Didit first kept it are over, its template purged,
  * deleted by its person or not, and with it its number's scrambled copies and the mark of its
- * deletion. Then each deletion that ran 90 days ago, each payment first used 30 days ago, and the
- * reference of each gift whose session's hour is over, forgotten. A deletion or a question Didit does
- * not answer stays, for the next sweep. Logs without the session: how many deletions and questions
- * failed and why the last did (`why`), and what Didit said it did with a face when it kept no
- * template it was asked to, when that is shaped as a code (`loggable`).
+ * deletion. Then each template Didit kept unasked (`strays`), purged. Then each deletion that ran 90
+ * days ago, each payment first used 30 days ago, and the reference of each gift whose session's hour
+ * is over, forgotten. A deletion, a purge or a question Didit does not answer stays, for the next
+ * sweep. Logs without the session: how many deletions, purges and questions failed and why the last
+ * did (`why`), and what Didit said it did with a face when it kept no template it was asked to, when
+ * that is shaped as a code (`loggable`).
  */
 export async function sweep(deps: { store: Store; checks: Record<Check, FaceCheck>; vendorKey: Uint8Array; now?: () => number; log?: (line: string) => void }): Promise<void> {
   const log = deps.log ?? ((line) => console.log(line))
   const { store, checks } = deps
   const now = (deps.now ?? Date.now)()
-  const failed = { sessions: 0, asked: 0, faces: 0, ended: 0, sessionsWhy: '', askedWhy: '', facesWhy: '', endedWhy: '' }
+  const failed = { sessions: 0, asked: 0, faces: 0, ended: 0, strays: 0, sessionsWhy: '', askedWhy: '', facesWhy: '', endedWhy: '', straysWhy: '' }
   /** Deletes a session in Didit, keeping its face template for `days` days if given: what Didit did, or null when it did not answer. */
   const remove = async (sessionId: string, check: Check, days?: number) => {
     try {
@@ -444,13 +442,15 @@ export async function sweep(deps: { store: Store; checks: Record<Check, FaceChec
     // deletion run, within the session's hour, and that end wins.
     const number = store.signedFor(sessionId)
     const vendorData = number === undefined ? undefined : numberHash(deps.vendorKey, number)
-    const face = keepFace && vendorData !== undefined ? store.heldFace(vendorData) : undefined
-    const days = face && face.until > now ? keepDays(face.until, now) : undefined
+    const face = keepFace && vendorData !== undefined ? store.heldFace(vendorData, now) : undefined
+    const days = face && keepDays(face.until, now)
     const deleted = await remove(sessionId, check, days)
     if (deleted === null) continue
-    if (days !== undefined && deleted.template) store.setTemplate(vendorData!, deleted.template)
+    if (days !== undefined && deleted.template) store.setTemplate(vendorData!, deleted.template.template, deleted.template.expiresAt)
+    // Kept as no template, or gone already, as with a Didit user deleted meanwhile: the number holds no face.
+    else if (days !== undefined) store.faceLost(vendorData!)
     store.deleted(sessionId)
-    if (days !== undefined && deleted.outcome !== 'retained_with_user' && deleted.outcome !== 'gone') log(`verifier: Didit kept no face template for a deleted session (${loggable(deleted.outcome) ? deleted.outcome : 'no code'})`)
+    if (days !== undefined && !deleted.template) log(`verifier: Didit kept no face template for a deleted session (${loggable(deleted.outcome) ? deleted.outcome : 'no code'})`)
   }
 
   for (const { sessionId, kind: check } of store.undecided()) {
@@ -480,7 +480,7 @@ export async function sweep(deps: { store: Store; checks: Record<Check, FaceChec
   // kept on it whose id the file does not have.
   for (const vendorData of store.deletionsDue(now)) {
     try {
-      const template = store.heldFace(vendorData)?.template
+      const template = store.heldFace(vendorData, now)?.template
       if (template) await checks.face.purgeTemplates([template])
       await checks.face.deleteUser(vendorData)
       store.faceDeleted(vendorData, now)
@@ -501,6 +501,15 @@ export async function sweep(deps: { store: Store; checks: Record<Check, FaceChec
       failed.endedWhy = why(error)
     }
   }
+  for (const template of store.strays()) {
+    try {
+      await checks.face.purgeTemplates([template])
+      store.strayGone(template)
+    } catch (error) {
+      failed.strays++
+      failed.straysWhy = why(error)
+    }
+  }
   store.forget(now - DELETED_KEPT_MS, now - PAYMENT_KEPT_MS, now - SIGNED_FOR_MS)
 
   const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
@@ -508,19 +517,25 @@ export async function sweep(deps: { store: Store; checks: Record<Check, FaceChec
   if (failed.asked) log(`verifier: Didit did not say what ${plural(failed.asked, 'session')} came to, asked again at the next sweep (${failed.askedWhy})`)
   if (failed.faces) log(`verifier: ${plural(failed.faces, 'face deletion')} could not be finished in Didit, tried again at the next sweep (${failed.facesWhy})`)
   if (failed.ended) log(`verifier: ${plural(failed.ended, 'face')} past ${failed.ended === 1 ? 'its' : 'their'} five years could not be purged in Didit, tried again at the next sweep (${failed.endedWhy})`)
+  if (failed.strays) log(`verifier: ${plural(failed.strays, 'face template')} Didit kept unasked could not be purged, tried again at the next sweep (${failed.straysWhy})`)
 }
 
 /**
  * Every hour: each Didit user whose newest session opened USER_KEPT_MS ago or more deleted, with
  * every session of it, so what its checks left there (a name, a birth date, its IDs' countries) goes
- * about a day after its last check. While Didit holds its number's face, that face is kept, with no
- * user, for the days left till its day (`keepDays`): the id of the first template Didit says it kept
- * is kept, when the file has none, and any other is purged, so a number keeps one template. Any
- * other user goes with its templates. A user whose number has a session that gave a signature and is
- * not yet deleted in Didit waits: that session's deletion keeps the face. The application is the
- * verifier's alone, so each of its users is a number's. Whether Didit listed its users, so the next
- * pass is due in an hour; a user Didit does not delete waits for it. Logs, without a user, why the
- * list failed, or how many deletions failed and why the last did.
+ * about a day after its last check. Each is read again from Didit just before it goes, and the file
+ * asked again then, as a check may have opened a session or given a signature since the list: a user
+ * whose newest session is younger, or whose number has a session that gave a signature and is not
+ * yet deleted in Didit, waits (that session's deletion keeps the face). While Didit holds its number's
+ * face, that face is kept, with no user, for the days left till its day (`keepDays`): first the
+ * templates Didit keeps on the user are listed, the one the file names kept (or, with none named, the
+ * first, its id kept at once), and every other purged; then the user goes, and the file keeps the day
+ * Didit says it purges the one kept. A purge Didit does not answer leaves the user for the next hour.
+ * A template Didit keeps beside it unasked goes to `strays`, which the sweep purges, so no template
+ * id is ever lost. A face whose template Didit no longer keeps is no face (`faceLost`). Any other user
+ * goes with its templates. The application is the verifier's alone, so each of its users is a
+ * number's. Whether Didit listed its users, so the next pass is due in an hour. Logs, without a user,
+ * why the list failed, or how many users could not be deleted and why the last could not.
  */
 export async function sweepUsers(deps: { store: Store; check: FaceCheck; vendorKey: Uint8Array; now?: () => number; log?: (line: string) => void }): Promise<boolean> {
   const log = deps.log ?? ((line) => console.log(line))
@@ -533,26 +548,47 @@ export async function sweepUsers(deps: { store: Store; check: FaceCheck; vendorK
     log(`verifier: Didit did not list its users, asked again at the next sweep (${why(error)})`)
     return false
   }
-  const waiting = new Set<string>()
-  for (const { sessionId } of store.due(Number.MAX_SAFE_INTEGER)) {
+  /** Whether the number under this `vendor_data` has a session that gave a signature, not yet deleted in Didit: read now. */
+  const waiting = (vendorData: string) => store.due(Number.MAX_SAFE_INTEGER).some(({ sessionId }) => {
     const number = store.signedFor(sessionId)
-    if (number !== undefined) waiting.add(numberHash(deps.vendorKey, number))
-  }
+    return number !== undefined && numberHash(deps.vendorKey, number) === vendorData
+  })
+  const old = (user: DiditUser | null) => user !== null && user.lastSessionAt <= now - USER_KEPT_MS
   let failed = 0
   let failedWhy = ''
-  for (const { vendorData, lastSessionAt } of users) {
-    if (lastSessionAt > now - USER_KEPT_MS || waiting.has(vendorData)) continue
+  for (const listed of users) {
+    if (!old(listed)) continue
+    const { vendorData } = listed
     try {
-      const face = store.heldFace(vendorData)
-      if (!face || face.until <= now) {
+      if (!old(await check.user(vendorData)) || waiting(vendorData)) continue
+      const face = store.heldFace(vendorData, now)
+      if (!face) {
+        await check.deleteUser(vendorData)
+        continue
+      }
+      const listedTemplates = await check.templatesOf(vendorData)
+      const keep = face.template === null ? listedTemplates[0] : listedTemplates.find((t) => t.template === face.template)
+      if (face.template === null) {
+        // Held, named nowhere, and on no user: Didit keeps no template of it.
+        if (!keep) {
+          await check.deleteUser(vendorData)
+          store.faceLost(vendorData)
+          continue
+        }
+        store.setTemplate(vendorData, keep.template, keep.expiresAt)
+      }
+      const others = listedTemplates.filter((t) => t !== keep).map((t) => t.template)
+      if (others.length > 0) await check.purgeTemplates(others)
+      // N's template is kept with no user already, from an earlier user: this one goes with what is left on it.
+      if (!keep) {
         await check.deleteUser(vendorData)
         continue
       }
       const kept = await check.deleteUser(vendorData, keepDays(face.until, now))
-      const template = face.template ?? kept[0]
-      if (!face.template && template) store.setTemplate(vendorData, template)
-      const others = kept.filter((other) => other !== template)
-      if (others.length > 0) await check.purgeTemplates(others)
+      const mine = kept.find((t) => t.template === keep.template)
+      if (mine) store.setTemplate(vendorData, mine.template, mine.expiresAt ?? keep.expiresAt)
+      else store.faceLost(vendorData)
+      store.addStrays(kept.filter((t) => t !== mine).map((t) => t.template))
     } catch (error) {
       failed++
       failedWhy = why(error)
@@ -623,7 +659,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     if (store.faceTries(number) >= FACE_TRIES) throw new HttpError(409, 'face_tries_used')
     // Didit keeps N's face with no user once its user is deleted, so the face workflow, which declines
     // a face it has seen, would refuse N's own, its free try spent for nothing.
-    if (store.faceKept(vendorData(number))) throw new HttpError(409, 'face_kept')
+    if (store.faceKept(vendorData(number), now())) throw new HttpError(409, 'face_kept')
     let session
     try {
       session = await checks.face.check.createSession({ vendorData: vendorData(number), callback })
@@ -800,7 +836,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     }
   }
 
-  /** The faces Didit's face search finds like this selfie: one search a check, for both face rules. */
+  /** The faces Didit's face search finds like this selfie (`sameFace`). */
   async function faceSearch(photo: Uint8Array): Promise<FaceMatch[]> {
     try {
       return await checks.face.check.faceSearch(photo)
@@ -810,37 +846,49 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
   }
 
   /**
-   * The numbers, by `vendor_data`, whose faces these are, each at its highest similarity, as the file
-   * knows them now: read again inside the queue (`settle`), as a session of the same person under
-   * another number may have given its signature meanwhile. A session's face is the number's it gave a
-   * signature to, and only if Didit holds it under that number's `vendor_data`: a session that gave
-   * none is nobody's face, as anyone who knows a number can open one. A kept template's face is the
-   * number whose face the file keeps as that template (`faces`), or, while Didit still holds it under
-   * its user, that user's.
+   * The numbers, by `vendor_data`, whose faces Didit's list names, as the file knows them now: read
+   * again inside the queue (`settle`), as a session of the same person under another number may have
+   * given its signature meanwhile. A session's face is the number's it gave a signature to, and only if
+   * Didit holds it under that number's `vendor_data`: a session that gave none is nobody's face, as
+   * anyone who knows a number can open one. A kept template's face is the number whose face the file
+   * keeps as that template (`faces`), or, while that number's Didit user lasts, its first day, the
+   * number of the user Didit keeps it on.
    */
-  function faceOwners(matches: FaceMatch[]): Map<string, number> {
-    const kept = store.templateOwners(matches.filter((match) => match.source === 'retained_template' && match.templateId !== '').map((match) => match.templateId))
-    const owners = new Map<string, number>()
+  function faceOwners(matches: FaceMatch[]): Set<string> {
+    const kept = store.templateOwners(matches.filter((match) => match.source === 'retained_template' && match.templateId !== '').map((match) => match.templateId), now())
+    const owners = new Set<string>()
     for (const match of matches) {
-      let owner: string | undefined
       if (match.source === 'session') {
         const number = store.signedFor(match.sessionId)
-        if (number !== undefined && vendorData(number) === match.vendorData) owner = match.vendorData
-      } else if (match.source === 'retained_template') owner = kept.get(match.templateId) ?? (match.vendorData || undefined)
-      if (owner !== undefined) owners.set(owner, Math.max(match.similarity, owners.get(owner) ?? 0))
+        if (number !== undefined && vendorData(number) === match.vendorData) owners.add(match.vendorData)
+      } else if (match.source === 'retained_template') {
+        const owner = kept.get(match.templateId) ?? match.vendorData
+        if (owner) owners.add(owner)
+      }
     }
     return owners
   }
 
   /**
-   * Whether the selfie is the face Didit holds of this number, for a number whose face it holds: the
-   * face search must find (`faceOwners`), at SAME_FACE or more, a face of this number's own: the
-   * template Didit kept of it, or a session it signed. A number whose face its person deleted, or whose
-   * five years are over, holds none to compare: the check passes (README.md, FAQ). Whether the file
-   * still keeps its face signature does not matter, as after a key change. Otherwise `different_face`.
+   * Whether the selfie is the face Didit holds of this number, for a number whose face it holds: a face
+   * of its own, found at SAME_FACE or more. Once N's Didit user is gone, Didit keeps N's template with
+   * no user, and the session's own list (`decision.matches`) names it, by the id the file keeps: it
+   * decides. Else, as in N's first day, when Didit keeps N's face on N's user and leaves it out of the
+   * list, a face search (`faceSearch`): the template kept on N's user, or a session N signed. A number
+   * whose face its person deleted, or Didit no longer keeps, or whose five years are over, holds none
+   * to compare: the check passes (README.md, FAQ). Whether the file still keeps its face signature does
+   * not matter, as after a key change. Otherwise `different_face`.
    */
-  function sameFace(sessionId: string, decision: Decision, faces: Map<string, number>): void {
-    if ((faces.get(decision.vendorData) ?? 0) < SAME_FACE) throw refuse(sessionId, decision, 'different_face')
+  async function sameFace(sessionId: string, decision: Decision, number: bigint, photo: Uint8Array): Promise<void> {
+    const face = store.heldFace(decision.vendorData, now())
+    if (!face) return
+    const listed = face.template === null ? undefined : decision.matches.find((match) => match.source === 'retained_template' && match.templateId === face.template)
+    const found = listed ? [listed] : await faceSearch(photo)
+    const own = (match: FaceMatch) =>
+      match.source === 'retained_template'
+        ? (face.template !== null && match.templateId === face.template) || match.vendorData === decision.vendorData
+        : match.source === 'session' && match.sessionId !== sessionId && match.vendorData === decision.vendorData && store.signedFor(match.sessionId) === number
+    if (!found.some((match) => match.similarity >= SAME_FACE && own(match))) throw refuse(sessionId, decision, 'different_face')
   }
 
   /** The store's answer, as the refusal it is. */
@@ -916,7 +964,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
       const decision = await decided('face', sessionId, number)
       const { photo, embedded } = await selfie('face', sessionId, decision)
       // A face session opened before N's face was kept, as by an ID check meanwhile.
-      if (!again && store.faceKept(decision.vendorData)) sameFace(sessionId, decision, faceOwners(await faceSearch(photo)))
+      if (!again) await sameFace(sessionId, decision, number, photo)
       // Signed, with the list its facts were made from beside it, and kept without it.
       signature = sign('face', number, faceList(embedder.model, embedded, saltsOf(deps.hashKeys.salt, sessionId)))
     } catch (error) {
@@ -982,29 +1030,31 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
   /**
    * Whether another number already holds an ID check for this person, by its scrambled copy
    * (copies.ts): one that holds the same copy, and
-   * - while Didit holds its face, the check's face search finds the selfie like it, at POSSIBLE_FACE
-   *   or more (`faces`, from `faceOwners`): the same face is refused, `known_person`, and a different face passes,
-   *   a stranger who shares a name and a birth date, and both are kept;
-   * - once its person deleted the face, `known_name`, unless it is in `twoPeople`: its ID and this one
-   *   are of one country and one type, and show national numbers, which then differ, as the same one
-   *   is refused before, `known_document`;
+   * - while Didit holds its face, the session's own list of faces like its selfie names it (`faces`,
+   *   from `faceOwners`): Didit lists only faces past its own threshold, so a face named is the same
+   *   face, refused, `known_person`, and a face not named passes, a stranger who shares a name and a
+   *   birth date, and both are kept;
+   * - once Didit no longer holds the face (its person deleted it, or Didit kept no template of it),
+   *   `known_name`, unless it is in `twoPeople`: its ID and this one are of one country and one type,
+   *   and show national numbers, which then differ, as the same one is refused before,
+   *   `known_document`;
    * - with nothing kept for its face, never: its five years are over, and its copy with them.
    * `known_person` first, when both apply. A number that holds an ID or strong signature is never
    * refused by it: another ID of the same person is always fine, as its face matched its document.
    */
-  function seenBefore(copy: Uint8Array, decision: Decision, twoPeople: Set<string>, faces: Map<string, number>): 'known_person' | 'known_name' | undefined {
+  function seenBefore(copy: Uint8Array, decision: Decision, twoPeople: Set<string>, faces: Set<string>): 'known_person' | 'known_name' | undefined {
     let seen: 'known_name' | undefined
     for (const vendorData of store.holders(copy)) {
       if (vendorData === decision.vendorData) continue
-      const face = store.face(vendorData)
-      if (face === 'held' && (faces.get(vendorData) ?? 0) >= POSSIBLE_FACE) return 'known_person'
+      const face = store.face(vendorData, now())
+      if (face === 'held' && faces.has(vendorData)) return 'known_person'
       if (face === 'deleted' && !twoPeople.has(vendorData)) seen = 'known_name'
     }
     return seen
   }
 
   /**
-   * The numbers whose person deleted the face that hold this name copy and the mark of a national
+   * The numbers whose face Didit no longer holds that hold this name copy and the mark of a national
    * number on an ID of this one's country and type: two people, if their numbers differ. Slow on
    * purpose, one scramble each, so made before the queue; a number whose face is deleted meanwhile is
    * not among them, and stays refused.
@@ -1012,7 +1062,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
   async function namesakes(copy: Uint8Array | undefined, decision: Decision): Promise<Set<string>> {
     const national = nationalOf(decision)
     if (!copy || !national) return new Set()
-    const deleted = store.holders(copy).filter((vendorData) => vendorData !== decision.vendorData && store.face(vendorData) === 'deleted')
+    const deleted = store.holders(copy).filter((vendorData) => vendorData !== decision.vendorData && store.face(vendorData, now()) === 'deleted')
     const marked = await Promise.all(deleted.map(async (vendorData) => (store.holdsMark(vendorData, await markOf(deps.hashKeys.copies, vendorData, national)) ? vendorData : null)))
     return new Set(marked.filter((vendorData) => vendorData !== null))
   }
@@ -1054,9 +1104,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     const numbers = again ? [] : await numbersOf(deps.hashKeys.copies, decision)
     if (!again && numbers.length === 0) throw refuse(sessionId, decision, 'id_unclear')
     const { photo, embedded } = await selfie(kind, sessionId, decision)
-    // One face search a check, not again within its hour: for N's own face, and for another number's.
-    const matches = again ? [] : await faceSearch(photo)
-    if (!again && store.faceKept(decision.vendorData)) sameFace(sessionId, decision, faceOwners(matches))
+    if (!again) await sameFace(sessionId, decision, number, photo)
     const salts = saltsOf(deps.hashKeys.salt, sessionId)
     const list = idList(embedder.model, embedded, document, confirmedBy, salts)
     // An ID check is a face check and a document, and the strong way is the photo way and the
@@ -1071,7 +1119,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
       const held = store.signatures(number)
       // Here, one at a time, so two checks of one person or one document at once never both pass.
       if (!again) {
-        const seen = copy && held.id.length === 0 && held.strong.length === 0 ? seenBefore(copy, decision, twoPeople, faceOwners(matches)) : undefined
+        const seen = copy && held.id.length === 0 && held.strong.length === 0 ? seenBefore(copy, decision, twoPeople, faceOwners(decision.matches)) : undefined
         if (seen === 'known_person') throw refuse(sessionId, decision, seen)
         if (numbers.some((copy) => store.holders(copy).some((vendorData) => vendorData !== decision.vendorData))) throw refuse(sessionId, decision, 'known_document')
         if (seen === 'known_name') throw refuse(sessionId, decision, seen)
@@ -1174,7 +1222,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
    */
   async function deleteFace(body: Record<string, unknown>): Promise<[number, unknown]> {
     const number = numberOf(fields(body, ['number']).number)
-    if (!store.faceKept(vendorData(number))) throw new HttpError(409, 'nothing_to_delete')
+    if (!store.faceKept(vendorData(number), now())) throw new HttpError(409, 'nothing_to_delete')
     store.askDeletion(vendorData(number), now() + DELETE_AFTER_MS)
     return [200, { deletion: deletionOf(number) }]
   }

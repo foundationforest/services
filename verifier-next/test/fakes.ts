@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { newSeed, verifierNumber } from '@foundationforest/keys'
 import { hex } from '@scure/base'
 
-import type { Check, Decision, Document, Expected, FaceCheck, FaceMatch, Government } from '../src/didit.ts'
+import type { Check, Decision, Document, Expected, FaceCheck, FaceMatch, Government, Template } from '../src/didit.ts'
 import { EMBEDDING_BYTES, FaceError, type Embedder } from '../src/face.ts'
 import { fromBytes32 } from '../src/number.ts'
 import { paymentHash, sessionHash } from '../src/store.ts'
@@ -27,7 +27,8 @@ const personIn = (url: string | null) => (url ?? '').split('/').at(-1) ?? ''
 
 /**
  * What a face check that passed looks like: approved, one liveness step approved, the person's
- * selfie. Its `vendor_data`, left empty, is the one the session was opened under (`FakeFaceCheck.set`).
+ * selfie. Its `vendor_data`, left empty, is the one the session was opened under (`FakeFaceCheck.set`),
+ * and its `matches` are Didit's when it is asked (`FakeFaceCheck.decision`).
  */
 export const passed = (person: string, over: Partial<Decision> = {}): Decision => ({
   workflowId: FACE_WORKFLOW,
@@ -37,6 +38,7 @@ export const passed = (person: string, over: Partial<Decision> = {}): Decision =
   documents: [],
   government: [],
   faceMatches: [],
+  matches: [],
   risks: [],
   faceImage: selfie(person),
   document: null,
@@ -131,12 +133,15 @@ export const refusedWith = (risks: string[], over: Partial<Decision> = {}): Deci
 export const SAME = 97
 export const OTHER = 12
 
+/** A day, in ms: what Didit keeps a template for, a number of. */
+const DAY = 86_400_000
+
 /**
  * One Didit application, as the three checks share it: the sessions it holds, open or decided, each
  * under its Didit user's `vendor_data`, and the decisions of those that came to one; its users, each
  * with when its newest session opened, by `clock`; and the face templates it kept, by id, each under
  * its user's `vendor_data`, or none once that user was deleted keeping it, of the person its selfie
- * showed.
+ * showed, till it expires, by `clock`: then it is purged, as Didit purges one.
  */
 export class FakeApplication {
   readonly sessions = new Map<string, Decision>()
@@ -144,11 +149,19 @@ export class FakeApplication {
   readonly held = new Map<string, string>()
   /** Each Didit user, by `vendor_data`: when its newest session opened. */
   readonly users = new Map<string, number>()
-  readonly templates = new Map<string, { vendorData: string | null; person: string }>()
+  readonly templates = new Map<string, { vendorData: string | null; person: string; expiresAt: number }>()
   /** Each template purged, by id, in order. */
   readonly purged: string[] = []
-  /** The clock Didit opens sessions by: the verifier's, in the harness. */
+  /** The clock Didit opens sessions and keeps templates by: the verifier's, in the harness. */
   clock: () => number = Date.now
+  /** How like their own face a person's selfie is found, in percent: SAME unless a test sets it, as for a selfie in bad light. */
+  likeness = SAME
+
+  /** The templates Didit keeps now: one past its day is purged. */
+  live(): [string, { vendorData: string | null; person: string; expiresAt: number }][] {
+    for (const [template, face] of this.templates) if (face.expiresAt <= this.clock()) this.templates.delete(template)
+    return [...this.templates]
+  }
 }
 
 /**
@@ -189,6 +202,15 @@ export class FakeFaceCheck implements FaceCheck {
   readonly keepDays: number[] = []
   /** How many times Didit was asked what a session decided. */
   asked = 0
+  /** The days Didit keeps a template it is asked to keep, whatever it is asked: unset, as asked. */
+  retention: number | undefined
+  /** Each Didit user read alone, by `vendor_data`, in order. */
+  readonly read: string[] = []
+  /**
+   * Run as Didit takes each call of the hourly pass, before it answers (a list once it has read its
+   * users): what happens meanwhile, as a check that comes then.
+   */
+  meanwhile: ((call: 'list' | 'user' | 'templatesOf' | 'deleteUser', vendorData: string) => Promise<void>) | undefined
   /**
    * Each Didit user deleted, by `vendor_data`, in order, and those deleted keeping their face; with
    * `usersDown`, Didit does not answer a user's deletion, and with `listDown`, a list of users.
@@ -202,13 +224,20 @@ export class FakeFaceCheck implements FaceCheck {
   /** Each face searched for, by the person its photo shows; with `searchDown`, Didit does not answer a search. */
   readonly searched: string[] = []
   searchDown = false
-  /** How like their own face a person's selfie is found, in percent: SAME unless a test sets it, as for a selfie in bad light. */
-  likeness = SAME
   #gate: Promise<void> | undefined
 
   constructor(application: FakeApplication = new FakeApplication()) {
     this.application = application
     this.sessions = application.sessions
+  }
+
+  /** The application's: the same for the three checks. */
+  get likeness(): number {
+    return this.application.likeness
+  }
+
+  set likeness(value: number) {
+    this.application.likeness = value
   }
 
   async createSession({ vendorData, callback, expected }: { vendorData: string; callback?: string; expected?: Expected }) {
@@ -240,23 +269,51 @@ export class FakeFaceCheck implements FaceCheck {
     }
   }
 
+  /** What the session came to, with the faces its liveness step lists like its selfie (`listed`). */
   async decision(sessionId: string) {
     this.asked++
     this.waiting++
     try {
       await (this.#gate ?? new Promise((r) => setImmediate(r)))
       if (this.down) throw this.fail
-      return this.sessions.get(sessionId) ?? null
+      const decision = this.sessions.get(sessionId)
+      return decision ? { ...decision, matches: this.listed(decision) } : null
     } finally {
       this.waiting--
     }
   }
 
+  /**
+   * The faces Didit lists like a decision's selfie, as its liveness step does: those of the same
+   * person, past its threshold, at `likeness`: each Approved session it holds and each template it
+   * keeps, its own user's left out. Read when the decision is asked, as if each session had finished
+   * after every other: two checks of one person at once each name the other.
+   */
+  listed(decision: Decision): FaceMatch[] {
+    const who = personIn(decision.faceImage)
+    if (!who) return []
+    return [
+      ...[...this.sessions]
+        .filter(([, d]) => d.vendorData !== decision.vendorData && d.status === 'Approved' && personIn(d.faceImage) === who)
+        .map(([sessionId, d]) => ({ sessionId, source: 'session', templateId: '', vendorData: d.vendorData, similarity: this.likeness })),
+      ...this.application
+        .live()
+        .filter(([, t]) => t.vendorData !== decision.vendorData && t.person === who)
+        .map(([templateId, t]) => ({ sessionId: '', source: 'retained_template', templateId, vendorData: t.vendorData ?? '', similarity: this.likeness })),
+    ]
+  }
+
+  /** When a template kept now for `days` days expires: `retention` days on, when set. */
+  #expires(days: number): number {
+    return this.application.clock() + (this.retention ?? days) * DAY
+  }
+
   /** A face kept, as Didit keeps one: a new template, under its user, of the person the selfie shows. */
-  #keep(decision: Decision): string {
+  #keep(decision: Decision, days: number): Template {
     const template = randomUUID()
-    this.application.templates.set(template, { vendorData: decision.vendorData, person: personIn(decision.faceImage) })
-    return template
+    const expiresAt = this.#expires(days)
+    this.application.templates.set(template, { vendorData: decision.vendorData, person: personIn(decision.faceImage), expiresAt })
+    return { template, expiresAt }
   }
 
   async deleteSession(sessionId: string, keepDays?: number) {
@@ -269,12 +326,13 @@ export class FakeFaceCheck implements FaceCheck {
     if (!decision || keepDays === undefined) return { outcome: 'deleted', template: null }
     this.keptFaces.push(sessionId)
     this.keepDays.push(keepDays)
-    return { outcome: this.outcome, template: this.outcome === 'retained_with_user' ? this.#keep(decision) : null }
+    return { outcome: this.outcome, template: this.outcome === 'retained_with_user' ? this.#keep(decision, keepDays) : null }
   }
 
   /** The user and every session of it, open ones too; its templates purged, or with `keepDays` kept with no user. */
   async deleteUser(vendorData: string, keepDays?: number) {
     if (this.usersDown) throw this.fail
+    await this.meanwhile?.('deleteUser', vendorData)
     this.deletedUsers.push(vendorData)
     if (keepDays !== undefined) {
       this.keptUsers.push(vendorData)
@@ -286,21 +344,42 @@ export class FakeFaceCheck implements FaceCheck {
       this.sessions.delete(sessionId)
     }
     this.application.users.delete(vendorData)
-    const kept: string[] = []
-    for (const [template, face] of this.application.templates) {
+    const kept: Template[] = []
+    for (const [template, face] of this.application.live()) {
       if (face.vendorData !== vendorData) continue
       if (keepDays === undefined) this.application.templates.delete(template)
       else {
         face.vendorData = null
-        kept.push(template)
+        face.expiresAt = this.#expires(keepDays)
+        kept.push({ template, expiresAt: face.expiresAt })
       }
     }
     return kept
   }
 
+  /** Its users as they were when asked, whatever happens `meanwhile`. */
   async listUsers() {
     if (this.listDown) throw this.fail
-    return [...this.application.users].map(([vendorData, lastSessionAt]) => ({ vendorData, lastSessionAt }))
+    const users = [...this.application.users].map(([vendorData, lastSessionAt]) => ({ vendorData, lastSessionAt }))
+    await this.meanwhile?.('list', '')
+    return users
+  }
+
+  async user(vendorData: string) {
+    if (this.listDown) throw this.fail
+    await this.meanwhile?.('user', vendorData)
+    this.read.push(vendorData)
+    const lastSessionAt = this.application.users.get(vendorData)
+    return lastSessionAt === undefined ? null : { vendorData, lastSessionAt }
+  }
+
+  async templatesOf(vendorData: string) {
+    if (this.listDown) throw this.fail
+    await this.meanwhile?.('templatesOf', vendorData)
+    return this.application
+      .live()
+      .filter(([, face]) => face.vendorData === vendorData)
+      .map(([template, face]) => ({ template, expiresAt: face.expiresAt }))
   }
 
   async purgeTemplates(templates: string[]) {
@@ -329,7 +408,7 @@ export class FakeFaceCheck implements FaceCheck {
       ...[...this.sessions]
         .filter(([, d]) => d.faceImage)
         .map(([sessionId, d]) => ({ sessionId, source: 'session', templateId: '', vendorData: d.vendorData, similarity: like(personIn(d.faceImage)) })),
-      ...[...this.application.templates].map(([templateId, t]) => ({ sessionId: '', source: 'retained_template', templateId, vendorData: t.vendorData ?? '', similarity: like(t.person) })),
+      ...this.application.live().map(([templateId, t]) => ({ sessionId: '', source: 'retained_template', templateId, vendorData: t.vendorData ?? '', similarity: like(t.person) })),
     ]
   }
 }
@@ -447,7 +526,7 @@ const TABLES = [
   'CREATE TABLE country_tries (payment BLOB NOT NULL, country TEXT NOT NULL, tries INTEGER NOT NULL, PRIMARY KEY (payment, country)) WITHOUT ROWID',
   'CREATE TABLE deletions (owner BLOB PRIMARY KEY, runs_at INTEGER NOT NULL, done_at INTEGER) WITHOUT ROWID',
   'CREATE TABLE face_tries (number BLOB PRIMARY KEY, tries INTEGER NOT NULL) WITHOUT ROWID',
-  'CREATE TABLE faces (owner BLOB PRIMARY KEY, until INTEGER NOT NULL, deleted INTEGER NOT NULL, template TEXT) WITHOUT ROWID',
+  'CREATE TABLE faces (owner BLOB PRIMARY KEY, until INTEGER NOT NULL, deleted INTEGER NOT NULL, template TEXT, expires INTEGER) WITHOUT ROWID',
   'CREATE TABLE gifts (number BLOB PRIMARY KEY, reference BLOB, at INTEGER) WITHOUT ROWID',
   'CREATE TABLE id_gifts (session BLOB PRIMARY KEY, reference BLOB NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID',
   'CREATE TABLE opened (session_id TEXT PRIMARY KEY, kind TEXT NOT NULL, opened_at INTEGER NOT NULL, payment BLOB, try INTEGER, country TEXT, document_type TEXT) WITHOUT ROWID',
@@ -455,6 +534,7 @@ const TABLES = [
   'CREATE TABLE refused (session_id TEXT PRIMARY KEY, code TEXT NOT NULL, owner BLOB NOT NULL, gone INTEGER NOT NULL) WITHOUT ROWID',
   'CREATE TABLE sessions (hash BLOB PRIMARY KEY, number BLOB NOT NULL, kind TEXT NOT NULL, gift INTEGER NOT NULL) WITHOUT ROWID',
   'CREATE TABLE signatures (number BLOB NOT NULL, key TEXT NOT NULL, facts BLOB NOT NULL, signature BLOB NOT NULL, PRIMARY KEY (number, key, facts)) WITHOUT ROWID',
+  'CREATE TABLE strays (template TEXT PRIMARY KEY) WITHOUT ROWID',
   'CREATE TABLE to_delete (session_id TEXT PRIMARY KEY, kind TEXT NOT NULL, signed_at INTEGER NOT NULL, keep_face INTEGER NOT NULL) WITHOUT ROWID',
 ]
 
@@ -466,8 +546,10 @@ const TABLES = [
  * that opened it while it is open, or null; of those, each refused, with its code; each number's face
  * tries; the numbers given the face gift, and the sessions given an ID check's; each payment that
  * opened an ID session, by its Checkout Session's id, with its tries and whether it is used up; by
- * `vendor_data`, each number whose face Didit holds, each whose person deleted it, how many scrambled
- * copies of each kind it holds, and each face deletion with what became of it.
+ * `vendor_data`, each number whose face Didit holds, each whose face it holds no more (its person
+ * deleted it, or Didit kept no template of it), how many scrambled copies of each kind it holds, and
+ * each face deletion with what became of it; and how many templates Didit kept unasked wait to be
+ * purged.
  */
 export type Kept = {
   sessions: [string, bigint, Check][]
@@ -486,19 +568,20 @@ export type Kept = {
   /** By keyed hash, how many marks of a national number each number holds. */
   marks?: [string, number][]
   deletions?: [string, 'requested' | 'done'][]
+  strays?: number
   /** Text, or bytes such as a reference's hash, that is nowhere in the file. */
   never: (string | Uint8Array)[]
 }
 
 /**
- * The file holds thirteen tables and nothing else: each session that gave a signature as the hash of
+ * The file holds fourteen tables and nothing else: each session that gave a signature as the hash of
  * its id, next to its number and its check; the signatures each number holds, by key; those sessions
  * not yet deleted in Didit, by id; each number's face tries; the sessions opened that gave no
  * signature and are not yet deleted, by id, each with the hash of the payment that opened it or none,
  * and those refused, with their codes; the numbers given the face gift and the sessions given an ID
  * check's, each with a hash of its reference while its hour lasts; each payment as the hash of its id, with its tries and whether
  * it is used up, and when; by the number's keyed hash, whose faces Didit holds, its scrambled copies
- * and its face deletions; and nothing else. None of `never` (names, birth dates, document numbers,
+ * and its face deletions; the templates Didit kept unasked, by id alone; and nothing else. None of `never` (names, birth dates, document numbers,
  * embeddings, a gift's reference) is anywhere in its bytes, no payment id and no other session id is in the
  * clear, and no journal is left beside it.
  */
@@ -519,7 +602,7 @@ export function assertKept(path: string, expected: Kept): void {
   const db = new DatabaseSync(path, { readOnly: true })
   try {
     const schema = db.prepare('SELECT sql FROM sqlite_master ORDER BY name').all()
-    assert.deepEqual(schema.map((t) => t.sql), TABLES, 'thirteen tables, and no index or other table beside them')
+    assert.deepEqual(schema.map((t) => t.sql), TABLES, 'fourteen tables, and no index or other table beside them')
     const sessions = db
       .prepare('SELECT hash, number, kind FROM sessions')
       .all()
@@ -586,9 +669,10 @@ export function assertKept(path: string, expected: Kept): void {
     const faces = db.prepare('SELECT owner FROM faces WHERE deleted = 0').all().map(owner).sort()
     assert.deepEqual(faces, [...(expected.faces ?? [])].sort(), 'by its keyed hash, each number whose face Didit holds')
     const deleted = db.prepare('SELECT owner, until, template FROM faces WHERE deleted = 1').all()
-    assert.deepEqual(deleted.map(owner).sort(), [...(expected.deletedFaces ?? [])].sort(), 'by its keyed hash, each number whose person deleted its face')
+    assert.deepEqual(deleted.map(owner).sort(), [...(expected.deletedFaces ?? [])].sort(), 'by its keyed hash, each number whose face Didit holds no more')
     assert.ok(deleted.every((r) => (r.until as number) > 0), 'each with the date its years end, which takes it and the copies')
-    assert.ok(deleted.every((r) => r.template === null), 'and no template’s id: the template was purged')
+    assert.ok(deleted.every((r) => r.template === null), 'and no template’s id: the template was purged, or never kept')
+    assert.equal((db.prepare('SELECT count(*) AS n FROM strays').get() as { n: number }).n, expected.strays ?? 0, 'the templates Didit kept unasked, by id alone, till they are purged')
     const copies = (kind: string) => db.prepare('SELECT owner, count(*) AS n FROM copies WHERE kind = ? GROUP BY owner').all(kind).map((r) => `${owner(r)} ${r.n}`).sort()
     assert.deepEqual(copies('name'), (expected.names ?? []).map(([v, n]) => `${v} ${n}`).sort(), 'by its keyed hash, how many scrambled copies of who the person is each number holds')
     assert.deepEqual(copies('number'), (expected.documents ?? []).map(([v, n]) => `${v} ${n}`).sort(), 'by its keyed hash, how many scrambled copies of a document’s numbers each number holds, one a key')
