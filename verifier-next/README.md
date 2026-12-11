@@ -60,7 +60,8 @@ One SQLite file of its own, fourteen tables, each column here in backticks; hash
 - **Deleting your face:** your app asks `POST /delete` with N, whose face Didit must hold; it runs 28
   days on, and `POST /delete/undo` stops it till then. It waits because it cannot be taken back and
   anyone who knows N can ask it: the app shows each ask (`deletion`, from `POST /signature`), and the
-  person has 28 days to undo one they did not make. On its day [the sweep](#the-sweep) runs it;
+  person has 28 days to undo one they did not make. On its day [the sweep](#the-sweep) runs it, and
+  an undo answers `409 nothing_to_undo`, even while Didit does not answer the sweep;
   `POST /signature` then answers `"deletion": {"state": "done", "doneOn": "<YYYY-MM-DD>"}` for 90
   days.
 - **What stays:** your number, with its tries, dates and gifts, as
