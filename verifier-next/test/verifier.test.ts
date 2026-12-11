@@ -1413,7 +1413,10 @@ test('a face is held only while Didit keeps its template: one kept fewer days th
     assert.deepEqual(await h.post('/delete', { number: n.toString() }), { status: 409, body: { error: 'nothing_to_delete' } })
     assert.deepEqual(await ask(ana({ personal_number: '' }), 'ana'), [403, 'known_name'], 'no face to compare: a match alone')
     assert.deepEqual(await ask(ana({ personal_number: 'NAT0002' }), 'eva'), [200, null], 'another national number on an ID of the same country and type: two people')
-    // n's next check keeps its face again, till the first one's date.
+    // n's next check keeps its face again, till the first one's date. A moment after eva's, so the
+    // sweep, which goes by when each was signed, reaches n's session last: at the same moment the order
+    // was by chance, and eva's new face, five years from now, could come last.
+    h.later(1)
     assert.deepEqual(await ask(ana({ issuing_state: 'IRL' }), 'ana', n), [200, null])
     h.ids.retention = h.faces.retention = undefined
     h.later(SIGNED_FOR_MS)
@@ -2239,6 +2242,42 @@ test('one payment, one ID check’s signatures, from a session it opened: a try 
     assert.equal(h.payments.state(unfinished), 'held')
     h.ids.set(sessions[0]!, passedId('eli', doc('Eli')))
     assert.equal((await idSignature(h, sessions[0]!, e)).status, 200, 'and its first session, once done, gives its signatures')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('a payment’s last try refused while an older session of it has its hold taken: the older one still keeps its signatures for the money taken', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    const payment = await h.paid(n)
+    const older = await h.idSession(passedId('gus', doc('Grant')), n, payment)
+    for (let i = 1; i < ID_TRIES; i++) await h.idSession(passedId('gus', doc('Grant'), { status: 'Declined' }), n, payment)
+    const last = h.sessionsOf(payment).at(-1)!
+    // Stripe takes the older session's hold, and its answer comes back only after the last try is refused.
+    const capture = h.payments.capture.bind(h.payments)
+    let taken!: () => void
+    const atStripe = new Promise<void>((resolve) => (taken = resolve))
+    let answer!: () => void
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    h.payments.capture = async (p: string) => {
+      const outcome = await capture(p)
+      taken()
+      await answered
+      return outcome
+    }
+    const signing = idSignature(h, older, n)
+    await atStripe
+    const refusing = idSignature(h, last, n)
+    // Long enough for the refusal to end the payment, were it not in the same queue.
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    answer()
+    const [signed, refused] = await Promise.all([signing, refusing])
+    assert.equal(signed.status, 200, JSON.stringify(signed.body))
+    assert.deepEqual(refused, { status: 403, body: { error: 'other' } })
+    assert.equal(h.payments.state(payment), 'taken')
+    assert.equal(own(signed.body.id).facts, own((await signatureBack(h, n)).body.id[0]).facts, 'kept for the money taken')
   } finally {
     await h.verifier.close()
   }
