@@ -5,8 +5,7 @@
     "moduleResolution": "nodenext",
     "lib": [
       "es2024",
-      "dom",
-      "dom.iterable"
+      "dom"
     ],
     "types": [
       "node"
@@ -21,12 +20,10 @@
     "noEmit": true
   },
   "include": [
-    "bench",
-    "src",
-    "credits",
     "client",
+    "src",
     "test",
-    "check-host.ts",
-    "check-email.ts"
+    "bench",
+    "scripts"
   ]
 }

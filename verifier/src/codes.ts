@@ -1,34 +1,37 @@
 // Every code the verifier answers, as `{"error": "<code>"}`, in one list: the server answers none
 // that is not here (its errors take a `Code`), README.md's Its API says each, and
 // test/readme.test.ts holds the two together. An app imports the list to say each code in its own
-// words. It imports nothing, so an app in a browser imports it as it is. A gift's own `bad_gift`
-// and `given` are not here: they ride inside a stamp's answer, in its `gift`, not as its error.
+// words. It imports nothing, so an app in a browser imports it as it is. A gift's own `bad_gift`,
+// `given` and `no_gift` are not here: they ride inside a signature's answer, in its `gift`, not as
+// its error.
 // PAYMENT_DONE, below the list, is no error: it is the one message the payment page posts.
 
 export const CODES = [
-  // 400: a body the route does not take
-  'not_json',
-  'not_an_object',
-  'expected_exactly_stampNumber',
-  'expected_exactly_stampNumber_and_returnUrl',
-  'expected_exactly_payment',
-  'expected_exactly_payment_and_returnUrl',
-  'expected_exactly_sessionId_and_stampNumber',
-  'expected_exactly_sessionId_and_stampNumber_and_payment',
+  // 400: a body the route does not take: not a JSON object of exactly its fields, each a string; or
+  // one of them not what it takes
+  'bad_request',
   'bad_session_id',
-  'bad_stamp_number',
+  'bad_number',
   'bad_return_url',
   'bad_payment',
+  'bad_way',
+  'bad_country',
+  'bad_document_type',
+  'no_strong_way',
   // 402
   'not_paid',
-  // 403: the check does not count. Didit's refusal, the first that applies in this order
-  // (didit.ts's REASONS), and then a session not the verifier's to judge, or one unfinished
+  // 403: the check does not count. The verifier's own refusals; Didit's, the first that applies in
+  // this order (didit.ts's REASONS); and then a session not the verifier's to judge, or one unfinished
   'known_person',
+  'known_document',
+  'known_name',
+  'different_face',
   'known_face',
-  'too_young',
+  'wrong_country',
   'face_mismatch',
   'id_unclear',
   'face_unclear',
+  'government_mismatch',
   'other',
   'unknown_session',
   'wrong_workflow',
@@ -37,7 +40,9 @@ export const CODES = [
   // 409
   'session_used',
   'payment_used',
+  'strong_tries_used',
   'face_tries_used',
+  'face_kept',
   'nothing_to_delete',
   'nothing_to_undo',
   // 404, 405, 413, 502, 503, 500

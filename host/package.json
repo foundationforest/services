@@ -2,28 +2,28 @@
   "name": "@forest/host",
   "version": "0.0.0",
   "private": true,
-  "description": "The Forest Foundation's host: the plug every host answers, with its storage, run with this service's choices, and credits: it sells them blind, and every write is paid from its folder's balance.",
+  "description": "The Forest Foundation's host: it answers the eleven requests of the standard's host API, keeps each profile's folder, its files and the conversations at it in one SQLite file and on a disk or in an S3 bucket, keeps only what counts, and charges every write by its size, from balances it keeps for folders and conversations, which credits fill and blind pieces it sells pay into; and pings the apps that ask when a knock reaches their folder.",
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
-    "node": ">=22.18"
+    "node": ">=24"
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/main.ts",
-    "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 --test-force-exit test/*.test.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=tap --test-force-exit test/*.test.ts",
     "check": "tsc --noEmit",
-    "bench": "node --disable-warning=ExperimentalWarning bench/throughput.ts",
-    "check-host": "node --disable-warning=ExperimentalWarning check-host.ts",
-    "check-email": "node --disable-warning=ExperimentalWarning check-email.ts"
+    "bench": "node --disable-warning=ExperimentalWarning bench/bench.ts",
+    "check-host": "node --disable-warning=ExperimentalWarning scripts/check-host.ts"
   },
   "dependencies": {
     "@cloudflare/privacypass-ts": "0.9.0",
-    "@foundationforest/folders": "file:../standard/folders",
+    "@foundationforest/conversations": "file:../standard/conversations",
+    "@foundationforest/hosts": "file:../standard/hosts",
+    "@foundationforest/keys": "file:../standard/keys",
     "@scure/base": "2.4.0"
   },
   "devDependencies": {
-    "@foundationforest/keys": "file:../standard/keys",
-    "@types/node": "22.20.2",
+    "@types/node": "24.19.4",
     "typescript": "5.9.3"
   }
 }

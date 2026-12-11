@@ -1,20 +1,9 @@
-# Each image fetches the standard and the markets itself (standard.sh) and installs its own
-# dependencies; no image copies the end-to-end test, and none takes what a service keeps when run by
-# hand.
+# Each image fetches the standard itself (standard.sh) and installs its own dependencies; none takes
+# what a service keeps when run by hand.
 .git
 standard/
-standard-next/
-markets/
 **/node_modules
-e2e/
 host/data
-host-next/data
-index/data
-index/places.sqlite*
-mcp/data
 verifier/data
 verifier/models
 verifier/test/faces
-verifier-next/data
-verifier-next/models
-verifier-next/test/faces

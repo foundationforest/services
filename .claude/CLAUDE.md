@@ -1,8 +1,6 @@
 This repo is `services`: the foundation's copy of each service Forest's standard needs
-(github.com/foundationforest/standards, used here at the commit in `STANDARD`, with the markets,
-github.com/foundationforest/markets, at the commit in `MARKETS`), and the end-to-end test that runs
-them together (`e2e/`). Read `README.md` and the README of the directory you work in before any
-task.
+(github.com/foundationforest/standards, used here at the commit in `STANDARD`). Read `README.md` and
+the README of the directory you work in before any task.
 
 ## Words
 
@@ -38,12 +36,10 @@ Plain words, no em-dashes.
   profile shows: the proof that its seed holds a stamp from that verifier.
 - The verifier has two keys: its face key, which signs the face check's stamps, and its ID key,
   which signs the ID check's.
-- `verifier-next/`, the verifier on the new standard (`STANDARD_NEXT`), uses the new standard's
-  words: a verifier signs a verifier's signature (never a stamp) for a person's number at a verifier
+- The verifier (`verifier/`) uses the standard's words: a verifier signs a verifier's signature (never a stamp) for a person's number at a verifier
   ("their number"), with its verifier key, the facts made from a facts list; a profile shows a
   verification proof. It has three verifier keys: the face key, the ID key and the strong key, which
-  signs an ID check on the strong way. The old words, stamp, stamp number and verification, stay for
-  the services still on `STANDARD`.
+  signs an ID check on the strong way.
 - An access key is a key a profile hands out, to an AI app, a service or another person: its profile
   entry lists each one with what it can do (`read`, `read-inbox`, `write`, `message`). Hosts and
   readers check `write` and `message`; `read` and `read-inbox` work by envelopes, locked to the keys
@@ -74,12 +70,11 @@ Plain words, no em-dashes.
 - Whoever makes a token is "the dollar's maker", never its issuer.
 - A folder is a profile's entries on a host, signed by its main key or an access key its profile
   entry lists. A folder of code is a directory.
-- `host-next/`, the host on the new standard (`STANDARD_NEXT`), uses the new standard's words too:
+- The host (`host/`) uses the standard's words too:
   a folder is at its folder id, and its profile entry lists its access keys with their rights
   (`read`, `write`, `read-conversations`, `write-conversations`) and its knock key; a conversation is
   at its address, its items a start and messages; a knock is left for a folder under its knock id,
-  and a flag raised on it. It has no inbox. The old words stay for the services still on `STANDARD`,
-  wallet among them.
+  and a flag raised on it. It has no inbox.
 - The seed is only a person's: the secret on their device. A service's own is its secret.
 - The foundation runs every service here, never Soil; the app is the Forest app. In prose it is the
   Forest Foundation; its registered name, the Open Forest Foundation, is only in legal text: the
@@ -118,7 +113,7 @@ Plain words, no em-dashes.
 - A question lives at the lowest level whose README explains the thing it is about.
 - A FAQ is only for what a newcomer would ask that the explanation cannot carry; when a question
   shows the explanation is missing something, the explanation changes.
-- Each piece's README (each service's, and `e2e/`'s), technical and precise, every term defined once
+- Each piece's README (each service's), technical and precise, every term defined once
   in plain words, in this order:
   - what it is: one paragraph, in the repo README's words for it: who runs it, that anyone can run
     another, and what it keeps;
@@ -133,7 +128,7 @@ Plain words, no em-dashes.
   The README is the directory's only doc.
 - Use existing pieces unchanged, and write only what does not exist. A change one of the standard's
   pieces needs is made in the standard first; then `STANDARD` moves, in a pull request of its own
-  that fixes every service the move touches. `MARKETS` moves the same way.
+  that fixes every service the move touches.
 - Keep the docs true in the same pull request: a change that makes a README wrong fixes it. A README
   says only what the code does today; never state anything as shipped.
 - When the plan is silent, choose the option that adds no rule and no text a person reads. Write
@@ -141,6 +136,5 @@ Plain words, no em-dashes.
   whole repo) if it shapes these services, otherwise in a comment beside the code. Ask only when the
   choice spends money.
 - No private key, no phrase and no keyed URL ever goes in the repo.
-- Run what `.github/workflows/checks.yml` runs before you push (Node 22.18 or later, 24 for
-  host-next and verifier-next). A test that skips fails CI: the summary must say `# skipped 0`. The
-  slower check, the MCP server's smoke test against the deployed copy, is in its README.
+- Run what `.github/workflows/checks.yml` runs before you push (Node 24). A test that skips fails
+  CI: the summary must say `# skipped 0`.

@@ -1,6 +1,6 @@
 // Under load: each cap (choices.ts's maxChecking and maxHeld) holds while reads are still answered.
 // Past it, a request is answered 503 with Retry-After before its body is read, so nothing is taken,
-// paid or stored; the standard's client, and host-next's own, answered busy once, wait and send it
+// paid or stored; the standard's client, and the host's own, answered busy once, wait and send it
 // once more, and get through. A request is held in flight by sending its headers and half its body.
 
 import assert from 'node:assert/strict'
@@ -124,7 +124,7 @@ describe('under load', () => {
       assert.equal(host.store.balance({ folder: f.id }), before - priceOf(one.bytes.length, CHOICES.dataPerKB) - priceOf(two.bytes.length, CHOICES.dataPerKB))
       assert.equal(host.load.checking, 0)
 
-      // host-next's own client does the same for its routes.
+      // The host's own client does the same for its routes.
       const again = held(host.url, 'POST', '/v1/knocks/list', 10, new Uint8Array(5))
       await until(() => host.load.checking === 1)
       const b = watching(() => again.finish(new Uint8Array(5)))

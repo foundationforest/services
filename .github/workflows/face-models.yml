@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
       - name: The models, each checked by its SHA-256
         working-directory: verifier
         run: npm run fetch -- models

@@ -1,10 +1,11 @@
-// A sponsor's ticket: what the verifier signs to pay for a person's buy at a service that lists its
-// sponsor key. The verifier is a client of credits here, not a seller: it never sees a credit, only
-// the buy's reference. The wire format is the one the host checks (host/credits/).
+// A sponsor's ticket: what the verifier signs to give a person credits at a service that lists its
+// sponsor key. The verifier is a client of credits here, not a seller: it never sees a credit or the
+// folder it goes to, only the gift's reference. The wire format is the one the host checks
+// (host/src/money.ts).
 
-import { b64u, base58 } from '@foundationforest/folders'
+import { base58, base64urlnopad } from '@scure/base'
 
-function addressBytes(text: unknown, what: string): Uint8Array {
+function base58Bytes(text: unknown, what: string): Uint8Array {
   try {
     const bytes = base58.decode(text as string)
     if (bytes.length === 32 && base58.encode(bytes) === text) return bytes
@@ -23,19 +24,19 @@ function checkOrigin(origin: string): void {
 }
 
 /**
- * What a sponsor signs, with Ed25519, to pay for a buy: the service, the buy's reference and how many
- * credits it holds. So a ticket pays for that buy at that service, of that many credits, and no other.
+ * What a sponsor signs, with Ed25519, to give credits: the service, the gift's reference and how many
+ * credits. So a ticket gives that many credits at that service, for that reference, and no other.
  */
 export function ticketMessage(origin: string, reference: string, credits: number): Uint8Array {
   checkOrigin(origin)
-  addressBytes(reference, 'reference')
+  base58Bytes(reference, 'reference')
   if (!Number.isSafeInteger(credits) || credits < 1) throw new RangeError('a ticket is for one credit or more')
   return new TextEncoder().encode(`forest credit ticket\n${origin}\n${reference}\n${credits}`)
 }
 
-/** A ticket as the payment header carries it: the sponsor's address, the credits, and its signature of `ticketMessage`, base64url. */
+/** A ticket as a redeem carries it (the host's `POST /credits/redeem`): the sponsor's public key, the credits, and its signature of `ticketMessage`, base64url. */
 export function ticket(sponsor: string, credits: number, signature: Uint8Array): string {
-  addressBytes(sponsor, 'sponsor')
+  base58Bytes(sponsor, 'sponsor')
   if (signature.length !== 64) throw new Error('a signature is 64 bytes')
-  return `${sponsor}.${credits}.${b64u.encode(signature)}`
+  return `${sponsor}.${credits}.${base64urlnopad.encode(signature)}`
 }

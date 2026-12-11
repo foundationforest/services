@@ -1,53 +1,58 @@
-// A gift's ticket, as the host's seller checks it: for the host, that buy and the count the check's
-// gift gives, signed by the verifier's sponsor key; the same reference gives the same ticket; anything
-// but a buy's reference is refused; and what the file keeps of the buy, a hash.
+// A gift's ticket, as the host checks it: for that host, the reference the app sent and the count
+// the check's gift gives, signed by the verifier's sponsor key; the same reference gives the same
+// ticket; anything but a reference is refused; and what the file keeps of it, a hash.
 
 import assert from 'node:assert/strict'
-import { generateKeyPairSync } from 'node:crypto'
-import { test } from 'node:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
 
-import { buy, finish, serviceOf } from '../../host/client/client.ts'
-import { keyFrom, seller } from '../../host/credits/seller.ts'
+import { base58 } from '@scure/base'
 
-import { buyOf, ticketFor } from '../src/gift.ts'
-import { INFO, seedFrom } from '../src/seed.ts'
-import { seedJson } from './fakes.ts'
+import { giftReference, newSalt, redeemGift } from '../../host/client/client.ts'
+import { Host } from '../../host/src/host.ts'
 
-const sponsor = await seedFrom(seedJson().bytes).ed25519(INFO.sponsor)
-const gift = { origin: 'https://host.example', credits: { face: 2, id: 3 } }
-const s = seller({
-  origin: gift.origin,
-  key: await keyFrom(new Uint8Array(generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'der' }))),
-  requestUri: '/credits/buy',
-  price: '0.01',
-  maxBuy: 10,
-  sponsors: [sponsor.address],
-  path: ':memory:',
+import { referenceHash, ticketFor } from '../src/gift.ts'
+import { INFO, secretFrom } from '../src/secret.ts'
+import { secretJson } from './fakes.ts'
+
+const sponsor = await secretFrom(secretJson().bytes).ed25519(INFO.sponsor)
+const dir = mkdtempSync(join(tmpdir(), 'forest-gift-'))
+const host = new Host({ dataDir: dir, money: { sponsors: [sponsor.publicKey] } })
+await host.listen()
+const gift = { origin: host.origin, credits: { face: 2, id: 3 } }
+after(async () => {
+  await host.close()
+  rmSync(dir, { recursive: true, force: true })
 })
-const service = serviceOf(gift.origin, s.directory())
 
-test('a ticket for the buy, of the check’s gift, which the host takes from the sponsor it lists', async () => {
+const randomFolder = () => base58.encode(crypto.getRandomValues(new Uint8Array(32)))
+
+test('a ticket for the reference, of the check’s gift, which the host takes from the sponsor it lists', async () => {
   for (const [check, n] of [['face', 2], ['id', 3]] as const) {
-    const b = await buy(service, n)
-    const ticket = ticketFor(gift, check, b.reference, sponsor)
+    const folder = randomFolder()
+    const salt = newSalt()
+    const reference = await giftReference(folder, salt)
+    const ticket = ticketFor(gift, check, reference, sponsor)
     assert.notEqual(ticket, 'bad_gift')
-    assert.deepEqual(ticket.split('.').slice(0, 2), [sponsor.address, String(n)], 'it names the sponsor and the check’s credits')
-    const answered = await s.collect(b.buy, `ticket ${ticket}`)
-    assert.equal(answered.status, 200, JSON.stringify(answered.body))
-    assert.equal((await finish(b.pending, answered.body as Uint8Array)).length, n)
-    assert.equal(ticketFor(gift, check, b.reference, sponsor), ticket, 'the same reference, the same ticket')
+    assert.deepEqual(ticket.split('.').slice(0, 2), [sponsor.publicKey, String(n)], 'it names the sponsor and the check’s credits')
+    assert.equal(ticketFor(gift, check, reference, sponsor), ticket, 'the same reference, the same ticket')
+    assert.equal(await redeemGift(host.origin, folder, salt, ticket), n * 1_000_000)
+    assert.equal(host.store.balance({ folder }), n * 1_000_000, 'the folder holds the gift, in millionths of a credit')
   }
+  assert.deepEqual(host.money!.bill(), { [sponsor.publicKey]: 5 }, 'the host bills the sponsor what its tickets gave')
 })
 
-test('anything but a buy’s reference is bad_gift', () => {
+test('anything but a reference is bad_gift', () => {
   for (const reference of ['nope', 7, null, {}, '1'.repeat(31)]) {
     assert.equal(ticketFor(gift, 'face', reference, sponsor), 'bad_gift', JSON.stringify(reference))
   }
 })
 
-test('what the file keeps of the buy: a hash of its reference', () => {
+test('what the file keeps of the reference: a hash of it', () => {
   const [a, b] = ['7DnNQWuv73SsNFLxVwWVCkiVf8kALjb49FdZTbndc7KA', '2JuNCurwpbDj4YDaMEPQprnGod5cAJFZrAdqHVQogyr9']
-  assert.deepEqual(buyOf(a), buyOf(a))
-  assert.notDeepEqual(buyOf(a), buyOf(b))
-  assert.equal(buyOf(a).length, 32)
+  assert.deepEqual(referenceHash(a), referenceHash(a))
+  assert.notDeepEqual(referenceHash(a), referenceHash(b))
+  assert.equal(referenceHash(a).length, 32)
 })
