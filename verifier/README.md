@@ -493,13 +493,14 @@ is open. Every code is in `src/codes.ts`. Errors are `{"error": "<code>"}`:
 
 ## How we run it
 
-What the foundation sets at the switch, at https://verifier.forest.foundation, with the old
-verifier's name and Didit application. The switch deletes what the old verifier kept and every
-Didit user of it, face templates too; this one starts with a new secret and file.
+What the foundation sets, at https://verifier.forest.foundation, with the old verifier's name and
+Didit application. The switch deletes what the old verifier kept and every Didit user of it, face
+templates too; this one started with a new secret and file. Stripe is in test mode, so the ID check
+charges nobody yet.
 
 ### Settings
 
-| Variable | Default | What | At the switch |
+| Variable | Default | What | Here |
 |---|---|---|---|
 | `VERIFIER_NAME` | `verifier.forest.foundation` | Its name, never changed | the default |
 | `DIDIT_API_KEY` | required | The Didit application's key. A secret | "forest id"'s |
@@ -507,12 +508,12 @@ Didit user of it, face templates too; this one starts with a new secret and file
 | `DIDIT_BASE_URL` | `https://verification.didit.me` | For a stand-in Didit | the default |
 | `FACE_MODEL` | `sface` | Or `stand-in`, with `DIDIT_BASE_URL` on loopback | `sface` |
 | `APP_ORIGINS` | none: no `returnUrl`, no frame | Where Didit and Stripe send a person back, and who frames the page, comma-separated | https://app.forest.foundation |
-| `STRIPE_SECRET_KEY` | none: not for sale | `sk_…` or a restricted `rk_…`. A secret | the old verifier's |
-| `STRIPE_PUBLISHABLE_KEY` | required with it | `pk_…`, of the same mode | the old verifier's |
+| `STRIPE_SECRET_KEY` | none: not for sale | `sk_…` or a restricted `rk_…`. A secret | a test-mode key |
+| `STRIPE_PUBLISHABLE_KEY` | required with it | `pk_…`, of the same mode | a test-mode key |
 | `STRIPE_ID_PRICE` | required with it | The ID check's Price, `price_…` | "Forest ID check", `price_1UXRbDILoxkbMfX4cfwRfCOI` |
 | `HOST_URL` | none: no gift | The gifts' host, `https://<host>` | https://host.forest.foundation |
 | `FACE_CREDITS`, `ID_CREDITS` | `10`, `100` | A gift's credits; 0 for none | the defaults, a cent of writes each |
-| `DATABASE_PATH` | `./data/verifier.sqlite` | The file; `verifier-secret.json` beside it | the old verifier's volume, its own directory |
+| `DATABASE_PATH` | `./data/verifier.sqlite` | The file; `verifier-secret.json` beside it | `/data/v2/verifier.sqlite` |
 | `PORT` | `8080` | | |
 
 It refuses to start without a required variable, so never without Didit, as a stand-in would sign
@@ -645,7 +646,7 @@ screens above are this code's, and an app shows them.
 
 One replica, never more: the file and an ID check's last steps are one process's. A volume holds
 `DATABASE_PATH` and the secret; without it a deploy loses who was signed, the copies and the secret.
-Any platform with Node 24 and a disk will do; at the switch, the old verifier's Railway service.
+Any platform with Node 24 and a disk will do; ours is the old verifier's Railway service.
 `deploy/Dockerfile`, built from the repo root: Node 24.23.0 and git, `standard.sh`, `npm ci`,
 `npm run fetch -- models`, `npm start`.
 
