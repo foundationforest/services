@@ -2244,6 +2244,42 @@ test('one payment, one ID check’s signatures, from a session it opened: a try 
   }
 })
 
+test('a payment’s last try refused while an older session of it has its hold taken: the older one still keeps its signatures for the money taken', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    const payment = await h.paid(n)
+    const older = await h.idSession(passedId('gus', doc('Grant')), n, payment)
+    for (let i = 1; i < ID_TRIES; i++) await h.idSession(passedId('gus', doc('Grant'), { status: 'Declined' }), n, payment)
+    const last = h.sessionsOf(payment).at(-1)!
+    // Stripe takes the older session's hold, and its answer comes back only after the last try is refused.
+    const capture = h.payments.capture.bind(h.payments)
+    let taken!: () => void
+    const atStripe = new Promise<void>((resolve) => (taken = resolve))
+    let answer!: () => void
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    h.payments.capture = async (p: string) => {
+      const outcome = await capture(p)
+      taken()
+      await answered
+      return outcome
+    }
+    const signing = idSignature(h, older, n)
+    await atStripe
+    const refusing = idSignature(h, last, n)
+    // Long enough for the refusal to end the payment, were it not in the same queue.
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    answer()
+    const [signed, refused] = await Promise.all([signing, refusing])
+    assert.equal(signed.status, 200, JSON.stringify(signed.body))
+    assert.deepEqual(refused, { status: 403, body: { error: 'other' } })
+    assert.equal(h.payments.state(payment), 'taken')
+    assert.equal(own(signed.body.id).facts, own((await signatureBack(h, n)).body.id[0]).facts, 'kept for the money taken')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
 test('Stripe or Didit failing a request: a 502, and one log line saying why by its status and codes alone, never its words, a key or an id', async () => {
   const h = await start()
   try {
