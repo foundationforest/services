@@ -552,13 +552,13 @@ export type Holder = { folder: string } | { conversation: string }
 
 const balanceOf = (h: Holder): [table: string, column: string, id: string] => ('folder' in h ? ['folder_balances', 'folder', h.folder] : ['conversation_balances', 'address', h.conversation])
 
-/** What a query found, up to a page's limits: at most `count` (the query's LIMIT) and `bytes`, though always the first. */
 /** The paths a path is under, its first one, two and three segments, each when it has more: null otherwise. */
 function under(path: string): (string | null)[] {
   const segments = path.split('/')
   return [1, 2, 3].map((n) => (segments.length > n ? segments.slice(0, n).join('/') : null))
 }
 
+/** What a query found, up to a page's limits: at most `count` (the query's LIMIT) and `bytes`, though always the first. */
 function paged(found: Iterable<Got>, limits: PageLimits): Got[] {
   const out: Got[] = []
   let bytes = 0
