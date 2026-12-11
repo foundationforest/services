@@ -298,7 +298,7 @@ export async function startVerifier(
     (sweeping ??= (async () => {
       await sweep({ store, checks: { face: faceCheck, id: idCheck, strong: strongCheck }, vendorKey: hashKeys.vendorData, now: clock, log: overrides.log })
       if (clock() - listedAt >= USERS_EVERY_MS && (await sweepUsers({ store, check: faceCheck, vendorKey: hashKeys.vendorData, now: clock, log: overrides.log }))) listedAt = clock()
-      if (payments && clock() - searchedAt >= HOLDS_EVERY_MS && (await sweepHolds({ payments, now: clock, log: overrides.log }))) searchedAt = clock()
+      if (payments && clock() - searchedAt >= HOLDS_EVERY_MS && (await sweepHolds({ payments, store, now: clock, log: overrides.log }))) searchedAt = clock()
       await askPrice()
     })().finally(() => {
       sweeping = undefined

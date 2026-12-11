@@ -680,6 +680,15 @@ export class Store {
     return !paid || paid.used ? 0 : ID_TRIES - (paid.tries as number)
   }
 
+  /**
+   * Whether this payment opened a session and gave nothing: no signature kept, and not ended by a
+   * refusal or a cancel. Its price taken then took money for nothing (`sweepHolds`).
+   */
+  gaveNothing(payment: Uint8Array): boolean {
+    const paid = this.#payment.get(payment)
+    return paid !== undefined && !paid.used
+  }
+
   /** The payment used up: no more sessions, no signature, and no longer beside the sessions it opened. */
   useUp(payment: Uint8Array): void {
     this.#used.run(payment)

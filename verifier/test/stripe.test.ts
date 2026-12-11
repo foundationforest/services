@@ -46,7 +46,7 @@ function sessionBody(over: Record<string, unknown> = {}) {
 /** Stripe refusing to capture or cancel a PaymentIntent in another state: its error carries the PaymentIntent. */
 const unexpected = (status: string): [number, unknown] => [400, { error: { type: 'invalid_request_error', code: 'payment_intent_unexpected_state', message: `This PaymentIntent could not be captured because it has a status of ${status}.`, payment_intent: intentBody({ status }) } }]
 
-type Seen = { method: string; url: string; auth: string | undefined; type: string | undefined; version: string | undefined; body: string }
+type Seen = { method: string; url: string; auth: string | undefined; type: string | undefined; version: string | undefined; idempotency: string | undefined; body: string }
 const seen: Seen[] = []
 let reply: (req: IncomingMessage) => [number, unknown] = () => [500, {}]
 let base = ''
@@ -54,7 +54,7 @@ const server = createServer((req, res) => {
   let body = ''
   req.on('data', (c) => (body += c))
   req.on('end', () => {
-    seen.push({ method: req.method!, url: req.url!, auth: req.headers.authorization, type: req.headers['content-type'], version: req.headers['stripe-version'] as string | undefined, body })
+    seen.push({ method: req.method!, url: req.url!, auth: req.headers.authorization, type: req.headers['content-type'], version: req.headers['stripe-version'] as string | undefined, idempotency: req.headers['idempotency-key'] as string | undefined, body })
     const [status, json] = reply(req)
     res.writeHead(status, { 'content-type': 'application/json' })
     res.end(typeof json === 'string' ? json : JSON.stringify(json))
@@ -300,5 +300,42 @@ test('cancelOld searches Stripe for the verifier’s holds made before a time, p
   for (const answer of [[400, { error: { type: 'invalid_request_error', code: 'search_unavailable' } }], [200, { object: 'search_result' }]] as [number, unknown][]) {
     reply = () => answer
     await assert.rejects(client().cancelOld(before), PaymentUnavailable)
+  }
+})
+
+test('refundUnkept lists the verifier’s paid pages made between two times, page by page, and refunds in full, once, each taken one its caller says kept nothing', async () => {
+  const from = (CREATED - 7200) * 1000
+  const before = (CREATED + 3600) * 1000
+  const page = (id: string, intent: Record<string, unknown> | null, over: Record<string, unknown> = {}) => sessionBody({ id, payment_intent: intent, payment_status: 'paid', ...over })
+  const taken = (id: string) => intentBody({ id, status: 'succeeded' })
+  const pages: Record<string, unknown> = {
+    first: { object: 'list', data: [page('cs_test_lost1', taken('pi_lost1')), page('cs_test_kept', taken('pi_kept')), page('cs_test_held', intentBody({ id: 'pi_held' })), page('cs_test_other', taken('pi_other'), { metadata: {} })], has_more: true },
+    cs_test_other: { object: 'list', data: [page('cs_test_lost2', taken('pi_lost2')), page('cs_test_refused', taken('pi_refused'))], has_more: false },
+  }
+  reply = (req) => {
+    const url = new URL(req.url!, base)
+    if (url.pathname === '/v1/checkout/sessions') return [200, pages[url.searchParams.get('starting_after') ?? 'first']]
+    const body = new URLSearchParams(seen.at(-1)!.body)
+    if (body.get('payment_intent') === 'pi_refused') return [500, { error: { type: 'api_error' } }]
+    // Refunded before: as Stripe's refusal says.
+    if (body.get('payment_intent') === 'pi_lost2') return [400, { error: { type: 'invalid_request_error', code: 'charge_already_refunded' } }]
+    return [200, { id: 're_1', object: 'refund', status: 'succeeded' }]
+  }
+  seen.length = 0
+  const outcome = await client().refundUnkept(from, before, (payment) => payment === 'cs_test_kept')
+  assert.deepEqual({ ...outcome, error: outcome.error instanceof PaymentUnavailable }, { refunded: ['cs_test_lost1', 'cs_test_lost2'], failed: 1, error: true })
+  const lists = seen.filter((r) => r.method === 'GET')
+  assert.deepEqual(Object.fromEntries(new URL(lists[0]!.url, base).searchParams), { status: 'complete', 'created[gte]': String(CREATED - 7200), 'created[lt]': String(CREATED + 3600), limit: '100', 'expand[]': 'data.payment_intent' })
+  assert.equal(new URL(lists[1]!.url, base).searchParams.get('starting_after'), 'cs_test_other')
+  const refunds = seen.filter((r) => r.method === 'POST')
+  assert.deepEqual(refunds.map((r) => [r.url, Object.fromEntries(new URLSearchParams(r.body)), r.idempotency]), [
+    ['/v1/refunds', { payment_intent: 'pi_lost1', 'metadata[check]': 'id' }, 'refund-pi_lost1'],
+    ['/v1/refunds', { payment_intent: 'pi_lost2', 'metadata[check]': 'id' }, 'refund-pi_lost2'],
+    ['/v1/refunds', { payment_intent: 'pi_refused', 'metadata[check]': 'id' }, 'refund-pi_refused'],
+  ], 'in full, once by its key; never one that kept its signature, one still held, or one not the verifier’s')
+
+  for (const answer of [[401, { error: { type: 'invalid_request_error' } }], [200, { object: 'list' }]] as [number, unknown][]) {
+    reply = () => answer
+    await assert.rejects(client().refundUnkept(from, before, () => false), PaymentUnavailable)
   }
 })

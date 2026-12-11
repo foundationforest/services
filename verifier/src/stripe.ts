@@ -9,7 +9,8 @@
 // the person back to the app, or, with no page to send them back to, one embedded in the verifier's
 // payment page (page.ts), which never sends them anywhere; later, whether a session it made
 // holds the money, and since when; to take it (capture); to cancel it; and, every hour, for the holds
-// it made long ago, to cancel them. From a session it reads its id, its
+// it made long ago, to cancel them, and for the payments it took long ago, to refund each the caller
+// says kept nothing. From a session it reads its id, its
 // page's address, the mark the verifier gave it and its PaymentIntent (`metadata.check`, on both, so a
 // payment made with the same key for anything else opens no ID check and its hold is never touched),
 // and of that PaymentIntent its id, its status and when it was made. Everything else Stripe answers,
@@ -36,9 +37,13 @@
 // answering its `client_secret` instead of its `url`;
 // `GET /v1/checkout/sessions/{id}?expand[]=payment_intent`, a 404 for a session Stripe does not
 // have, as one made in test mode is to a live key; `POST /v1/payment_intents/{id}/capture` and `/cancel`; `GET /v1/payment_intents/search`, whose
-// results can lag a minute behind, so each one's own status is checked before it is cancelled. A
-// held PaymentIntent is `requires_capture`, a taken one `succeeded`, a cancelled one `canceled`. This
-// needs the key's Prices: Read, Checkout Sessions: Write and PaymentIntents: Write, and nothing else. A refusal is
+// results can lag a minute behind, so each one's own status is checked before it is cancelled;
+// `GET /v1/checkout/sessions` by `status` and `created`, a page of 100 at a time after
+// `starting_after`, its PaymentIntents expanded; `POST /v1/refunds` with `payment_intent`, in full,
+// with an `Idempotency-Key`, so asked again it is the same refund, and `charge_already_refunded` for
+// one refunded before. A held PaymentIntent is `requires_capture`, a taken one `succeeded`, a
+// cancelled one `canceled`; a refunded one stays `succeeded`. This needs the key's Prices: Read,
+// Checkout Sessions: Write, PaymentIntents: Write and Refunds: Write, and nothing else. A refusal is
 // `{error: {type, code, param, message, payment_intent}}`: the thrown error keeps its status, type,
 // code and param, for the log line (server.ts), and never its message; a capture or a cancel refused
 // for a PaymentIntent already taken or cancelled is read by that PaymentIntent's status.
@@ -97,6 +102,13 @@ export interface Payments {
    * many it cancelled, how many Stripe would not, and why the last would not. Throws if Stripe can't answer the search.
    */
   cancelOld(before: number): Promise<{ cancelled: number; failed: number; error?: unknown }>
+  /**
+   * Refunds each payment the verifier made a page for between `from` and `before` (milliseconds) whose
+   * price was taken and that `kept` says kept nothing: the payments it refunded, how many Stripe would
+   * not refund, and why the last would not. A refund asked again is the same refund. Throws if Stripe
+   * can't answer the list.
+   */
+  refundUnkept(from: number, before: number, kept: (payment: string) => boolean): Promise<{ refunded: string[]; failed: number; error?: unknown }>
 }
 
 /**
@@ -252,6 +264,48 @@ export class StripeClient implements Payments {
       page = json.has_more === true && typeof json.next_page === 'string' ? json.next_page : undefined
     } while (page)
     return outcome
+  }
+
+  async refundUnkept(from: number, before: number, kept: (payment: string) => boolean): Promise<{ refunded: string[]; failed: number; error?: unknown }> {
+    const outcome: { refunded: string[]; failed: number; error?: unknown } = { refunded: [], failed: 0 }
+    let last: string | undefined
+    do {
+      const params = new URLSearchParams({ status: 'complete', 'created[gte]': String(Math.floor(from / 1000)), 'created[lt]': String(Math.floor(before / 1000)), limit: '100', 'expand[]': 'data.payment_intent', ...(last && { starting_after: last }) })
+      const res = await this.#fetch(`/v1/checkout/sessions?${params}`, { method: 'GET' })
+      if (!res.ok) throw refused(res.status, await errorOf(res), 'a list')
+      const json = await body(res)
+      if (!Array.isArray(json?.data)) throw new PaymentUnavailable('Stripe answered a list without its results', { status: res.status })
+      last = undefined
+      for (const found of json.data) {
+        const session = object(found)
+        if (typeof session?.id !== 'string' || !PAYMENT.test(session.id)) continue
+        last = session.id
+        const intent = intentOf(session.payment_intent)
+        if (object(session.metadata)?.check !== MARK || intent?.status !== 'succeeded' || kept(session.id)) continue
+        try {
+          await this.#refund(intent.id)
+          outcome.refunded.push(session.id)
+        } catch (error) {
+          outcome.failed++
+          outcome.error = error
+        }
+      }
+      if (json.has_more !== true) last = undefined
+    } while (last)
+    return outcome
+  }
+
+  /** Refunds a taken PaymentIntent in full, once: asked again, Stripe answers the same refund, or that it was refunded. */
+  async #refund(intent: string): Promise<void> {
+    const res = await this.#fetch('/v1/refunds', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', 'idempotency-key': `refund-${intent}` },
+      body: new URLSearchParams({ payment_intent: intent, 'metadata[check]': MARK }).toString(),
+    })
+    if (res.ok) return
+    const error = await errorOf(res)
+    if (res.status === 400 && error.code === 'charge_already_refunded') return
+    throw refused(res.status, error, 'a refund')
   }
 
   /** A Price's amount and currency. */
