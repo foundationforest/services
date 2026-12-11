@@ -11,7 +11,7 @@ import { base58, base64urlnopad as b64u } from '@scure/base'
 import { type Piece, bought, giftReference, newSalt, redeemGift, serviceAt, ticketMessage } from '../client/client.ts'
 import { Host, type HostOptions } from '../src/host.ts'
 
-export const scratch = () => mkdtempSync(join(tmpdir(), 'host-next-'))
+export const scratch = () => mkdtempSync(join(tmpdir(), 'host-'))
 
 export const ALL: Right[] = ['read', 'write', 'read-conversations', 'write-conversations']
 

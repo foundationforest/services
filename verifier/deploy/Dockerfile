@@ -1,11 +1,12 @@
-# The verifier (verifier/), started by `npm start` as its README says. The build context is the repo
-# root, because the verifier depends on the standard's packages through file: links into standard/;
-# standard.sh fetches the standard at the commit in STANDARD, installs it and builds it, and needs
-# git. `npm run fetch -- models` puts the face models in the image, each checked by SHA-256. It runs
-# the real checks only: Didit and the face model, with the variables its README lists, and refuses
-# to start without them.
+# The verifier, started by `npm start` as its README says. The build context is the repo root,
+# because the verifier depends on the standard's packages through file: links into standard/;
+# standard.sh fetches the standard at the commit in STANDARD into standard/, installs it and builds
+# it, and needs git. `npm run fetch -- models` puts the face models in the image, each checked by
+# SHA-256. It runs the real checks only: Didit and the face model, with the variables its README
+# lists, and refuses to start without them.
 # Node's official image from Google's Docker Hub mirror: Docker Hub's pull limit failed our builds.
-FROM mirror.gcr.io/library/node:22.22.2-bookworm-slim
+# Node 24, as the host's: its tests start a host, whose @cloudflare/blindrsa-ts asks for it.
+FROM mirror.gcr.io/library/node:24.23.0-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 WORKDIR /services

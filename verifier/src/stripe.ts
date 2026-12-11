@@ -1,9 +1,9 @@
 // The ID check's payment: Stripe's API, and what the verifier asks of it.
 //
 // The ID check's price is held on a Stripe Checkout page the verifier makes, and taken only when the
-// check gives a new ID stamp: the Price `STRIPE_ID_PRICE` names for a stamp number that holds no ID
-// stamp, the one `STRIPE_ADDED_ID_PRICE` names for one that holds one. The verifier asks Stripe what
-// each Price is (`prices`: its amount and currency, for `GET /`); to make a Checkout Session for one
+// check gives a new signature: the one Price `STRIPE_ID_PRICE` names, for either way. The verifier
+// asks Stripe what that Price is (`price`: its amount and currency, for `GET /`); to make a Checkout
+// Session for one
 // of a Price whose PaymentIntent is captured by hand (`payment_intent_data[capture_method]=manual`),
 // so paying only holds the money, with PAGE_TEXT by its Pay button: Stripe's own page, which sends
 // the person back to the app, or, with no page to send them back to, one embedded in the verifier's
@@ -56,7 +56,7 @@ export const PAYMENT = /^cs_(test|live)_[A-Za-z0-9]{1,200}$/
 /** The mark each Checkout Session the verifier makes, and its PaymentIntent, carries, as its `metadata[check]`. */
 const MARK = 'id'
 
-/** What Stripe's page says above its Pay button: the hold is taken only for a stamp. README.md quotes it. */
+/** What Stripe's page says above its Pay button: the hold is taken only for a new signature. README.md quotes it. */
 export const PAGE_TEXT = 'You are charged only if the check passes.'
 
 /** A new payment: its Checkout Session's id, and Stripe's page to send the person to, or the client secret Stripe's script mounts an embedded one with. */
@@ -65,22 +65,19 @@ export type Checkout = { payment: string; url: string } | { payment: string; cli
 /** A Price, as Stripe gives it: its amount, in the currency's smallest unit (500 for $5), and its currency, lower case (`usd`). */
 export type Price = { amount: number; currency: string }
 
-/** The ID check's two prices: `price` for a stamp number that holds no ID stamp, `addedPrice` for one that holds one. */
-export type Prices = { price: Price; addedPrice: Price }
-
 export interface Payments {
   /** Whether its key is a test key, `sk_test_…` or `rk_test_…`: its payments take only Stripe's test cards, and charge nobody. */
   readonly test: boolean
   /** The key's publishable key, `pk_…`, which Stripe's script on the payment page (page.ts) runs with: public. */
   readonly publishableKey: string
-  /** What the two Prices are. Throws if Stripe can't answer, or answers a Price with no amount. */
-  prices(): Promise<Prices>
+  /** What the Price is. Throws if Stripe can't answer, or answers a Price with no amount. */
+  price(): Promise<Price>
   /**
-   * A Checkout page for one ID check, at the added-ID Price when `added`: Stripe's own, sending the
-   * person back to `returnUrl`, its id and the page; or, with no `returnUrl`, one to embed, which
-   * sends the person nowhere, its id and its client secret.
+   * A Checkout page for one ID check: Stripe's own, sending the person back to `returnUrl`, its id and
+   * the page; or, with no `returnUrl`, one to embed, which sends the person nowhere, its id and its
+   * client secret.
    */
-  checkout(returnUrl: string | undefined, added: boolean): Promise<Checkout>
+  checkout(returnUrl: string | undefined): Promise<Checkout>
   /**
    * When this payment's money was held, in milliseconds: when its PaymentIntent was made, if the
    * verifier made it and it holds the money or took it in full; null for anything else, or one Stripe
@@ -91,7 +88,7 @@ export interface Payments {
   capture(payment: string): Promise<boolean>
   /**
    * Cancels the hold: `cancelled` once it is, now or before; `taken` when its price was taken, as for
-   * a stamp, and then it stays taken; `none` when nothing is held, as for a payment not yet paid or one
+   * a signature, and then it stays taken; `none` when nothing is held, as for a payment not yet paid or one
    * Stripe does not have. Throws if Stripe can't answer.
    */
   cancel(payment: string): Promise<'cancelled' | 'taken' | 'none'>
@@ -160,21 +157,19 @@ export class StripeClient implements Payments {
   readonly publishableKey: string
   readonly #secretKey: string
   readonly #price: string
-  readonly #addedPrice: string
   readonly #baseUrl: string
 
   /** `baseUrl` is for tests, against a stand-in on this machine; it is no setting. */
-  constructor(options: { secretKey: string; publishableKey: string; price: string; addedPrice: string; baseUrl?: string }) {
+  constructor(options: { secretKey: string; publishableKey: string; price: string; baseUrl?: string }) {
     this.test = /^(sk|rk)_test_/.test(options.secretKey)
     this.publishableKey = options.publishableKey
     this.#secretKey = options.secretKey
     this.#price = options.price
-    this.#addedPrice = options.addedPrice
     this.#baseUrl = (options.baseUrl ?? 'https://api.stripe.com').replace(/\/+$/, '')
   }
 
-  async prices(): Promise<Prices> {
-    return { price: await this.#priceOf(this.#price), addedPrice: await this.#priceOf(this.#addedPrice) }
+  async price(): Promise<Price> {
+    return this.#priceOf(this.#price)
   }
 
   /**
@@ -182,14 +177,14 @@ export class StripeClient implements Payments {
    * the person stays on the page, and the app is told only that they are done (page.ts). Paying only
    * holds the money.
    */
-  async checkout(returnUrl: string | undefined, added: boolean): Promise<Checkout> {
+  async checkout(returnUrl: string | undefined): Promise<Checkout> {
     const page: Record<string, string> = returnUrl === undefined ? { ui_mode: 'embedded_page', redirect_on_completion: 'never' } : { success_url: returnUrl, cancel_url: returnUrl }
     const res = await this.#fetch('/v1/checkout/sessions', {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         mode: 'payment',
-        'line_items[0][price]': added ? this.#addedPrice : this.#price,
+        'line_items[0][price]': this.#price,
         'line_items[0][quantity]': '1',
         'custom_text[submit][message]': PAGE_TEXT,
         ...page,

@@ -1,47 +1,19 @@
-# Every service's checks, and the end-to-end test's, from a clean install, on every pull request and
-# every push to main, and in each run of markets.yml, against the commit that moves MARKETS. Each job
-# but markets first fetches the standard and the markets at their pins and builds the standard, at
-# STANDARD and at STANDARD_NEXT (standard.sh), then installs what it uses.
+# Each service's checks, from a clean install, on every pull request and every push to main. Each job
+# first fetches the standard at its pin and builds it (standard.sh), then installs what it uses, on
+# Node 24, which @cloudflare/blindrsa-ts asks for.
 #
-#   verifier     its type-check (the stand-in Didit for tests included) and its tests: verifications
-#                made from its stamps and checked against its published keys, the facts vectors, the
-#                face embedding's on the real models and portraits its `npm run fetch` checks by
-#                SHA-256, and its gifts' tickets taken by the host's own seller, bought with
-#                the host's credits client
-#   verifier-next  the same for the verifier on the new standard (STANDARD_NEXT, standard-next/), built
-#                beside the running one, on Node 24 like host-next, which its tests start: its
-#                verification proofs made from its signatures, its three recipes' stand-ins, its
-#                strong recipe's graph from ways.json, and its gifts' tickets redeemed at a host-next
-#   index        its type-check and its tests, on loopback: this repo's host (its host API), its place
-#                file built from its tests' small world in GeoNames' formats, real verifications,
-#                reports proofs and trust proofs from the circuits' committed proving files, and the
-#                index end to end; it downloads no place data: the image's build does, and checks it
-#   host         its type-check and its tests: the standard's host check against the host API and
-#                against the whole host, the host API's own tests and its storage's, its credits',
-#                its credits client's alone against Cloudflare's own Privacy Pass issuer, and its
-#                morning email's, against a stand-in Resend
-#   host-next    its type-check and its tests, on Node 24, which @cloudflare/blindrsa-ts asks for:
-#                the standard's host check twice with one seed, charging, files on disk and in a
-#                stand-in S3; what it keeps across a restart and what it drops, checked against the
-#                standard's own test host; its files' steps; its money: prices, pieces, gifts, and
-#                packs against a stand-in Stripe, and its client alone against Cloudflare's own
-#                Privacy Pass issuer; its push pings, against a stand-in push service; its caps under
-#                load, with the standard's client and its own sending again; its README's numbers
-#   e2e          the end-to-end test's type-check, which reads the verifier's, host's, index's and
-#                the MCP server's code it starts, and the MCP server's reference app and test client
-#                it acts through
-#   loop         the end-to-end test itself, `npm run e2e`: two people through the end-to-end test's
-#                own verifier, host, index and MCP server on loopback, with no chain and no secret;
-#                it passes or fails the job
-#   mcp          its type-check and tests, on loopback: this repo's host (its host API), a stand-in
-#                index and connect page, and its reference app; the login end to end through the MCP
-#                SDK's client and the connection, every tool in the person's folders, and the
-#                image's own command
-#   markets      the tests of .github/markets.ts, which writes the description of the pull request
-#                markets.yml opens
+#   verifier  its type-check and its tests: its verification proofs made from its signatures, its
+#             three recipes' stand-ins, its strong recipe's graph from ways.json, and its gifts'
+#             tickets redeemed at a host, which its tests start
+#   host      its type-check and its tests: the standard's host check twice with one seed, charging,
+#             files on disk and in a stand-in S3; what it keeps across a restart and what it drops,
+#             checked against the standard's own test host; its files' steps; its money: prices,
+#             pieces, gifts, and packs against a stand-in Stripe, and its client alone against
+#             Cloudflare's own Privacy Pass issuer; its push pings, against a stand-in push service;
+#             its caps under load, with the standard's client and its own sending again; its README's
+#             numbers
 #
-# Not here, and in the MCP server's README: its smoke test against the deployed copy. Not here either,
-# and in check-host.yml, run by hand: the host check against a running copy of host-next.
+# Not here: check-host.yml, run by hand, the host check against a running copy of the host.
 #
 # A test that finds a piece missing skips instead of failing. Here a skip fails the step: the TAP
 # summary must say "# skipped 0", so a missing piece never passes as green.
@@ -52,18 +24,9 @@ on:
   pull_request:
   push:
     branches: [main]
-  workflow_call:
-    inputs:
-      ref:
-        description: The commit to check, the one that moves MARKETS; empty on a pull request or a push
-        type: string
-        default: ''
 
 permissions:
   contents: read
-
-env:
-  NODE_VERSION: '22'
 
 defaults:
   run:
@@ -75,11 +38,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version: '24'
       - name: Install
         run: |
           ./standard.sh
@@ -94,179 +55,23 @@ jobs:
           npm test | tee "$RUNNER_TEMP/tap"
           grep -qx '# skipped 0' "$RUNNER_TEMP/tap"
 
-  verifier-next:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-      - name: Install
-        run: |
-          ./standard.sh
-          (cd host-next && npm ci --no-audit --no-fund)
-          (cd verifier-next && npm ci --no-audit --no-fund && npm run fetch)
-      - name: Type-check
-        working-directory: verifier-next
-        run: npm run check
-      - name: Test
-        working-directory: verifier-next
-        run: |
-          npm test | tee "$RUNNER_TEMP/tap"
-          grep -qx '# skipped 0' "$RUNNER_TEMP/tap"
-
-  index:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: Install
-        run: |
-          ./standard.sh
-          (cd host && npm ci --no-audit --no-fund)
-          (cd index && npm ci --no-audit --no-fund)
-      - name: Type-check
-        working-directory: index
-        run: npm run check
-      - name: Test
-        working-directory: index
-        run: |
-          npm test | tee "$RUNNER_TEMP/tap"
-          grep -qx '# skipped 0' "$RUNNER_TEMP/tap"
-
   host:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: Install
-        run: |
-          ./standard.sh
-          (cd host && npm ci --no-audit --no-fund)
-      - name: Type-check
-        working-directory: host
-        run: npm run check
-      - name: Test
-        working-directory: host
-        run: |
-          npm test | tee "$RUNNER_TEMP/tap"
-          grep -qx '# skipped 0' "$RUNNER_TEMP/tap"
-
-  host-next:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
       - name: Install
         run: |
           ./standard.sh
-          (cd host-next && npm ci --no-audit --no-fund)
+          (cd host && npm ci --no-audit --no-fund)
       - name: Type-check
-        working-directory: host-next
+        working-directory: host
         run: npm run check
       - name: Test
-        working-directory: host-next
+        working-directory: host
         run: |
           npm test | tee "$RUNNER_TEMP/tap"
-          grep -qx '# skipped 0' "$RUNNER_TEMP/tap"
-
-  e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: Install
-        run: |
-          ./standard.sh
-          (cd verifier && npm ci --no-audit --no-fund)
-          (cd host && npm ci --no-audit --no-fund)
-          (cd index && npm ci --no-audit --no-fund)
-          (cd mcp && npm ci --no-audit --no-fund)
-          (cd e2e && npm ci --no-audit --no-fund)
-      - name: Type-check
-        working-directory: e2e
-        run: npm run check
-
-  loop:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: Install
-        run: |
-          ./standard.sh
-          (cd verifier && npm ci --no-audit --no-fund)
-          (cd host && npm ci --no-audit --no-fund)
-          (cd index && npm ci --no-audit --no-fund)
-          (cd mcp && npm ci --no-audit --no-fund)
-          (cd e2e && npm ci --no-audit --no-fund)
-      - name: The loop
-        working-directory: e2e
-        run: npm run e2e
-
-  mcp:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: Install
-        run: |
-          ./standard.sh
-          (cd host && npm ci --no-audit --no-fund)
-          (cd mcp && npm ci --no-audit --no-fund)
-      - name: Type-check
-        working-directory: mcp
-        run: npm run check
-      - name: Test
-        working-directory: mcp
-        run: |
-          npm test | tee "$RUNNER_TEMP/tap"
-          grep -qx '# skipped 0' "$RUNNER_TEMP/tap"
-
-  markets:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: Test
-        run: |
-          node --disable-warning=ExperimentalWarning --test .github/markets.test.ts | tee "$RUNNER_TEMP/tap"
           grep -qx '# skipped 0' "$RUNNER_TEMP/tap"

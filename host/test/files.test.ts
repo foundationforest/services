@@ -1,199 +1,149 @@
-// Files on the host API: bytes are taken only while a current entry here names them, with their
-// type and size; bytes several folders name are stored once and kept while any names them, then for
-// keep days; a locked entry's locked files the same way, and one naming another type is refused;
-// and the sizes and types it takes, and its own choice by folder, are the host's.
+// Files: the host API's steps in order, a body never read past what is named, the bytes served from
+// the disk or by a short link to the bucket, and bytes a stop cut short deleted at the next start.
 
 import assert from 'node:assert/strict'
-import { connect } from 'node:net'
+import { createHash } from 'node:crypto'
+import { existsSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { type Body, LOCKED_FILE_TYPE, type UnsignedEntry, type Writer, canonical, entry, fileOf, signAs, signingInput, upload, write } from '@foundationforest/folders'
-import { lock, lockFile } from '@foundationforest/folders/locked'
-import { DAY, type Host } from '../src/plug.ts'
-import { T0, alice, aliceOpening, aliceWith, bob, helper, offerBody, profileBody } from './fixtures.ts'
-import { Clock, startPlug } from './helpers.ts'
+import { entry, fileOf } from '@foundationforest/hosts'
+import { CHOICES } from '../src/choices.ts'
+import { Host } from '../src/host.ts'
+import { CREDENTIALS, s3Stub } from './s3.ts'
+import { body, first, folderOf, post, put, read, scratch, startHost } from './world.ts'
 
-const bytesOf = (seed: number, length = 2000) => Uint8Array.from({ length }, (_, i) => (i * 7 + seed * 13) & 255)
-const photo = bytesOf(1)
-const clip = bytesOf(2, 5000)
-const nameOf = (bytes: Uint8Array) => fileOf(bytes, 'image/jpeg').sha256
-/** A body naming these files. */
-const naming = (...files: Array<[Uint8Array, string]>): Body => ({ ...offerBody('with files'), files: files.map(([bytes, type]) => fileOf(bytes, type)) })
-/** One host's answer to an upload, as its error code, or its message, or ok. */
-const put = async (h: Host, bytes: Uint8Array, type = 'image/jpeg') => {
-  const [out] = await upload([h.url], bytes, type)
-  return out!.error ?? out!.message ?? 'ok'
+const sha256Hex = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+const random = (size: number) => crypto.getRandomValues(new Uint8Array(size))
+
+/** A host holding one folder whose entry names these files. */
+async function named(host: Host, files: Array<{ bytes: Uint8Array; type: string }>) {
+  const f = await folderOf(random(32), 'files/a')
+  const t = Date.now()
+  const results = await post(host.url, '/v1/entries', Buffer.concat([(await first(f, [host.origin], t)).bytes, entry(f.writer, 'listing/a', body('a'), t + 1, files.map((x) => fileOf(x.bytes, x.type))).bytes]))
+  assert.ok(results.every((r) => r.ok), JSON.stringify(results))
 }
-/** An upload as sent, its name and its type each as given: what a client that gets them wrong sends. */
-const sent = async (h: Host, name: string, type: string, bytes: Uint8Array) => {
-  const res = await fetch(`${h.url}/v1/files/${name}`, { method: 'PUT', headers: { 'content-type': type }, body: new Uint8Array(bytes) })
-  const answer = (await res.json()) as { error?: string; message?: string }
-  return `${res.status} ${answer.error ?? answer.message ?? 'ok'}`
-}
-const writes = async (h: Host, writer: Writer, path: string, body: Body | null, time: number) => (await write([h.url], [entry(writer, path, body, time)]))[0]!.results[0]!.error ?? 'ok'
 
 describe('files', () => {
-  test('bytes are taken only while a current entry here names them, with that type and size, and are served with their type', async () => {
-    const h = await startPlug({ now: () => T0 })
+  test('each step in the host API’s order, with its code', async () => {
+    const host = await startHost()
     try {
-      assert.equal(await put(h, photo), 'unnamed')
-      assert.equal(await writes(h, alice, 'photo/1', naming([photo, 'image/jpeg']), T0), 'ok')
-      assert.equal(await sent(h, nameOf(photo), 'image/png', photo), '400 shape', 'another type')
-      assert.equal(await sent(h, nameOf(photo), 'image/jpeg', photo.subarray(1)), '400 shape', 'another size')
-      assert.equal(await sent(h, nameOf(photo), 'Image/JPEG', photo), '400 shape', 'no media type')
-      assert.equal(await sent(h, nameOf(photo), 'image/jpeg', Uint8Array.from(photo, (v, i) => (i ? v : v ^ 1))), '400 hash')
-      assert.equal(await put(h, photo), 'ok')
-      assert.equal(await put(h, photo), 'already here')
-      const res = await fetch(`${h.url}/v1/files/${nameOf(photo)}`)
-      assert.deepEqual([res.status, res.headers.get('content-type'), Buffer.from(await res.arrayBuffer()).equals(photo)], [200, 'image/jpeg', true])
-    } finally {
-      await h.close()
-    }
-  })
-
-  test('a photo of the profile, named in its profile entry, is taken like any other', async () => {
-    const h = await startPlug({ now: () => T0 })
-    try {
-      assert.equal(await writes(h, alice, 'profile', { ...profileBody('maths'), files: [fileOf(photo, 'image/png')] }, T0), 'ok')
-      assert.equal(await put(h, photo, 'image/png'), 'ok')
-    } finally {
-      await h.close()
-    }
-  })
-
-  test('only a current entry that counts names bytes: not one replaced, deleted, or by a key no longer listed', async () => {
-    const h = await startPlug({ now: () => T0 })
-    try {
-      await writes(h, alice, 'listing/a', naming([photo, 'image/jpeg']), T0)
-      await writes(h, alice, 'listing/a', offerBody('no photo now'), T0 + 1)
-      await writes(h, alice, 'listing/b', naming([clip, 'video/mp4']), T0)
-      await writes(h, alice, 'listing/b', null, T0 + 1)
-      assert.deepEqual([await put(h, photo), await put(h, clip, 'video/mp4')], ['unnamed', 'unnamed'])
-      const asHelper = { profile: alice.address, key: helper }
-      await writes(h, alice, 'profile', aliceWith(['write']), T0)
-      assert.equal(await writes(h, asHelper, 'photo/1', naming([photo, 'image/jpeg']), T0), 'ok')
-      await writes(h, alice, 'profile', aliceWith([]), T0 + 1)
-      assert.equal(await put(h, photo), 'unnamed', 'the key that named it is listed no more')
-    } finally {
-      await h.close()
-    }
-  })
-
-  test('bytes two folders name are stored once, kept while either names them, and keep days after neither does', async () => {
-    const clock = new Clock(T0)
-    const h = await startPlug({ now: clock.now })
-    try {
-      await writes(h, alice, 'photo/1', naming([photo, 'image/jpeg']), T0)
-      await writes(h, bob, 'photo/1', naming([photo, 'image/jpeg']), T0)
-      assert.deepEqual([await put(h, photo), await put(h, photo)], ['ok', 'already here'])
-      await writes(h, alice, 'photo/1', null, T0 + 1)
-      assert.equal(await h.prune(clock.t + 60 * DAY), 1, 'Alice’s replaced entry; the bytes Bob names stay')
-      assert.ok(await h.getFile(nameOf(photo)))
-      clock.advance(DAY)
-      await writes(h, bob, 'photo/1', null, T0 + 1)
-      assert.equal(await h.prune(clock.t + 29 * DAY), 0)
-      // Named again within keep days: kept, with no upload.
-      await writes(h, alice, 'photo/2', naming([photo, 'image/jpeg']), T0 + 2)
-      assert.equal(await h.prune(clock.t + 31 * DAY), 1, 'Bob’s replaced entry; the bytes Alice names again stay')
-      assert.equal(await put(h, photo), 'already here')
-      await writes(h, alice, 'photo/2', null, T0 + 3)
-      assert.equal(await h.prune(clock.t + 31 * DAY), 2, 'Alice’s replaced entry, and the bytes no entry names')
-      assert.equal((await fetch(`${h.url}/v1/files/${nameOf(photo)}`)).status, 404)
-    } finally {
-      await h.close()
-    }
-  })
-
-  test('a locked entry names locked files only: their bytes are taken, kept and served as any file’s, as application/octet-stream, and one naming another type is refused', async () => {
-    const clock = new Clock(T0)
-    const h = await startPlug({ now: clock.now })
-    try {
-      const locked = await lockFile(photo, 'image/jpeg')
-      const body = await lock({ about: 'mine', files: [locked.file] }, [aliceOpening.openKey])
-      assert.deepEqual(body.files, [{ sha256: locked.file.sha256, type: LOCKED_FILE_TYPE, size: locked.bytes.length }])
-      // Signed by hand: the client's entry() refuses it before it leaves.
-      const unlocked: UnsignedEntry = { v: 1, profile: alice.address, path: 'private/1', time: T0, body: { private: body.private, files: [fileOf(photo, 'image/jpeg')] } }
-      const [refused] = await h.accept([canonical({ ...unlocked, sig: signAs(alice, alice.address, signingInput(unlocked)) })])
-      assert.equal(refused!.error, 'files', 'a locked entry naming a file that is not locked')
-      assert.equal(await put(h, locked.bytes, LOCKED_FILE_TYPE), 'unnamed')
-      assert.equal(await writes(h, alice, 'private/1', body, T0), 'ok')
-      assert.equal(await put(h, locked.bytes, 'image/jpeg'), 'shape', 'its real type, which only the inside gives')
-      assert.equal(await put(h, locked.bytes, LOCKED_FILE_TYPE), 'ok')
-      assert.equal(await put(h, locked.bytes, LOCKED_FILE_TYPE), 'already here')
-      const res = await fetch(`${h.url}/v1/files/${locked.file.sha256}`)
-      assert.deepEqual([res.status, res.headers.get('content-type'), Buffer.from(await res.arrayBuffer()).equals(locked.bytes)], [200, LOCKED_FILE_TYPE, true])
-      // A new version naming no file: the bytes go keep days later, as any file's.
-      assert.equal(await writes(h, alice, 'private/1', await lock({ about: 'mine' }, [aliceOpening.openKey]), T0 + 1), 'ok')
-      assert.equal(await h.prune(clock.t + 29 * DAY), 0)
-      assert.equal(await h.prune(clock.t + 31 * DAY), 2, 'the replaced locked entry, and the bytes no entry names')
-      assert.equal((await fetch(`${h.url}/v1/files/${locked.file.sha256}`)).status, 404)
-    } finally {
-      await h.close()
-    }
-  })
-
-  test('size and type are the host’s: this one takes png, jpeg, mp4 and locked files up to 50,000,000 bytes unless told otherwise; an operator chooses its own', async () => {
-    const gif = bytesOf(3)
-    const plain = await startPlug({ now: () => T0 })
-    const small = await startPlug({ now: () => T0, maxFileBytes: 1000, fileChoice: (file) => (file.type === 'video/mp4' ? 'no video here' : null) })
-    try {
-      const all: Array<[Uint8Array, string]> = [[gif, 'image/gif'], [photo, 'image/png'], [bytesOf(4, 900), 'video/mp4'], [bytesOf(5, 900), 'image/gif']]
-      for (const h of [plain, small]) await writes(h, alice, 'listing/a', naming(...all), T0)
-      assert.equal(await put(plain, gif, 'image/gif'), 'refused', 'a gif')
-      assert.equal(await put(plain, photo, 'image/png'), 'ok')
-      const [over] = await upload([small.url], photo, 'image/png')
-      assert.deepEqual([over!.status, over!.error], [413, 'size'])
-      assert.equal(await put(small, bytesOf(4, 900), 'video/mp4'), 'refused')
-      assert.equal(await put(small, bytesOf(5, 900), 'image/gif'), 'ok', 'this operator takes gifs')
-
-      // A declared size over the cap is answered at once, unread.
-      const { port } = new URL(plain.url)
-      const socket = connect(Number(port), '127.0.0.1')
-      socket.write(`PUT /v1/files/${nameOf(photo)} HTTP/1.1\r\nhost: x\r\ncontent-type: image/png\r\ncontent-length: 50000001\r\n\r\n`)
-      const reply = await new Promise<string>((resolve) => socket.once('data', (d) => resolve(String(d))))
-      socket.destroy()
-      assert.match(reply, /^HTTP\/1\.1 413/)
-    } finally {
-      await plain.close()
-      await small.close()
-    }
-  })
-
-  test('a host’s own choice sees the folders that name the bytes, the newest naming entry first, and what each holds here already: a quota', async () => {
-    const seen: unknown[] = []
-    const h = await startPlug({
-      now: () => T0,
-      fileChoice: (_file, folders) => {
-        seen.push(folders)
-        return folders[0]!.files >= 1 ? 'one file a folder here' : null
-      },
-    })
-    try {
-      await writes(h, alice, 'listing/a', naming([photo, 'image/jpeg'], [clip, 'video/mp4']), T0)
-      assert.equal(await put(h, photo), 'ok')
-      assert.equal(await put(h, photo), 'already here', 'not asked again')
-      assert.equal(await put(h, clip, 'video/mp4'), 'refused')
-      await writes(h, bob, 'listing/a', naming([clip, 'video/mp4']), T0)
-      assert.equal(await put(h, clip, 'video/mp4'), 'ok')
-      assert.deepEqual(seen, [
-        [{ folder: alice.address, files: 0, bytes: 0 }],
-        [{ folder: alice.address, files: 1, bytes: photo.length }],
-        [{ folder: bob.address, files: 0, bytes: 0 }, { folder: alice.address, files: 1, bytes: photo.length }],
+      const [photo, text, other] = [random(700), random(300), random(700)]
+      await named(host, [
+        { bytes: photo, type: 'image/png' },
+        { bytes: text, type: 'text/plain' },
       ])
+      const status = async (bytes: Uint8Array, type: string, name = sha256Hex(bytes)) => {
+        const res = await fetch(`${host.url}/v1/files/${name}`, { method: 'PUT', headers: { 'content-type': type }, body: new Uint8Array(bytes) })
+        const answer = (await res.json()) as { error?: string; message?: string }
+        return [res.status, answer.error ?? answer.message ?? 'ok']
+      }
+      assert.deepEqual(await status(photo, 'Image/PNG'), [400, 'shape'], 'not a media type')
+      assert.deepEqual(await status(other, 'image/png'), [400, 'unnamed'], 'named by nothing here')
+      assert.deepEqual(await status(photo, 'image/jpeg'), [400, 'shape'], 'named with another type')
+      assert.deepEqual(await status(photo.subarray(1), 'image/png', sha256Hex(photo)), [400, 'shape'], 'named with another size')
+      assert.deepEqual(await status(other, 'image/png', sha256Hex(photo)), [400, 'hash'], 'other bytes of the size named')
+      assert.deepEqual(await status(text, 'text/plain'), [400, 'refused'], 'a type this host does not take')
+      assert.deepEqual(await status(photo, 'image/png'), [200, 'ok'])
+      assert.deepEqual(await status(photo, 'image/png'), [200, 'already here'])
+
+      const got = await fetch(`${host.url}/v1/files/${sha256Hex(photo)}`)
+      assert.deepEqual([got.status, got.headers.get('content-type'), got.headers.get('content-length'), got.headers.get('x-content-type-options')], [200, 'image/png', '700', 'nosniff'])
+      assert.deepEqual(new Uint8Array(await got.arrayBuffer()), photo)
+      assert.equal((await read(host.url, `/v1/files/${sha256Hex(text)}`)).status, 404, 'named, never taken')
+      assert.equal((await read(host.url, `/v1/files/${sha256Hex(other)}`)).status, 404)
     } finally {
-      await h.close()
+      await host.close()
     }
   })
 
-  test('GET is 404 for bytes not held; only a lowercase SHA-256 is a file path; PUT and GET only', async () => {
-    const h = await startPlug({ now: () => T0 })
+  test('a size larger than it takes is answered 413 before anything else, its body unread', async () => {
+    const host = await startHost({ choices: { ...CHOICES, maxFile: 1_000 } })
     try {
-      assert.equal((await fetch(`${h.url}/v1/files/${nameOf(photo)}`)).status, 404)
-      assert.equal((await fetch(`${h.url}/v1/files/${nameOf(photo).toUpperCase()}`)).status, 404)
-      assert.equal((await fetch(`${h.url}/v1/files/abc`, { method: 'PUT', body: photo })).status, 404)
-      const post = await fetch(`${h.url}/v1/files/${nameOf(photo)}`, { method: 'POST' })
-      assert.deepEqual([post.status, post.headers.get('allow')], [405, 'GET, PUT'])
+      const big = random(2_000)
+      await named(host, [{ bytes: big, type: 'image/png' }])
+      // Declared larger than it takes: 413, whatever else is wrong with it.
+      assert.equal((await put(host.url, big, 'image/png')).status, 413)
+      assert.equal((await put(host.url, random(2_000), 'not a type')).status, 413)
+      // No size declared: read only as far as it takes, then 413.
+      const res = await fetch(`${host.url}/v1/files/${sha256Hex(big)}`, {
+        method: 'PUT',
+        headers: { 'content-type': 'image/png' },
+        body: new ReadableStream({ start: (c) => (c.enqueue(big), c.close()) }),
+        duplex: 'half',
+      } as RequestInit)
+      assert.equal(res.status, 413)
+      assert.deepEqual([...host.store.db.prepare('SELECT sha256 FROM files').all()], [])
     } finally {
-      await h.close()
+      await host.close()
+    }
+  })
+
+  test('in a bucket: put there, and read by a redirect to a link that works a few minutes', async () => {
+    const s3 = await s3Stub()
+    const dataDir = scratch()
+    const host = await startHost({ dataDir, files: { kind: 's3', endpoint: s3.url, bucket: 'forest', ...CREDENTIALS } })
+    try {
+      const clip = random(900)
+      await named(host, [{ bytes: clip, type: 'video/mp4' }])
+      assert.equal((await put(host.url, clip, 'video/mp4')).status, 200)
+      assert.deepEqual([...s3.objects].map(([k, o]) => [k, o.type]), [[sha256Hex(clip), 'video/mp4']])
+      assert.ok(!existsSync(join(dataDir, 'files')), 'nothing on disk')
+      const res = await fetch(`${host.url}/v1/files/${sha256Hex(clip)}`, { redirect: 'manual' })
+      const link = new URL(res.headers.get('location') ?? '')
+      assert.deepEqual([res.status, res.headers.get('cache-control'), link.origin, link.searchParams.get('X-Amz-Expires')], [302, 'no-store', s3.url, String(CHOICES.linkSeconds)])
+      const followed = await fetch(`${host.url}/v1/files/${sha256Hex(clip)}`)
+      assert.deepEqual([followed.headers.get('content-type'), new Uint8Array(await followed.arrayBuffer())], ['video/mp4', clip])
+    } finally {
+      await host.close()
+      await s3.close()
+    }
+  })
+
+  test('a bucket that refuses: 500, logged by the route without the hash, the error’s kind, and the bucket’s status and code', async () => {
+    const s3 = await s3Stub()
+    const host = await startHost({ files: { kind: 's3', endpoint: s3.url, bucket: 'forest', ...CREDENTIALS, secretAccessKey: 'not-the-secret' } })
+    const logged: unknown[][] = []
+    const error = console.error
+    console.error = (...args: unknown[]) => void logged.push(args)
+    try {
+      const clip = random(900)
+      await named(host, [{ bytes: clip, type: 'video/mp4' }])
+      assert.equal((await put(host.url, clip, 'video/mp4')).status, 500)
+      assert.deepEqual(logged[0], ['500 /v1/files/…: BucketUnavailable 403 SignatureDoesNotMatch'])
+    } finally {
+      await host.close()
+      console.error = error
+      await s3.close()
+    }
+    // The bytes it could not write are left to delete, which the bucket refuses too.
+    assert.ok(logged.every(([line]) => /^500 (\/v1\/files\/…|sweep): BucketUnavailable 403 SignatureDoesNotMatch$/.test(String(line))), JSON.stringify(logged))
+  })
+
+  test('bytes a stop cut short, or left to delete, are deleted at the next start', async () => {
+    const dataDir = scratch()
+    let host = new Host({ dataDir })
+    const [cut, left, kept] = [random(100), random(100), random(100)]
+    await host.listen()
+    await named(host, [{ bytes: kept, type: 'image/png' }])
+    assert.equal((await put(host.url, kept, 'image/png')).status, 200)
+    // As a stop leaves them: bytes written but never kept, bytes due to be deleted, half a write.
+    host.store.pend(sha256Hex(cut))
+    writeFileSync(join(dataDir, 'files', sha256Hex(cut)), cut)
+    host.store.tx(() => host.store.doom(sha256Hex(left)))
+    writeFileSync(join(dataDir, 'files', sha256Hex(left)), left)
+    writeFileSync(join(dataDir, 'files', `${sha256Hex(left)}.0a1b2c.tmp`), left)
+    await host.close()
+
+    host = new Host({ dataDir })
+    await host.listen()
+    try {
+      await host.idle()
+      assert.deepEqual(readdirSync(join(dataDir, 'files')), [sha256Hex(kept)])
+      assert.deepEqual(host.store.doomed(10), [])
+      assert.deepEqual([...host.store.db.prepare('SELECT sha256 FROM pending').all()], [])
+      assert.equal((await read(host.url, `/v1/files/${sha256Hex(kept)}`)).status, 200)
+    } finally {
+      await host.close()
     }
   })
 })

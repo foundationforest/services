@@ -21,7 +21,7 @@
 // code, param, message}}`: the thrown error keeps its status, type, code and param, and never its
 // message.
 
-/** The Stripe API version this code and its stand-in (test/stripe.ts) follow, sent with every request, as verifier-next's. */
+/** The Stripe API version this code and its stand-in (test/stripe.ts) follow, sent with every request, as the verifier's. */
 export const STRIPE_VERSION = '2026-10-28.endive'
 
 /** A Stripe Checkout Session's id, which is a payment's id here: `cs_test_…` or `cs_live_…`. */
