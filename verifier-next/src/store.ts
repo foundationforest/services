@@ -301,7 +301,8 @@ export class Store {
     // Asked while one waits, the first stays; asked after one ran, it waits again.
     this.#askDeletion = this.#db.prepare('INSERT INTO deletions (owner, runs_at, done_at) VALUES (?, ?, NULL) ON CONFLICT (owner) DO UPDATE SET runs_at = excluded.runs_at, done_at = NULL WHERE done_at IS NOT NULL')
     this.#deletion = this.#db.prepare('SELECT runs_at, done_at FROM deletions WHERE owner = ?')
-    this.#undo = this.#db.prepare('DELETE FROM deletions WHERE owner = ? AND done_at IS NULL')
+    // Only before its day: from then the sweep may be running it, and a purge can't be taken back.
+    this.#undo = this.#db.prepare('DELETE FROM deletions WHERE owner = ? AND done_at IS NULL AND runs_at > ?')
     this.#deletionsDue = this.#db.prepare('SELECT owner FROM deletions WHERE done_at IS NULL AND runs_at <= ? ORDER BY runs_at')
     this.#ran = this.#db.prepare('UPDATE deletions SET done_at = ? WHERE owner = ? AND done_at IS NULL')
     this.#forgetDeletions = this.#db.prepare('DELETE FROM deletions WHERE done_at <= ?')
@@ -514,9 +515,13 @@ export class Store {
     return this.#deletion.get(owner(vendorData))!.runs_at as number
   }
 
-  /** The person no longer asks: whether a deletion was waiting. */
-  undoDeletion(vendorData: string): boolean {
-    return Number(this.#undo.run(owner(vendorData)).changes) === 1
+  /**
+   * The person no longer asks, at `at`: whether a deletion was waiting, its day not yet come. On its
+   * day it is no longer undone, even while Didit does not answer the sweep, so an undo never answers
+   * `undone` for a face the sweep is purging.
+   */
+  undoDeletion(vendorData: string, at: number): boolean {
+    return Number(this.#undo.run(owner(vendorData), at).changes) === 1
   }
 
   /** What became of this number's ask to delete its face, if it asked and it did not go. */

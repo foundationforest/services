@@ -1241,10 +1241,10 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     return [200, { deletion: deletionOf(number) }]
   }
 
-  /** The person no longer asks to delete their face, while the deletion waits. */
+  /** The person no longer asks to delete their face, while the deletion waits, before its day. */
   async function undoDelete(body: Record<string, unknown>): Promise<[number, unknown]> {
     const number = numberOf(fields(body, ['number']).number)
-    if (!store.undoDeletion(vendorData(number))) throw new HttpError(409, 'nothing_to_undo')
+    if (!store.undoDeletion(vendorData(number), now())) throw new HttpError(409, 'nothing_to_undo')
     return [200, { deletion: { state: 'undone' } }]
   }
 
