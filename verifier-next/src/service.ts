@@ -95,6 +95,17 @@ function origin(name: string, value: string): string {
   return value
 }
 
+/**
+ * The gifts' host: an origin a ticket can name (ticket.ts), https, or http on this machine for tests.
+ * Any other would start, then answer every signature asked with a gift 500, after it was kept.
+ */
+function hostOrigin(value: string): string {
+  const named = origin('HOST_URL', value)
+  const url = new URL(named)
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && onThisMachine(named))) throw new Error('HOST_URL is an origin: https://host')
+  return named
+}
+
 function whole(name: string, value: string, min: number): number {
   const n = Number(value)
   if (!/^[0-9]+$/.test(value) || !Number.isSafeInteger(n) || n < min) throw new Error(`${name} must be a whole number of at least ${min}`)
@@ -112,7 +123,7 @@ export function readConfig(env: Record<string, string | undefined> = process.env
   let gift: Gift | undefined
   if (env.HOST_URL) {
     const credits = { face: whole('FACE_CREDITS', env.FACE_CREDITS || '10', 0), id: whole('ID_CREDITS', env.ID_CREDITS || '100', 0) }
-    if (credits.face > 0 || credits.id > 0) gift = { origin: origin('HOST_URL', env.HOST_URL), credits }
+    if (credits.face > 0 || credits.id > 0) gift = { origin: hostOrigin(env.HOST_URL), credits }
   }
   const { STRIPE_ID_PRICE: price, STRIPE_PUBLISHABLE_KEY: publishableKey } = env
   if (price && !/^price_[A-Za-z0-9]+$/.test(price)) throw new Error('STRIPE_ID_PRICE is a Stripe Price: price_…')
