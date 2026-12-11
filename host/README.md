@@ -215,8 +215,8 @@ codes are the standard's; the money's and the pushes' are this host's own (`MONE
 
 ## How we run it
 
-A test copy runs at `https://host-next-production.up.railway.app`, with test data only, built from
-`main` each time it changes. This section is what it is set to.
+It runs at `https://host.forest.foundation`, built from `main` each time it changes, on database
+layout 5, with `DATA_DIR` at `/data/v5`. This section is what it is set to.
 
 ### Its choices
 
@@ -285,11 +285,12 @@ At the sizes the standard measures
 So one piece in a conversation's balance pays its start and about 34 short messages. A knock pays
 about nine times what its bytes would cost as data: a piece is the least it can carry.
 
-- **Gifts** are set up to come from the verifier: 10 credits with the first face signature, 100
-  with each new ID or strong one ([its gifts](../verifier/README.md#the-gifts)), taken once
-  `SPONSORS` lists its sponsor key.
-- **Packs:** those `STRIPE_PACKS` lists ([Settings](#settings)); the directory shows each one's price
-  as Stripe gives it, asked at the start and each minute until it answers.
+- **Gifts** come from the verifier at `https://verifier.forest.foundation`: 10 credits with the first
+  face signature, 100 with each new ID or strong one ([its gifts](../verifier/README.md#the-gifts)).
+  `SPONSORS` lists its sponsor key, `HZkohgiHhxsZ4r1AxZMha5H2qctstya7vFjRjApeEPCV`.
+- **Packs:** none yet: it runs with no `STRIPE_SECRET_KEY`. Set up, it sells those `STRIPE_PACKS`
+  lists ([Settings](#settings)), and the directory shows each one's price as Stripe gives it, asked at
+  the start and each minute until it answers.
 - **A chargeback** takes the payment back from us; the credits it added stay where they went, and we
   chase nothing.
 
