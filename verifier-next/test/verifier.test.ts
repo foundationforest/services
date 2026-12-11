@@ -1098,6 +1098,102 @@ test('two requests for one session at once, with two numbers: one signature, the
   }
 })
 
+/** Holds the first photo `didit` is asked for till `go`, so the request that asked waits there while another runs. */
+function slowPhoto(didit: FakeFaceCheck): { go: () => void; waiting: () => boolean } {
+  const photo = didit.photo.bind(didit)
+  let go!: () => void
+  const gate = new Promise<void>((resolve) => (go = resolve))
+  let calls = 0
+  didit.photo = async (url: string) => {
+    if (calls++ === 0) await gate
+    return photo(url)
+  }
+  return { go, waiting: () => calls > 0 }
+}
+
+test('one session asked twice at once by its own number, as from two tabs: the one that waits gets the same signatures and the same gift, never different_face, and takes and cancels nothing', async () => {
+  const h = await start({ env: { HOST_URL: 'https://host.example' } })
+  try {
+    const gift = base58.encode(randomBytes(32))
+    // A first face check: the first ask waits for its selfie while the second is signed, which gives n its face.
+    const n = await aNumber()
+    const sessionId = await h.session(passed('erin'), n)
+    const slow = slowPhoto(h.faces)
+    const body = { sessionId, number: n.toString(), gift }
+    const waiting = h.post('/face/signature', body)
+    while (!slow.waiting()) await new Promise((r) => setImmediate(r))
+    const signed = await h.post('/face/signature', body)
+    assert.equal(signed.status, 200, JSON.stringify(signed.body))
+    assert.ok(signed.body.gift.ticket)
+    slow.go()
+    assert.deepEqual(await waiting, signed, 'its face is the one this session gave n: the same signature, and the same ticket')
+
+    // An ID check the same way: its hold taken once and never cancelled, and the same ticket.
+    const m = await aNumber()
+    const id = await h.idSession(passedId('ada', doc('Lovelace')), m)
+    const slowId = slowPhoto(h.ids)
+    const idBody = { sessionId: id, number: m.toString(), payment: h.paidFor.get(id), gift }
+    const waitingId = h.post('/id/signature', idBody)
+    while (!slowId.waiting()) await new Promise((r) => setImmediate(r))
+    const signedId = await h.post('/id/signature', idBody)
+    assert.equal(signedId.status, 200, JSON.stringify(signedId.body))
+    assert.ok(signedId.body.gift.ticket)
+    slowId.go()
+    assert.deepEqual(await waitingId, signedId, 'the same signatures, and the same ticket')
+    assert.equal(h.payments.state(h.paidFor.get(id)!), 'taken')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+/** Holds the first decision `didit` is asked for till `go`, so the request that asked waits on Didit while another runs. */
+function slowDecision(didit: FakeFaceCheck): { go: () => void; waiting: () => boolean } {
+  const decision = didit.decision.bind(didit)
+  let go!: () => void
+  const gate = new Promise<void>((resolve) => (go = resolve))
+  let calls = 0
+  didit.decision = async (sessionId: string) => {
+    if (calls++ === 0) await gate
+    return decision(sessionId)
+  }
+  return { go, waiting: () => calls > 0 }
+}
+
+test('one session asked twice at once, the first still waiting on Didit’s decision when the second is signed: the same signatures and gift, never wrong_country, and no second face search', async () => {
+  const h = await start({ env: { HOST_URL: 'https://host.example' } })
+  try {
+    const gift = base58.encode(randomBytes(32))
+    const n = await aNumber()
+    const sessionId = await h.session(passed('erin'), n)
+    const slow = slowDecision(h.faces)
+    const body = { sessionId, number: n.toString(), gift }
+    const waiting = h.post('/face/signature', body)
+    while (!slow.waiting()) await new Promise((r) => setImmediate(r))
+    const signed = await h.post('/face/signature', body)
+    assert.equal(signed.status, 200, JSON.stringify(signed.body))
+    const searched = h.faces.searched.length
+    slow.go()
+    assert.deepEqual(await waiting, signed, 'the same signature, and the same ticket')
+    assert.equal(h.faces.searched.length, searched, 'the session holds its signature: its face is not searched again')
+
+    const m = await aNumber()
+    const id = await h.idSession(passedId('ada', doc('Lovelace')), m)
+    const slowId = slowDecision(h.ids)
+    const idBody = { sessionId: id, number: m.toString(), payment: h.paidFor.get(id), gift }
+    const waitingId = h.post('/id/signature', idBody)
+    while (!slowId.waiting()) await new Promise((r) => setImmediate(r))
+    const signedId = await h.post('/id/signature', idBody)
+    assert.equal(signedId.status, 200, JSON.stringify(signedId.body))
+    const searchedId = h.ids.searched.length
+    slowId.go()
+    assert.deepEqual(await waitingId, signedId, 'the same signatures and the same ticket, not wrong_country')
+    assert.equal(h.ids.searched.length, searchedId, 'no second paid face search')
+    assert.equal(h.payments.state(h.paidFor.get(id)!), 'taken')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
 test('the sweep: after its hour, a session that gave a signature deleted in Didit, face or ID, keeping its face template when Didit held none of its number’s; a refused one deleted at once, asked about by the app or not; any other a day after it opened, face and all', async () => {
   const h = await start()
   try {
@@ -1413,10 +1509,7 @@ test('a face is held only while Didit keeps its template: one kept fewer days th
     assert.deepEqual(await h.post('/delete', { number: n.toString() }), { status: 409, body: { error: 'nothing_to_delete' } })
     assert.deepEqual(await ask(ana({ personal_number: '' }), 'ana'), [403, 'known_name'], 'no face to compare: a match alone')
     assert.deepEqual(await ask(ana({ personal_number: 'NAT0002' }), 'eva'), [200, null], 'another national number on an ID of the same country and type: two people')
-    // n's next check keeps its face again, till the first one's date. A moment after eva's, so the
-    // sweep, which goes by when each was signed, reaches n's session last: at the same moment the order
-    // was by chance, and eva's new face, five years from now, could come last.
-    h.later(1)
+    // n's next check keeps its face again, till the first one's date.
     assert.deepEqual(await ask(ana({ issuing_state: 'IRL' }), 'ana', n), [200, null])
     h.ids.retention = h.faces.retention = undefined
     h.later(SIGNED_FOR_MS)
