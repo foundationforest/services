@@ -1750,6 +1750,45 @@ test('a face deleted: POST /delete waits 28 days and can be undone till then; th
   }
 })
 
+test('a face deletion on its day is past undoing: asked while the sweep runs it, or while Didit does not answer the sweep, POST /delete/undo answers nothing_to_undo, never undone for a face that goes', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    await face(h, 'ada', n)
+    const ask = (path: string, k = n) => h.post(path, { number: k.toString() })
+    assert.equal((await ask('/delete')).status, 200)
+    h.later(DELETE_AFTER_MS - 1)
+    // The instant before its day, still undone; asked again, it waits 28 days from then.
+    assert.deepEqual(await ask('/delete/undo'), { status: 200, body: { deletion: { state: 'undone' } } })
+    assert.equal((await ask('/delete')).status, 200)
+    h.later(DELETE_AFTER_MS)
+    // Asked while the sweep deletes n's Didit user, its template purged before: too late, and it runs.
+    let undo: { status: number; body: unknown } | undefined
+    h.faces.meanwhile = async (call) => {
+      if (call === 'deleteUser' && !undo) undo = await ask('/delete/undo')
+    }
+    await h.verifier.sweep()
+    h.faces.meanwhile = undefined
+    assert.deepEqual(undo, { status: 409, body: { error: 'nothing_to_undo' } })
+    assert.equal((await signatureBack(h, n)).body.deletion.state, 'done', 'it ran, as the app was told')
+
+    // Its day come while Didit does not answer the purge: due, not yet run, and past undoing all the same.
+    const m = await aNumber()
+    await face(h, 'bob', m)
+    assert.equal((await ask('/delete', m)).status, 200)
+    h.later(DELETE_AFTER_MS)
+    h.faces.purgeDown = true
+    await h.verifier.sweep()
+    assert.equal((await signatureBack(h, m)).body.deletion.state, 'requested')
+    assert.deepEqual(await ask('/delete/undo', m), { status: 409, body: { error: 'nothing_to_undo' } })
+    h.faces.purgeDown = false
+    await h.verifier.sweep()
+    assert.equal((await signatureBack(h, m)).body.deletion.state, 'done')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
 test('a face’s five years over, on their UTC day: its template, its number’s scrambled copy and its row all go together, tried again if Didit does not answer; a match of them is then no match', async () => {
   const secret = secretJson()
   const h = await start({ secret: secret.json })
@@ -2247,6 +2286,42 @@ test('one payment, one ID check’s signatures, from a session it opened: a try 
   }
 })
 
+test('a payment’s last try refused while an older session of it has its hold taken: the older one still keeps its signatures for the money taken', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    const payment = await h.paid(n)
+    const older = await h.idSession(passedId('gus', doc('Grant')), n, payment)
+    for (let i = 1; i < ID_TRIES; i++) await h.idSession(passedId('gus', doc('Grant'), { status: 'Declined' }), n, payment)
+    const last = h.sessionsOf(payment).at(-1)!
+    // Stripe takes the older session's hold, and its answer comes back only after the last try is refused.
+    const capture = h.payments.capture.bind(h.payments)
+    let taken!: () => void
+    const atStripe = new Promise<void>((resolve) => (taken = resolve))
+    let answer!: () => void
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    h.payments.capture = async (p: string) => {
+      const outcome = await capture(p)
+      taken()
+      await answered
+      return outcome
+    }
+    const signing = idSignature(h, older, n)
+    await atStripe
+    const refusing = idSignature(h, last, n)
+    // Long enough for the refusal to end the payment, were it not in the same queue.
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    answer()
+    const [signed, refused] = await Promise.all([signing, refusing])
+    assert.equal(signed.status, 200, JSON.stringify(signed.body))
+    assert.deepEqual(refused, { status: 403, body: { error: 'other' } })
+    assert.equal(h.payments.state(payment), 'taken')
+    assert.equal(own(signed.body.id).facts, own((await signatureBack(h, n)).body.id[0]).facts, 'kept for the money taken')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
 test('Stripe or Didit failing a request: a 502, and one log line saying why by its status and codes alone, never its words, a key or an id', async () => {
   const h = await start()
   try {
@@ -2721,6 +2796,9 @@ test('the configuration names what is missing', () => {
   assert.deepEqual(readConfig({ ...host, FACE_CREDITS: '20', ID_CREDITS: '0' }).gift, { origin: 'https://host.example', credits: { face: 20, id: 0 } })
   assert.equal(readConfig({ ...host, FACE_CREDITS: '0', ID_CREDITS: '0' }).gift, undefined)
   assert.throws(() => readConfig({ ...base, HOST_URL: 'https://host.example/' }), /HOST_URL is an origin/)
+  // A ticket names an https host, or one on this machine: any other would start and fail every gift.
+  assert.throws(() => readConfig({ ...base, HOST_URL: 'http://host.example' }), /HOST_URL is an origin: https:\/\/host/)
+  assert.equal(readConfig({ ...base, HOST_URL: 'http://127.0.0.1:8080' }).gift?.origin, 'http://127.0.0.1:8080')
   assert.throws(() => readConfig({ ...host, FACE_CREDITS: '-1' }), /FACE_CREDITS/)
   assert.throws(() => readConfig({ ...host, ID_CREDITS: 'many' }), /ID_CREDITS/)
 

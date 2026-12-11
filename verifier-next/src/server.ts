@@ -1020,8 +1020,13 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     } catch (error) {
       const ends = error instanceof HttpError && error.status === 403 && !NOT_A_TRY.has(error.message)
       if (!again && ends && (KNOWN.has(error.message) || store.lastTry(sessionId))) {
-        store.useUp(hash)
-        await cancel(payments, payment)
+        // In the queue an ID check's last steps take (`settle`): used up outside it, the payment could
+        // end while another of its sessions is having its hold taken, which would then keep nothing
+        // for the money it took.
+        await settle(async () => {
+          store.useUp(hash)
+          await cancel(payments, payment)
+        })
       }
       throw error
     }
@@ -1227,10 +1232,10 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     return [200, { deletion: deletionOf(number) }]
   }
 
-  /** The person no longer asks to delete their face, while the deletion waits. */
+  /** The person no longer asks to delete their face, while the deletion waits, before its day. */
   async function undoDelete(body: Record<string, unknown>): Promise<[number, unknown]> {
     const number = numberOf(fields(body, ['number']).number)
-    if (!store.undoDeletion(vendorData(number))) throw new HttpError(409, 'nothing_to_undo')
+    if (!store.undoDeletion(vendorData(number), now())) throw new HttpError(409, 'nothing_to_undo')
     return [200, { deletion: { state: 'undone' } }]
   }
 
