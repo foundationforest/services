@@ -1750,6 +1750,45 @@ test('a face deleted: POST /delete waits 28 days and can be undone till then; th
   }
 })
 
+test('a face deletion on its day is past undoing: asked while the sweep runs it, or while Didit does not answer the sweep, POST /delete/undo answers nothing_to_undo, never undone for a face that goes', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    await face(h, 'ada', n)
+    const ask = (path: string, k = n) => h.post(path, { number: k.toString() })
+    assert.equal((await ask('/delete')).status, 200)
+    h.later(DELETE_AFTER_MS - 1)
+    // The instant before its day, still undone; asked again, it waits 28 days from then.
+    assert.deepEqual(await ask('/delete/undo'), { status: 200, body: { deletion: { state: 'undone' } } })
+    assert.equal((await ask('/delete')).status, 200)
+    h.later(DELETE_AFTER_MS)
+    // Asked while the sweep deletes n's Didit user, its template purged before: too late, and it runs.
+    let undo: { status: number; body: unknown } | undefined
+    h.faces.meanwhile = async (call) => {
+      if (call === 'deleteUser' && !undo) undo = await ask('/delete/undo')
+    }
+    await h.verifier.sweep()
+    h.faces.meanwhile = undefined
+    assert.deepEqual(undo, { status: 409, body: { error: 'nothing_to_undo' } })
+    assert.equal((await signatureBack(h, n)).body.deletion.state, 'done', 'it ran, as the app was told')
+
+    // Its day come while Didit does not answer the purge: due, not yet run, and past undoing all the same.
+    const m = await aNumber()
+    await face(h, 'bob', m)
+    assert.equal((await ask('/delete', m)).status, 200)
+    h.later(DELETE_AFTER_MS)
+    h.faces.purgeDown = true
+    await h.verifier.sweep()
+    assert.equal((await signatureBack(h, m)).body.deletion.state, 'requested')
+    assert.deepEqual(await ask('/delete/undo', m), { status: 409, body: { error: 'nothing_to_undo' } })
+    h.faces.purgeDown = false
+    await h.verifier.sweep()
+    assert.equal((await signatureBack(h, m)).body.deletion.state, 'done')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
 test('a face’s five years over, on their UTC day: its template, its number’s scrambled copy and its row all go together, tried again if Didit does not answer; a match of them is then no match', async () => {
   const secret = secretJson()
   const h = await start({ secret: secret.json })
