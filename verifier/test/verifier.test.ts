@@ -40,7 +40,7 @@ import { DiditClient, DiditUnavailable, type Decision, numberHash } from '../src
 import { ID_FACTS, PHOTO, RECIPE, faceList, idList, saltsOf } from '../src/facts.ts'
 import { referenceHash } from '../src/gift.ts'
 import { INFO, SECRET_FILE, parseSecret, secretFrom } from '../src/secret.ts'
-import { DELETE_AFTER_MS, DELETED_KEPT_MS, FACE_KEPT_MS, HOLD_FOR_MS, HOLDS_EVERY_MS, OPEN_FOR_MS, PAYMENT_KEPT_MS, PAYS_FOR_MS, SAME_FACE, SIGNED_FOR_MS, USER_KEPT_MS, USERS_EVERY_MS, faceUntil, keepDays, lockPayment } from '../src/server.ts'
+import { DELETE_AFTER_MS, DELETED_KEPT_MS, FACE_KEPT_MS, HOLD_FOR_MS, HOLDS_EVERY_MS, OPEN_FOR_MS, PAYMENT_KEPT_MS, PAYS_FOR_MS, REFUND_AFTER_MS, REFUND_FOR_MS, SAME_FACE, SIGNED_FOR_MS, USER_KEPT_MS, USERS_EVERY_MS, faceUntil, keepDays, lockPayment } from '../src/server.ts'
 import { AGREE, CANCEL_RIGHT, CONSENT, DELETION, FACE_CONSENT, readConfig, startVerifier, type Verifier } from '../src/service.ts'
 import { fromBytes32 } from '../src/number.ts'
 import { FACE_TRIES, ID_TRIES, Store } from '../src/store.ts'
@@ -2500,6 +2500,50 @@ test('Stripe or Didit failing a request: a 502, and one log line saying why by i
     h.payments.down = false
     await h.verifier.sweep()
     assert.equal(h.payments.searched.length, searched + 1)
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('a payment whose price was taken and that kept nothing, as when Stripe’s answer to the taking is lost, is refunded by the hourly search once nothing can take it any more; one that kept its signature never is, and none twice', async () => {
+  const h = await start()
+  try {
+    // Taken at Stripe, its answer lost: a 502, and nothing kept.
+    const n = await aNumber()
+    const lost = await h.paid(n)
+    const session = await h.idSession(passedId('ivo', doc('Ivo')), n, lost)
+    const capture = h.payments.capture.bind(h.payments)
+    h.payments.capture = async (p: string) => {
+      await capture(p)
+      throw new PaymentUnavailable('Stripe could not be reached')
+    }
+    assert.deepEqual(await idSignature(h, session, n), { status: 502, body: { error: 'payment_unavailable' } })
+    h.payments.capture = capture
+    assert.equal(h.payments.state(lost), 'taken')
+    // Beside it, one that kept its signature.
+    const m = await aNumber()
+    const kept = await h.paid(m)
+    assert.equal((await idSignature(h, await h.idSession(passedId('ada', doc('Lovelace')), m, kept), m)).status, 200)
+    assert.equal(h.payments.state(kept), 'taken')
+
+    // While a session of it could still take it, or its answer be asked for again, nothing is refunded.
+    h.later(REFUND_AFTER_MS - HOLDS_EVERY_MS)
+    await h.verifier.sweep()
+    assert.equal(h.payments.state(lost), 'taken')
+    h.later(2 * HOLDS_EVERY_MS)
+    await h.verifier.sweep()
+    assert.equal(h.payments.state(lost), 'refunded')
+    assert.equal(h.payments.state(kept), 'taken', 'a payment that kept its signature is never refunded')
+    assert.equal(h.logs.at(-1), 'verifier: 1 payment taken for nothing kept was refunded')
+    const [from, before] = h.payments.refundsSearched.at(-1)!
+    assert.equal(before - from, REFUND_FOR_MS)
+    assert.equal(h.now() - before, REFUND_AFTER_MS)
+    // Refunded, it is used up: the next search refunds nothing.
+    const logged = h.logs.length
+    h.later(HOLDS_EVERY_MS)
+    await h.verifier.sweep()
+    assert.equal(h.payments.refundsSearched.length, 3)
+    assert.equal(h.logs.length, logged)
   } finally {
     await h.verifier.close()
   }

@@ -351,6 +351,19 @@ export const PAYS_FOR_MS = 22 * HOLDS_EVERY_MS
  */
 export const HOLD_FOR_MS = PAYS_FOR_MS + OPEN_FOR_MS
 
+/**
+ * 70 hours: how long after its page was made a payment can no longer have its price taken: a page
+ * lives a day (OPEN_FOR_MS) before it is paid, and nothing takes a hold HOLD_FOR_MS after it was held.
+ * A payment taken by then that gave nothing never will, and the hourly search refunds it.
+ */
+export const REFUND_AFTER_MS = OPEN_FOR_MS + HOLD_FOR_MS
+
+/**
+ * 3 days: the pages the hourly search looks at, made between REFUND_AFTER_MS and this much before
+ * that, so a search Stripe does not answer for a while still finds them later.
+ */
+export const REFUND_FOR_MS = 3 * OPEN_FOR_MS
+
 /** 1825 days, five years: how long after Didit first kept a face the sweep purges it, with its number's copies, as the consent says. */
 export const FACE_KEPT_MS = 1825 * OPEN_FOR_MS
 
@@ -600,19 +613,36 @@ export async function sweepUsers(deps: { store: Store; check: FaceCheck; vendorK
 
 /**
  * Cancels each hold Stripe has from the verifier, held 46 hours ago or more, that nothing took or
- * cancelled: whether Stripe answered the search, so the next is due in an hour. Logs, without a
- * payment, why the search failed, or how many cancels Stripe refused and why the last was.
+ * cancelled; then refunds each payment whose price was taken and that gave nothing, as when the
+ * verifier stopped between taking it and keeping the signature, or Stripe's answer to the taking was
+ * lost: its page made REFUND_AFTER_MS ago or more, within REFUND_FOR_MS, and the file holding it as
+ * one that gave nothing (`gaveNothing`). A payment refunded is used up. Whether Stripe answered both,
+ * so the next is due in an hour. Logs, without a payment, why one failed, how many refunds it made,
+ * or how many cancels or refunds Stripe refused and why the last was.
  */
-export async function sweepHolds(deps: { payments: Payments; now?: () => number; log?: (line: string) => void }): Promise<boolean> {
+export async function sweepHolds(deps: { payments: Payments; store: Store; now?: () => number; log?: (line: string) => void }): Promise<boolean> {
   const log = deps.log ?? ((line) => console.log(line))
+  const now = (deps.now ?? Date.now)()
   let outcome
   try {
-    outcome = await deps.payments.cancelOld((deps.now ?? Date.now)() - HOLD_FOR_MS)
+    outcome = await deps.payments.cancelOld(now - HOLD_FOR_MS)
   } catch (error) {
     log(`verifier: the search for old holds failed, tried again at the next sweep (${why(error)})`)
     return false
   }
   if (outcome.failed) log(`verifier: ${outcome.failed} old hold${outcome.failed === 1 ? '' : 's'} could not be cancelled at Stripe, kept for the next search (${why(outcome.error)})`)
+  let refunds
+  try {
+    const before = now - REFUND_AFTER_MS
+    refunds = await deps.payments.refundUnkept(before - REFUND_FOR_MS, before, (payment) => !deps.store.gaveNothing(paymentHash(payment)))
+  } catch (error) {
+    log(`verifier: the search for payments to refund failed, tried again at the next sweep (${why(error)})`)
+    return false
+  }
+  for (const payment of refunds.refunded) deps.store.useUp(paymentHash(payment))
+  const n = refunds.refunded.length
+  if (n) log(`verifier: ${n} payment${n === 1 ? '' : 's'} taken for nothing kept ${n === 1 ? 'was' : 'were'} refunded`)
+  if (refunds.failed) log(`verifier: ${refunds.failed} refund${refunds.failed === 1 ? '' : 's'} could not be made at Stripe, tried again at the next search (${why(refunds.error)})`)
   return true
 }
 

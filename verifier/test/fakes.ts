@@ -432,7 +432,7 @@ export class FakePayments implements Payments {
   readonly clientSecrets = new Map<string, string>()
   /** Stripe not answering for its Price alone. */
   priceDown = false
-  readonly #holds = new Map<string, { at: number; state: 'held' | 'taken' | 'cancelled' }>()
+  readonly #holds = new Map<string, { at: number; state: 'held' | 'taken' | 'cancelled' | 'refunded' }>()
   readonly #clock: () => number
   down = false
   /** What Stripe not answering throws. */
@@ -441,6 +441,8 @@ export class FakePayments implements Payments {
   asked = 0
   /** The `before` of each search for old holds. */
   readonly searched: number[] = []
+  /** The `from` and `before` of each search for payments to refund. */
+  readonly refundsSearched: [number, number][] = []
 
   constructor(clock: () => number = Date.now) {
     this.#clock = clock
@@ -482,7 +484,8 @@ export class FakePayments implements Payments {
     if (this.down) throw this.fail
     const hold = this.#holds.get(payment)
     if (!hold || hold.state === 'cancelled') return false
-    hold.state = 'taken'
+    // As Stripe: a PaymentIntent refunded stays one whose price was taken.
+    if (hold.state === 'held') hold.state = 'taken'
     return true
   }
 
@@ -491,7 +494,7 @@ export class FakePayments implements Payments {
     const hold = this.#holds.get(checkoutOf(payment))
     if (!hold) return 'none' as const
     if (hold.state === 'held') hold.state = 'cancelled'
-    return hold.state === 'taken' ? ('taken' as const) : ('cancelled' as const)
+    return hold.state === 'taken' || hold.state === 'refunded' ? ('taken' as const) : ('cancelled' as const)
   }
 
   async cancelOld(before: number) {
@@ -505,6 +508,20 @@ export class FakePayments implements Payments {
       }
     }
     return { cancelled, failed: 0 }
+  }
+
+  /** Here a page is made, paid and held at once, so the time a hold was made stands for its page's. */
+  async refundUnkept(from: number, before: number, kept: (payment: string) => boolean) {
+    if (this.down) throw this.fail
+    this.refundsSearched.push([from, before])
+    const refunded: string[] = []
+    for (const [payment, hold] of this.#holds) {
+      if (hold.state === 'taken' && hold.at >= from && hold.at < before && !kept(payment)) {
+        hold.state = 'refunded'
+        refunded.push(payment)
+      }
+    }
+    return { refunded, failed: 0 }
   }
 }
 

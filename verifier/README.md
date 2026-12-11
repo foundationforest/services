@@ -374,6 +374,14 @@ It asks Stripe the price at start and every sweep, so the face check never waits
   created<…`), each one's status is checked, as a search can lag, and it is cancelled. A payment's
   last session ends a day after it opens, so before that search, and no hold outlives two days. A
   cancel Stripe does not answer is logged and left to that search. No webhook.
+- **A price taken for nothing kept is refunded.** When the verifier stops between taking the hold
+  and keeping the signature, or Stripe's answer to the taking is lost, the payment gave nothing, and
+  the file holds it as unused. The same hourly search lists the verifier's paid pages made 70 hours
+  to 6 days ago (`GET /v1/checkout/sessions`, `status=complete`, by `created`, its PaymentIntent
+  expanded): a page lives a day before it is paid, and nothing takes a hold 46 hours after it is
+  held, so none of these can be taken any more. Each one taken (`succeeded`) that the file holds as
+  unused is refunded in full (`POST /v1/refunds`, once, by its key) and used up. A refund Stripe does
+  not answer is logged and tried at the next search.
 
 `POST /id/cancel` answers by what became of the money: `200 {"cancelled": true}` for a hold
 cancelled, now or before, as after a signature that was not new; `409 payment_used` once the price
@@ -561,7 +569,7 @@ write to support@forest.foundation or open a pull request on `APP_ORIGINS`'s lin
   and its PaymentIntent's id, state and time.
 - **A test key,** `sk_test_…` or `rk_test_…`, takes only Stripe's published test numbers and charges
   nobody; its payments are `not_paid` to a live key. **A live key** is restricted to Prices: Read,
-  Checkout Sessions: Write and PaymentIntents: Write, for the foundation's business.
+  Checkout Sessions: Write, PaymentIntents: Write and Refunds: Write, for the foundation's business.
 - **Paid and still waiting?** Write to support@forest.foundation.
 
 ### The consent screens
@@ -729,6 +737,7 @@ against the code.
 - A number whose face Didit keeps opens no face check, `face_kept`, so one whose first check was an ID check gets no face gift while its face is kept.
 - A signature describes the document on the day of the check; a renewed one takes a new, paid ID check.
 - A new seed is a new number, with its own free face check.
+- A price taken for nothing kept is refunded only while Stripe answers within the three days its page is in the hourly search; after that, by hand, through support@forest.foundation.
 - The answer that signs an ID or strong signature says who the person is: keep it as a key is kept.
 - For a gift's hour, whoever runs our host and this verifier could tie a gifted folder to a check.
 - A lost volume loses the copies, kept signatures and whose face each template is: Didit keeps those templates till the day it said, which nobody can then tie to a number or ask deleted; their people are refused the face check, `known_face`, and can get an ID signature on another seed.
