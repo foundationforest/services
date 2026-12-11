@@ -963,8 +963,10 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     try {
       const decision = await decided('face', sessionId, number)
       const { photo, embedded } = await selfie('face', sessionId, decision)
-      // A face session opened before N's face was kept, as by an ID check meanwhile.
-      if (!again) await sameFace(sessionId, decision, number, photo)
+      // A face session opened before N's face was kept, as by an ID check meanwhile. Read again here:
+      // a request beside this one, as from a second tab, may have signed this session meanwhile, and so
+      // given N the face this one would be compared with.
+      if (!again && !store.holds(sessionId)) await sameFace(sessionId, decision, number, photo)
       // Signed, with the list its facts were made from beside it, and kept without it.
       signature = sign('face', number, faceList(embedder.model, embedded, saltsOf(deps.hashKeys.salt, sessionId)))
     } catch (error) {
@@ -1019,7 +1021,8 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
       return await signId({ sessionId, number, payment, hash, again, gift })
     } catch (error) {
       const ends = error instanceof HttpError && error.status === 403 && !NOT_A_TRY.has(error.message)
-      if (!again && ends && (KNOWN.has(error.message) || store.lastTry(sessionId))) {
+      // A session signed meanwhile, by a request beside this one, never ends its payment.
+      if (!again && ends && !store.holds(sessionId) && (KNOWN.has(error.message) || store.lastTry(sessionId))) {
         // In the queue an ID check's last steps take (`settle`): used up outside it, the payment could
         // end while another of its sessions is having its hold taken, which would then keep nothing
         // for the money it took.
@@ -1087,11 +1090,15 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
   }
 
   async function signId(a: { sessionId: string; number: bigint; payment: string; hash: Uint8Array; again: boolean; gift?: { reference: unknown } }): Promise<[number, unknown]> {
-    const { sessionId, number, hash, again } = a
+    const { sessionId, number, hash } = a
+    let again = a.again
     const payments = deps.payments!
     // Its way: the session's, opened by this payment, or, signed again within its hour, kept with it.
     const kind: IdKey = (again ? store.kindOf(sessionId) : store.openedAs(sessionId)?.kind) === 'strong' ? 'strong' : 'id'
     const decision = await decided(kind, sessionId, number)
+    // Read again after each wait below: a request beside this one, as from a second tab, may have
+    // signed this session meanwhile. It is then this session asked again within its hour.
+    again ||= store.holds(sessionId)
     const document = decision.document!
     // The country picked: the session's own; signed again, the one its document showed, as it was then.
     const country = again ? (document.issuing_state ?? '') : (store.openedAs(sessionId)?.expected?.country ?? '')
@@ -1109,6 +1116,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     const numbers = again ? [] : await numbersOf(deps.hashKeys.copies, decision)
     if (!again && numbers.length === 0) throw refuse(sessionId, decision, 'id_unclear')
     const { photo, embedded } = await selfie(kind, sessionId, decision)
+    again ||= store.holds(sessionId)
     if (!again) await sameFace(sessionId, decision, number, photo)
     const salts = saltsOf(deps.hashKeys.salt, sessionId)
     const list = idList(embedder.model, embedded, document, confirmedBy, salts)
@@ -1121,6 +1129,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     return settle(async () => {
       // Checked again: another request may have signed for this session or this payment meanwhile.
       kept(store.check({ sessionId, number, since: since(), payment: hash }))
+      again ||= store.holds(sessionId)
       const held = store.signatures(number)
       // Here, one at a time, so two checks of one person or one document at once never both pass.
       if (!again) {
