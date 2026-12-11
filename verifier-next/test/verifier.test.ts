@@ -2757,6 +2757,9 @@ test('the configuration names what is missing', () => {
   assert.deepEqual(readConfig({ ...host, FACE_CREDITS: '20', ID_CREDITS: '0' }).gift, { origin: 'https://host.example', credits: { face: 20, id: 0 } })
   assert.equal(readConfig({ ...host, FACE_CREDITS: '0', ID_CREDITS: '0' }).gift, undefined)
   assert.throws(() => readConfig({ ...base, HOST_URL: 'https://host.example/' }), /HOST_URL is an origin/)
+  // A ticket names an https host, or one on this machine: any other would start and fail every gift.
+  assert.throws(() => readConfig({ ...base, HOST_URL: 'http://host.example' }), /HOST_URL is an origin: https:\/\/host/)
+  assert.equal(readConfig({ ...base, HOST_URL: 'http://127.0.0.1:8080' }).gift?.origin, 'http://127.0.0.1:8080')
   assert.throws(() => readConfig({ ...host, FACE_CREDITS: '-1' }), /FACE_CREDITS/)
   assert.throws(() => readConfig({ ...host, ID_CREDITS: 'many' }), /ID_CREDITS/)
 
