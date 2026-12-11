@@ -1,7 +1,8 @@
 // What the host keeps, in one SQLite file (node:sqlite), DATA_DIR/host.sqlite:
 //
 //   entries    every entry that counts, one a path in each folder, as it came on the wire, numbered
-//              in the order taken (`seq`, the cursor: AUTOINCREMENT, so a number is never used twice)
+//              in the order taken (`seq`, the cursor: AUTOINCREMENT, so a number is never used twice),
+//              with the paths its path is under (`under1` to `under3`), each indexed by folder and number
 //   items      every item, numbered in its conversation 1, 2, 3, with the host's time, as it came
 //   names      each file a current entry of a folder it holds, or an item, names: its hash, type and
 //              size, and which one names it
@@ -56,7 +57,7 @@ import { type Entry, PROFILE_PATH, keysOf, readEntry, startOf } from '@foundatio
 
 /** Marks the file as this host's: a file in any other layout, today's host's among them, is refused. */
 const APPLICATION_ID = 0x466f7265
-const VERSION = 4
+const VERSION = 5
 
 const LAYOUT = `
   CREATE TABLE entries (
@@ -64,12 +65,20 @@ const LAYOUT = `
     id TEXT NOT NULL UNIQUE,
     folder TEXT NOT NULL,
     path TEXT NOT NULL,
+    under1 TEXT,
+    under2 TEXT,
+    under3 TEXT,
     time INTEGER NOT NULL,
     key TEXT,
     bytes BLOB NOT NULL,
     UNIQUE (folder, path)
   );
   CREATE INDEX entries_by_folder ON entries (folder, seq);
+  -- What each path is under, by level, so a folder read finds each path asked and the paths under it
+  -- in the order taken, without reading the rest of the folder.
+  CREATE INDEX entries_under1 ON entries (folder, under1, seq) WHERE under1 IS NOT NULL;
+  CREATE INDEX entries_under2 ON entries (folder, under2, seq) WHERE under2 IS NOT NULL;
+  CREATE INDEX entries_under3 ON entries (folder, under3, seq) WHERE under3 IS NOT NULL;
   CREATE INDEX entries_by_key ON entries (folder, key, time);
   CREATE TABLE items (
     id INTEGER PRIMARY KEY,
@@ -220,7 +229,7 @@ export class Store {
       this.q('DELETE FROM entries WHERE folder = ?').run(folder)
       this.q('DELETE FROM knocks WHERE folder = ?').run(folder)
     } else this.q('DELETE FROM entries WHERE folder = ? AND path = ?').run(folder, path)
-    const seq = Number(this.q('INSERT INTO entries (id, folder, path, time, key, bytes) VALUES (?, ?, ?, ?, ?, ?)').run(e.id, folder, path, time, key ?? null, e.bytes).lastInsertRowid)
+    const seq = Number(this.q('INSERT INTO entries (id, folder, path, under1, under2, under3, time, key, bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(e.id, folder, path, ...under(path), time, key ?? null, e.bytes).lastInsertRowid)
     if (held) for (const f of e.fields.files ?? []) this.q('INSERT INTO names (sha256, type, size, entry) VALUES (?, ?, ?, ?)').run(f.sha256, f.type, f.size, seq)
     if (held && path === PROFILE_PATH) {
       const body = e.fields.body
@@ -243,6 +252,9 @@ export class Store {
     this.q('DELETE FROM unnamed').run()
   }
 
+  /** How many rows of its indexes the last folder read with paths looked at: at most one for each path asked and one for each entry it gives. */
+  looked = 0
+
   /** Entries after a cursor, in the order taken: everyone's, or one folder's, only the paths asked and every path under them. */
   entries(after: number, limits: PageLimits, folder?: string, paths?: string[]): EntryPage {
     const found =
@@ -250,11 +262,57 @@ export class Store {
         ? this.q('SELECT seq, bytes FROM entries WHERE seq > ? ORDER BY seq LIMIT ?').iterate(after, limits.count)
         : paths === undefined
           ? this.q('SELECT seq, bytes FROM entries WHERE folder = ? AND seq > ? ORDER BY seq LIMIT ?').iterate(folder, after, limits.count)
-          : this.q(
-              "SELECT seq, bytes FROM entries WHERE folder = ? AND seq > ? AND EXISTS (SELECT 1 FROM json_each(?) AS p WHERE entries.path = p.value OR substr(entries.path, 1, length(p.value) + 1) = p.value || '/') ORDER BY seq LIMIT ?",
-            ).iterate(folder, after, JSON.stringify(paths), limits.count)
+          : this.underPaths(folder, after, paths, limits.count)
     const page = paged(found as Iterable<Got>, limits)
     return { entries: page.map((r) => r.bytes as Uint8Array), cursor: (page.at(-1)?.seq as number | undefined) ?? after }
+  }
+
+  /**
+   * A folder's entries at the paths asked or under them, after a cursor, in the order taken, at most
+   * `count`. Each path asked is looked up on its own, at itself and in the index of its level, and the
+   * lists merged by number, one row at a time, so a read looks at one row for each path asked and one
+   * for each entry it gives, however large the folder.
+   */
+  private *underPaths(folder: string, after: number, paths: string[], count: number): Generator<Got> {
+    this.looked = 0
+    // The next number of each list, smallest first; `next` gives the one after it, when there can be one.
+    const heads: { seq: number; next?: (seq: number) => number | undefined }[] = []
+    const add = (seq: number | undefined, next?: (seq: number) => number | undefined) => {
+      if (seq === undefined) return
+      this.looked++
+      let lo = 0
+      let hi = heads.length
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        if (heads[mid]!.seq < seq) lo = mid + 1
+        else hi = mid
+      }
+      heads.splice(lo, 0, { seq, next })
+    }
+    const asked = [...new Set(paths)]
+    for (const found of this.q('SELECT e.seq AS seq FROM json_each(?) AS p CROSS JOIN entries AS e ON e.folder = ? AND e.path = p.value WHERE e.seq > ?').all(JSON.stringify(asked), folder, after) as Got[]) add(found.seq as number)
+    for (const level of [1, 2, 3]) {
+      const at = asked.filter((path) => path.split('/').length === level)
+      if (at.length === 0) continue
+      const after1 = `SELECT seq FROM entries WHERE folder = ? AND under${level} = ? AND seq > ? ORDER BY seq LIMIT 1`
+      const firsts = `SELECT p.value AS path, (SELECT seq FROM entries WHERE folder = ? AND under${level} = p.value AND seq > ? ORDER BY seq LIMIT 1) AS seq FROM json_each(?) AS p`
+      for (const found of this.q(firsts).all(folder, after, JSON.stringify(at)) as Got[]) {
+        const path = found.path as string
+        add((found.seq as number | null) ?? undefined, (seq) => (this.q(after1).get(folder, path, seq)?.seq as number | undefined))
+      }
+    }
+    let given = 0
+    let last = after
+    while (heads.length > 0 && given < count) {
+      const { seq, next } = heads.shift()!
+      // An entry under two paths asked, as `listing` and `listing/a`, is given once.
+      if (seq !== last) {
+        given++
+        last = seq
+        yield { seq, bytes: this.q('SELECT bytes FROM entries WHERE seq = ?').get(seq)!.bytes as Uint8Array }
+      }
+      if (next) add(next(seq), next)
+    }
   }
 
   // ------------------------------------------------------------------------------------------
@@ -495,6 +553,12 @@ export type Holder = { folder: string } | { conversation: string }
 const balanceOf = (h: Holder): [table: string, column: string, id: string] => ('folder' in h ? ['folder_balances', 'folder', h.folder] : ['conversation_balances', 'address', h.conversation])
 
 /** What a query found, up to a page's limits: at most `count` (the query's LIMIT) and `bytes`, though always the first. */
+/** The paths a path is under, its first one, two and three segments, each when it has more: null otherwise. */
+function under(path: string): (string | null)[] {
+  const segments = path.split('/')
+  return [1, 2, 3].map((n) => (segments.length > n ? segments.slice(0, n).join('/') : null))
+}
+
 function paged(found: Iterable<Got>, limits: PageLimits): Got[] {
   const out: Got[] = []
   let bytes = 0

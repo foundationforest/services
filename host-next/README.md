@@ -64,7 +64,7 @@ One SQLite file, `DATA_DIR/host.sqlite`:
 
 | Table | What |
 |---|---|
-| `entries` | Each folder's entries that count |
+| `entries` | Each folder's entries that count, with the paths each one's path is under, so a folder read with paths looks only at what it gives |
 | `names`, `unnamed` | Each file a held entry or item names, with its type and size; those unnamed by the write under way |
 | `files`, `pending`, `doomed` | The bytes held, with their type; bytes being written, and bytes nothing names, until deleted |
 | `items` | Every conversation's items, each with its number there and when it came |

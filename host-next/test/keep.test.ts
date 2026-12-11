@@ -9,7 +9,7 @@ import { copyFileSync, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { newKey as newConversationKey } from '@foundationforest/keys'
-import { type Entry, type ProfileBody, endKey, entry, fileOf, hostsOf, isDelete, profileEntry, readEntry } from '@foundationforest/hosts'
+import { type Entry, type ProfileBody, endKey, entry, fileOf, hostsOf, isDelete, profileEntry, readAll, readEntry } from '@foundationforest/hosts'
 import { flagsFor, knock, listRequest, removeRequest, startItem } from '@foundationforest/conversations'
 import { TestHost } from '@foundationforest/conversations/test-host'
 import { CHOICES } from '../src/choices.ts'
@@ -209,6 +209,63 @@ describe('what the host keeps', () => {
       for (const key of [never[0]!, never[2]!]) assert.equal((await left(key)).error, 'closed', 'the latest two')
     } finally {
       await host.close()
+    }
+  })
+
+  test('a folder read with paths: what is at a path asked or under one, in order, page by page, as the standard’s own test host reads it, however many paths it asks', async () => {
+    const ours = new Host({ dataDir: scratch(), origin: ORIGIN, choices: { ...CHOICES, pageCount: 2 } })
+    const theirs = new TestHost({ origin: ORIGIN })
+    await ours.listen()
+    await theirs.listen()
+    try {
+      const f = await folderOf(crypto.getRandomValues(new Uint8Array(32)), 'paths/a')
+      const t = Date.now()
+      // Paths that share a start but are not under one another: `listing.x`, `listing-x` and `listings` are not under `listing`.
+      const at = ['listing', 'listing/a', 'listing/a/b', 'listing/a/b/c', 'listing.x', 'listing-x', 'listings', 'about', 'a/listing', 'listing/ab']
+      const sent = [await first(f, [ORIGIN], t), ...at.map((path, i) => entry(f.writer, path, body(path), t + 1 + i))]
+      for (const url of [ours.url, theirs.url]) assert.ok((await post(url, '/v1/entries', Buffer.concat(sent.map((e) => e.bytes)))).every((r) => r.ok))
+      const many = Array.from({ length: 1500 }, (_, i) => `q${i}`)
+      for (const paths of [['listing'], ['listing/a'], ['listing/a/b/c'], ['listing', 'listing/a'], ['about', 'listing.x'], ['profile'], ['a'], ['nothing'], [...many, 'listing/a', 'listing/a'], many]) {
+        const [mine, standard] = await Promise.all([ours.url, theirs.url].map(async (url) => (await readAll(url, { folder: f.id, paths })).entries.map((e) => e.fields.path)))
+        const expected = ['profile', ...at].filter((p) => paths.some((asked) => p === asked || p.startsWith(`${asked}/`)))
+        assert.deepEqual(mine, expected, `${paths.slice(-3).join(', ')}: this host`)
+        assert.deepEqual(standard, expected, `${paths.slice(-3).join(', ')}: the standard's test host`)
+      }
+    } finally {
+      await ours.close()
+      await theirs.close()
+    }
+  })
+
+  test('a folder read with paths looks at one row for each path asked and one for each entry it gives, however large the folder', () => {
+    const store = new Store(join(scratch(), 'host.sqlite'))
+    try {
+      // Stand-ins for entries the host took: the store reads only their fields, id and bytes.
+      const take = (path: string, time: number) => store.takeEntry({ id: path, bytes: new Uint8Array([time % 256]), fields: { folder: 'f', path, time, key: 'k' } } as unknown as Entry, true)
+      store.tx(() => {
+        for (let i = 0; i < 3000; i++) take(i % 2 ? `listing/${i}` : `review/a/${i}`, i)
+        take('listing', 3000)
+      })
+      const page = { count: 10, bytes: 1e9 }
+      const many = Array.from({ length: 1500 }, (_, i) => `q${i}`)
+      for (const [paths, given] of [[['nothing'], 0], [many, 0], [['listing'], 10], [['review/a'], 10], [['listing', 'review', 'listing/1'], 10], [[...many, 'listing/2999'], 1]] as const) {
+        const read = store.entries(0, page, 'f', [...paths])
+        assert.equal(read.entries.length, given, paths.slice(-2).join(', '))
+        assert.ok(store.looked <= 2 * paths.length + given, `${paths.slice(-2).join(', ')}: looked at ${store.looked} rows`)
+      }
+      // Page by page, the cursor moves on, and each page looks at no more than it gives.
+      let after = 0
+      let pages = 0
+      for (;;) {
+        const read = store.entries(after, page, 'f', ['listing'])
+        if (read.entries.length === 0) break
+        assert.ok(store.looked <= 2 + read.entries.length)
+        after = read.cursor
+        pages++
+      }
+      assert.equal(pages, Math.ceil(1501 / 10))
+    } finally {
+      store.close()
     }
   })
 
