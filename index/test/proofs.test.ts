@@ -1,6 +1,7 @@
 // Which verification proofs count: under a key the list names, holding for the folder it is in and
-// the label that folder states, under the list's name for its key, and first seen by the key's
-// `until`; and a folder whose counted proofs give two profile ids counts for nothing.
+// the label that folder states, under the list's name for its key, and its profile id first seen
+// under that key by the key's `until`; and a folder whose counted proofs give two profile ids counts
+// for nothing.
 
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
@@ -58,29 +59,41 @@ test('a version the check does not know counts for nothing', async (t) => {
   assert.deepEqual([f.counts, f.proofs[0].why], [false, 'version'])
 })
 
-test('a proof first seen after its key\'s until counts for nothing; first seen goes by the proof, not the entry', async (t) => {
+test('first seen goes by verifier key and profile id: a proof made again keeps its time, one deleted and put back gets a new one', async (t) => {
   const a = await person(34)
-  const dataDir = scratch()
-  // First read at 50,000.
-  const first = await served(t, async (host) => [profileOf(a, [host], T), await ownProof(a, T + 1)], { now: () => 50_000, dataDir })
-  const proofs = (await folderAt(first.url, a.folder)).proofs
-  assert.deepEqual([proofs[0].seen, proofs[0].why], [50_000, null])
-  // The same proof in a new entry, read at 60,000: it was still first seen at 50,000.
-  const again = entry(a.writer, PROOFS + face.key, await proofBody(a.seed, a.label, a.folder), T + 2)
-  first.set([...first.list, again])
-  await first.index.close()
-
-  const until = (n: number): Verifier[] => [{ ...LISTED[0]!, until: n }, LISTED[1]!]
-  const counted = async (n: number) => {
-    const { index, url } = await startIndex([first.host.url], { dataDir, now: () => 60_000, lists: { hosts: [first.host.url], verifiers: until(n) } })
-    await index.pass()
+  let now = 50_000
+  const profile = (host: string) => profileOf(a, [host], T)
+  const proofAt = async (time: number) => entry(a.writer, PROOFS + face.key, await proofBody(a.seed, a.label, a.folder), time)
+  const { index, url, host, set } = await served(t, async (host) => [profile(host), await proofAt(T + 1)], { now: () => now, verifiers: [{ ...LISTED[0]!, until: 65_000 }, LISTED[1]!] })
+  const counted = async () => {
     const f = await folderAt(url, a.folder)
-    await index.close()
-    return [f.counts, f.proofs[0].entry, f.proofs[0].seen, f.proofs[0].why]
+    return [f.counts, f.proofs.map((p: { entry: string; seen: number; why: string | null }) => [p.entry, p.seen, p.why]), (await get(url, '/v1/seen')).body.seen]
   }
-  assert.deepEqual(await counted(50_000), [true, again.id, 50_000, null])
-  assert.deepEqual(await counted(49_999), [false, again.id, 50_000, 'until'])
-  assert.deepEqual(await counted(50_000), [true, again.id, 50_000, null])
+  const seenAt = (first: number) => [{ key: face.key, profileId: a.profileId, first }]
+  // First found by the count at 50,000, before the key's until: it counts.
+  const first = await proofAt(T + 1)
+  assert.deepEqual(await counted(), [true, [[first.id, 50_000, null]], seenAt(50_000)])
+
+  // The same profile id in a new entry, at 60,000: it keeps 50,000.
+  now = 60_000
+  const again = await proofAt(T + 2)
+  set([profile(host.url), first, again])
+  await index.pass()
+  assert.deepEqual(await counted(), [true, [[again.id, 50_000, null]], seenAt(50_000)])
+
+  // Deleted at 70,000: no folder shows it, and its row goes.
+  now = 70_000
+  const removed = entry(a.writer, PROOFS + face.key, null, T + 3)
+  set([profile(host.url), first, again, removed])
+  await index.pass()
+  assert.deepEqual(await counted(), [false, [], []])
+
+  // Put back at 80,000: first seen now, after the key's until, so it does not count.
+  now = 80_000
+  const back = await proofAt(T + 4)
+  set([profile(host.url), first, again, removed, back])
+  await index.pass()
+  assert.deepEqual(await counted(), [false, [[back.id, 80_000, 'until']], seenAt(80_000)])
 })
 
 test('a folder whose counted proofs give two profile ids counts for nothing, under either', async (t) => {
@@ -122,4 +135,6 @@ test('a change to the list counts again the folders whose proofs name a key it c
   assert.deepEqual(rows(index, 'touched'), [{ folder: a.folder }])
   await index.pass()
   assert.deepEqual([(await folderAt(url, a.folder)).counts, (await folderAt(url, a.folder)).proofs[0].why], [false, 'key'])
+  // Under a key the list no longer names, no proof holds here, so no first seen is kept for it.
+  assert.deepEqual(rows(index, 'seen'), [])
 })

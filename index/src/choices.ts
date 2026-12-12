@@ -8,6 +8,8 @@ export const CHOICES = {
   fetchBytes: 16_777_216,
   /** Redirects a fetch follows, each checked as the first request is. */
   redirects: 3,
+  /** Pages a pass reads from one host before it moves on: the next pass goes on from there. */
+  pages: 10,
   /** Rows a page of `GET /v1/seen` holds. */
   seenPage: 1000,
 } as const

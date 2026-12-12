@@ -3,10 +3,10 @@
 
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
-import { type Entry, entry, readEntry } from '@foundationforest/hosts'
-import { accessKey, newAccessKeyId } from '@foundationforest/keys'
+import { type Body, type Entry, entry, listKey, lockedEntry, profileEntry, readEntry } from '@foundationforest/hosts'
+import { accessKey, folderKey, newAccessKeyId } from '@foundationforest/keys'
 import { PROOFS } from '../src/paths.ts'
-import { concat, face, fakeHost, get, ownProof, pagesOf, person, profileOf, proofBody, rows, startIndex, stopCurve } from './world.ts'
+import { type Person, concat, face, fakeHost, get, ownProof, pagesOf, person, profileOf, proofBody, rows, startIndex, stopCurve } from './world.ts'
 
 after(stopCurve)
 
@@ -42,38 +42,181 @@ test('a bad signature counts for nothing, and a good copy from another host coun
   })
   await index.pass()
   const f = (await get(url, `/v1/folders/${a.folder}`)).body
-  assert.deepEqual([f.counts, f.why, f.proofs, f.ignored], [false, 'unverified', [], [{ entry: proof.id, path: PROOFS + face.key, why: 'signature' }]])
-  // A proof no check held is never remembered.
-  assert.deepEqual(rows(index, 'seen'), [])
+  assert.deepEqual([f.counts, f.why, f.proofs, f.ignored], [false, 'unverified', [], []])
+  // The copy that does not check is dropped at the count, and a proof no check held is never remembered.
+  assert.deepEqual([rows(index, 'entries').map((r) => r.id), rows(index, 'seen')], [[profile.id], []])
 
-  // A profile entry with a bad signature: the folder has no profile entry that checks.
+  // A profile entry with a bad signature, alone in its folder: it is dropped, and nothing is left of the folder.
   const otherProfile = profileOf(other, [liar.url], T)
   served = [profile, forged, badSignature(otherProfile)]
   await index.pass()
-  const g = (await get(url, `/v1/folders/${other.folder}`)).body
-  assert.deepEqual([g.counts, g.why, g.profile, g.ignored], [false, 'profile', null, [{ entry: otherProfile.id, path: 'profile', why: 'signature' }]])
+  assert.deepEqual(await get(url, `/v1/folders/${other.folder}`), { status: 404, body: { error: 'unknown' } })
 
-  // The good copy, from a second host the index reads: the folder counts.
+  // The good copy, from a second host the folder names, read after the bad one or before it: the folder counts.
   await both.index.pass()
   const k = (await get(both.url, `/v1/folders/${a.folder}`)).body
   assert.deepEqual([k.counts, k.ignored], [true, []])
+  const honestFirst = await startIndex([honest.url, liar.url], { now })
+  t.after(() => honestFirst.index.close())
+  await honestFirst.index.pass()
+  assert.equal((await get(honestFirst.url, `/v1/folders/${a.folder}`)).body.counts, true)
 })
 
-test('an entry signed by a key the profile entry does not list counts for nothing', async (t) => {
-  const a = await person(21)
-  const unlistedId = newAccessKeyId()
-  const unlisted = { folder: a.folder, id: unlistedId, key: await accessKey(a.main.secret, unlistedId) }
-  const host = await fakeHost((after) => pagesOf(served)(after))
-  const proof = entry(unlisted, PROOFS + face.key, await proofBody(a.seed, a.label, a.folder), T + 1)
-  const served = [profileOf(a, [host.url], T), proof]
+/** Another access key of a person's folder, and its writer. */
+async function another(p: Person) {
+  const id = newAccessKeyId()
+  const key = await accessKey(p.main.secret, id)
+  return { key, id, writer: { folder: p.folder, id, key } }
+}
+
+test('an entry whose key is not listed waits for a profile entry that lists it, till its host\'s feed ends; a key that ended rules it out at once', async (t) => {
+  const [a, b, c] = [await person(21), await person(27), await person(28)]
+  const [never, later, gone] = [await another(a), await another(b), await another(c)]
+  let ended = false
+  // Till `ended`, the feed serves the first six, then fails.
+  const host = await fakeHost((after) => (ended ? pagesOf(served)(after) : after >= 6 ? { cursor: after, bytes: new Uint8Array(), status: 500 } : pagesOf(served.slice(0, 6))(after)))
+  // a: a key no profile entry ever lists. b: a key its next profile entry lists, which comes later in the feed. c: a key listed, ended before the entry.
+  const aProof = entry(never.writer, PROOFS + face.key, await proofBody(a.seed, a.label, a.folder), T + 1)
+  const bProof = entry(later.writer, PROOFS + face.key, await proofBody(b.seed, b.label, b.folder), T + 1)
+  const cProof = entry(gone.writer, PROOFS + face.key, await proofBody(c.seed, c.label, c.folder), T + 2)
+  const bListing = profileOf(b, [host.url], T + 5, { keys: [listKey(b.key, b.writer.id, ['write']), listKey(later.key, later.id, ['write'])] as unknown as Body[] })
+  const cEnded = profileOf(c, [host.url], T + 1, { keys: [listKey(c.key, c.writer.id, ['write']), { ...listKey(gone.key, gone.id, ['write']), end: T + 1 }] as unknown as Body[] })
+  const served = [profileOf(a, [host.url], T), aProof, profileOf(b, [host.url], T), bProof, cEnded, cProof, bListing]
   const { index, url } = await startIndex([host.url], { now })
   t.after(async () => {
     await index.close()
     host.server.close()
   })
+  const folder = async (p: Person) => (await get(url, `/v1/folders/${p.folder}`)).body
+
+  // The feed stops short after the first six: a's and b's proofs wait, c's is dropped at once.
+  await index.pass()
+  for (const [p, proof] of [[a, aProof], [b, bProof]] as const) {
+    const f = await folder(p)
+    assert.deepEqual([f.counts, f.why, f.ignored], [false, 'unverified', [{ entry: proof.id, path: PROOFS + face.key, why: 'unlisted' }]])
+  }
+  assert.deepEqual([(await folder(c)).ignored, rows(index, 'entries').some((r) => r.id === cProof.id)], [[], false])
+
+  // The rest of the feed, to its end: b's profile entry lists its key and it counts; a's still waits, and goes.
+  ended = true
+  await index.pass()
+  assert.deepEqual([(await folder(b)).counts, (await folder(b)).proofs[0].entry], [true, bProof.id])
+  const f = await folder(a)
+  assert.deepEqual([f.counts, f.ignored, rows(index, 'entries').some((r) => r.id === aProof.id)], [false, [], false])
+})
+
+/**
+ * A host serves a folder's profile entry and proof, then something forged: after a count, the honest
+ * proof still counts; then a later honest write lands and counts.
+ */
+async function forgedAfter(t: { after: (fn: () => unknown) => void }, fill: number, forge: (p: Person, host: string, proof: Entry) => Promise<Entry>) {
+  const p = await person(fill)
+  let served: Entry[] = []
+  const host = await fakeHost((after) => pagesOf(served)(after))
+  const proof = await ownProof(p, T + 1)
+  served = [profileOf(p, [host.url], T, { folderKey: 1 }), proof]
+  const { index, url } = await startIndex([host.url], { now })
+  t.after(async () => {
+    await index.close()
+    host.server.close()
+  })
+  const counted = async () => {
+    const f = (await get(url, `/v1/folders/${p.folder}`)).body
+    return [f.counts, f.proofs.map((x: { entry: string }) => x.entry)]
+  }
+  await index.pass()
+  assert.deepEqual(await counted(), [true, [proof.id]])
+  const forged = await forge(p, host.url, proof)
+  served = [...served, forged]
+  await index.pass()
+  assert.deepEqual(await counted(), [true, [proof.id]], 'the honest proof still counts')
+  const later = entry(p.writer, PROOFS + face.key, await proofBody(p.seed, p.label, p.folder), T + 3)
+  served = [...served, later]
+  await index.pass()
+  assert.deepEqual(await counted(), [true, [later.id]], 'a later honest write lands')
+  return { index, forged }
+}
+
+test('a forged entry dated far ahead is held, uncounted, and keeps nothing out', async (t) => {
+  const { index, forged } = await forgedAfter(t, 50, async (p) => badSignature(entry(p.writer, PROOFS + face.key, { forged: true }, now() + 1e9)))
+  assert.deepEqual(JSON.parse(String(rows(index, 'folders')[0]!.ignored)), [{ entry: forged.id, path: PROOFS + face.key, why: 'future' }])
+})
+
+test('the same id with a bad signature, from the same host, changes nothing', async (t) => {
+  const { index, forged } = await forgedAfter(t, 51, async (_, __, proof) => badSignature(proof))
+  assert.equal(rows(index, 'entries').filter((r) => r.id === forged.id).length, 0, 'the proof it copied was replaced by the later write')
+})
+
+test('a forged locked entry at a proof\'s path does not take its place, and is dropped', async (t) => {
+  const { index, forged } = await forgedAfter(t, 52, async (p) => badSignature(await lockedEntry(p.writer, PROOFS + face.key, { forged: true }, T + 2, { count: 1, key: await folderKey(p.main.secret, 1) })))
+  assert.equal(rows(index, 'entries').some((r) => r.id === forged.id), false)
+})
+
+test('a forged profile entry that leaves the host, or deletes the folder, takes nothing with it, and is dropped', async (t) => {
+  for (const [fill, body] of [[53, 'leaves'], [54, 'deletes']] as const) {
+    const { index, forged } = await forgedAfter(t, fill, async (p) => badSignature(body === 'leaves' ? profileOf(p, ['https://elsewhere.example'], T + 2, { folderKey: 1 }) : profileEntry(p.main, null, T + 2)))
+    assert.equal(rows(index, 'entries').some((r) => r.id === forged.id), false, body)
+  }
+})
+
+test('a folder is viewed from the hosts it names: one it deleted at its host stays deleted while another serves old copies', async (t) => {
+  const a = await person(55)
+  let [down, aServed, bServed]: [boolean, Entry[], Entry[]] = [false, [], []]
+  const hostA = await fakeHost((after) => (down ? { cursor: after, bytes: new Uint8Array(), status: 503 } : pagesOf(aServed)(after)))
+  const hostB = await fakeHost((after) => pagesOf(bServed)(after))
+  const profile = profileOf(a, [hostA.url], T)
+  const proof = await ownProof(a, T + 1)
+  aServed = [profile, proof]
+  bServed = [profile, proof]
+  const { index, url } = await startIndex([hostA.url, hostB.url], { now })
+  t.after(async () => {
+    await index.close()
+    hostA.server.close()
+    hostB.server.close()
+  })
+  const folder = async () => (await get(url, `/v1/folders/${a.folder}`)).body
+  await index.pass()
+  assert.equal((await folder()).counts, true)
+  // B is not named: of what it served, only its copy of the current profile entry stays.
+  assert.deepEqual(rows(index, 'entries').filter((r) => r.host === hostB.url).map((r) => r.id), [profile.id])
+
+  const deleted = profileEntry(a.main, null, T + 5)
+  aServed = [profile, proof, deleted]
+  await index.pass()
+  assert.deepEqual([(await folder()).counts, (await folder()).why], [false, 'deleted'])
+
+  // A is down; B serves its old copies again, as new entries in its feed.
+  down = true
+  bServed = [profile, proof, profile, proof]
+  await index.pass()
+  assert.deepEqual([(await folder()).counts, (await folder()).why], [false, 'deleted'])
+  assert.deepEqual(rows(index, 'entries').map((r) => [r.host, r.id]), [[hostA.url, deleted.id]])
+})
+
+test('a locked entry one named host serves and another holds back takes the proof\'s place', async (t) => {
+  const a = await person(56)
+  let [aServed, bServed]: Entry[][] = [[], []]
+  const hostA = await fakeHost((after) => pagesOf(aServed)(after))
+  const hostB = await fakeHost((after) => pagesOf(bServed)(after))
+  const profile = profileOf(a, [hostA.url, hostB.url], T, { folderKey: 1 })
+  const proof = await ownProof(a, T + 1)
+  aServed = [profile, proof]
+  bServed = [profile, proof]
+  const { index, url } = await startIndex([hostA.url, hostB.url], { now })
+  t.after(async () => {
+    await index.close()
+    hostA.server.close()
+    hostB.server.close()
+  })
+  await index.pass()
+  assert.equal((await get(url, `/v1/folders/${a.folder}`)).body.counts, true)
+  const locked = await lockedEntry(a.writer, PROOFS + face.key, { private: 'only for the folder key' }, T + 2, { count: 1, key: await folderKey(a.main.secret, 1) })
+  aServed = [profile, proof, locked]
   await index.pass()
   const f = (await get(url, `/v1/folders/${a.folder}`)).body
-  assert.deepEqual([f.counts, f.why, f.ignored], [false, 'unverified', [{ entry: proof.id, path: PROOFS + face.key, why: 'unlisted' }]])
+  assert.deepEqual([f.counts, f.why, f.proofs], [false, 'unverified', []])
+  // Kept as served, unopened, from the host that served it; the proof it replaced is dropped from both.
+  assert.deepEqual(rows(index, 'entries').filter((r) => r.path !== 'profile').map((r) => [r.host, r.id]), [[hostA.url, locked.id]])
 })
 
 test('a page cut short takes nothing, says why, and the next pass reads it from the same cursor', async (t) => {

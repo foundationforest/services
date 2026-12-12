@@ -1,5 +1,5 @@
-// What the index answers: JSON, GET only, to anyone (CORS `*`), with no sign-up and nothing logged
-// of a request. The README's Its API gives each route's answer (test/readme.test.ts holds ROUTES to
+// What the index answers: JSON, to GET and HEAD, to anyone (CORS `*`), with no sign-up and nothing
+// logged of a request. The README's Its API gives each route's answer (test/readme.test.ts holds ROUTES to
 // it). An id goes in the path, so a link can name it; what is asked about is public anyway.
 //
 // Errors are `{ error }`: 400 `bad_request`, 404 `unknown` (a route or an id it does not hold), 405
@@ -47,7 +47,7 @@ function answer(index: Index, req: IncomingMessage, res: ServerResponse): void {
       else out = seen(index, url.searchParams)
     }
   } catch (err) {
-    console.error(`500 ${req.method} ${route}: ${(err as Error).stack ?? String(err)}`)
+    index.log(`500 ${req.method} ${route}: ${(err as Error).stack ?? String(err)}`)
     out = fail(500, 'failed')
   }
   res.writeHead(out.status, out.status === 405 ? { ...HEADERS, allow: 'GET, HEAD' } : HEADERS).end(JSON.stringify(out.body))
@@ -119,9 +119,9 @@ function seen(index: Index, query: URLSearchParams): Answer {
   const text = query.get('after') ?? '0'
   if (!/^(0|[1-9][0-9]{0,15})$/.test(text) || !Number.isSafeInteger(Number(text))) return fail(400, 'bad_request')
   const after = Number(text)
-  const rows = index.store.all('SELECT n, key, proof, first FROM seen WHERE n > ? ORDER BY n LIMIT ?', after, CHOICES.seenPage)
+  const rows = index.store.all('SELECT n, key, profile_id, first FROM seen WHERE n > ? ORDER BY n LIMIT ?', after, CHOICES.seenPage)
   return ok({
-    seen: rows.map((r) => ({ key: r.key, proof: r.proof, first: Number(r.first) })),
+    seen: rows.map((r) => ({ key: r.key, profileId: r.profile_id, first: Number(r.first) })),
     cursor: rows.length ? Number(rows.at(-1)!.n) : after,
   })
 }

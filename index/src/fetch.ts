@@ -1,11 +1,13 @@
 // Every fetch this index makes goes through `guardedFetch`, so what it checks holds for every one:
 //
 //   - https only;
-//   - only to a public network address: never a private, loopback, link-local, shared (CGNAT),
-//     reserved, documentation or multicast one, in IPv4 or IPv6, an IPv4 one written in IPv6
-//     included. A name is checked on the network addresses it resolves to, in the lookup the
-//     connection itself uses, so a name cannot resolve one way when checked and another when
-//     connected to; a network address written in the URL is checked before anything is sent;
+//   - only to a public network address: in IPv4, never a private, loopback, link-local, shared
+//     (CGNAT), reserved, documentation or multicast one, an IPv4 one written in IPv6 included; in
+//     IPv6, only global unicast (2000::/3), less its protocol assignments, 6to4 and documentation,
+//     so every other form of IPv6 is refused. A name is checked on the network addresses it
+//     resolves to, in the lookup the connection itself uses, so a name cannot resolve one way when
+//     checked and another when connected to; a network address written in the URL is checked
+//     before anything is sent;
 //   - a redirect is followed only to a URL that passes the same checks, at most CHOICES.redirects;
 //     `redirect: 'manual'` gives the redirect back, and `redirect: 'error'` refuses it, as fetch does;
 //   - CHOICES.fetchSeconds for the whole answer, body included, and CHOICES.fetchBytes at most.
@@ -41,20 +43,17 @@ for (const [ip, prefix] of [
   ['240.0.0.0', 4], // reserved, and broadcast
 ] as const)
   BLOCKED.addSubnet(ip, prefix, 'ipv4')
+// IPv6: only global unicast, less the parts of it that are not public.
+const GLOBAL6 = new BlockList()
+GLOBAL6.addSubnet('2000::', 3, 'ipv6')
+const BLOCKED6 = new BlockList()
 for (const [ip, prefix] of [
-  ['::', 96], // unspecified, loopback, and IPv4 written the old way
-  ['64:ff9b::', 96], // IPv4 through NAT64
-  ['64:ff9b:1::', 48], // local NAT64
-  ['100::', 64], // discard
   ['2001::', 23], // protocol assignments, Teredo among them
   ['2001:db8::', 32], // documentation
   ['2002::', 16], // 6to4, which carries any IPv4 one
-  ['fc00::', 7], // unique local, IPv6's private
-  ['fe80::', 10], // link-local
-  ['fec0::', 10], // site-local, retired
-  ['ff00::', 8], // multicast
+  ['3fff::', 20], // documentation
 ] as const)
-  BLOCKED.addSubnet(ip, prefix, 'ipv6')
+  BLOCKED6.addSubnet(ip, prefix, 'ipv6')
 
 const MAPPED = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i
 
@@ -65,7 +64,8 @@ export function isAllowed(ip: string, loopback = false): boolean {
   const family = isIP(ip)
   if (family === 0) return false
   if (loopback && (ip === '127.0.0.1' || ip === '::1')) return true
-  return !BLOCKED.check(ip, family === 4 ? 'ipv4' : 'ipv6')
+  if (family === 4) return !BLOCKED.check(ip, 'ipv4')
+  return GLOBAL6.check(ip, 'ipv6') && !BLOCKED6.check(ip, 'ipv6')
 }
 
 /** The URL's scheme and, when it names a network address, that: refused unless allowed. */

@@ -2,8 +2,8 @@
 // and answers until stopped. It has no secret.
 //
 //   DATA_DIR      where its file goes, in index/ inside it (./data)
-//   PORT          where it listens (8080)
-//   PUBLIC_URL    where it is reached, shown at GET / (required)
+//   PORT          where it listens, a port from 1 to 65535 (8080)
+//   PUBLIC_URL    where it is reached, an https origin, shown at GET / (required)
 //   READ_SECONDS  seconds from the end of one pass to the start of the next (30)
 //
 // Every fetch goes through the guard as it is (fetch.ts), loopback never allowed.
@@ -16,10 +16,13 @@ const env = process.env
 
 const url = env.PUBLIC_URL
 if (!url) throw new Error('PUBLIC_URL is not set')
-if (URL.parse(url)?.protocol !== 'https:') throw new Error('PUBLIC_URL is an https URL')
+const parsed = URL.parse(url)
+if (parsed?.protocol !== 'https:' || parsed.origin !== url) throw new Error('PUBLIC_URL is an https origin, https://host, and nothing more')
 const readSeconds = Number(env.READ_SECONDS ?? READ_SECONDS)
 if (!Number.isInteger(readSeconds) || readSeconds < 1) throw new Error('READ_SECONDS is a whole number of seconds, from 1')
-const port = Number(env.PORT ?? 8080)
+const portText = env.PORT ?? '8080'
+const port = Number(portText)
+if (!/^[0-9]{1,5}$/.test(portText) || port < 1 || port > 65_535) throw new Error('PORT is a port, a whole number from 1 to 65535')
 
 const index = new Index({ dataDir: resolve(env.DATA_DIR ?? './data'), lists: readLists(), url, readSeconds })
 await index.listen(port, true)

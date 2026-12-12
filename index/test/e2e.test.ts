@@ -3,11 +3,9 @@
 // answering over HTTP.
 
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { after, test } from 'node:test'
 import { entry, lockedEntry } from '@foundationforest/hosts'
 import { folderKey } from '@foundationforest/keys'
-import { base64urlnopad } from '@scure/base'
 import { PROOFS } from '../src/paths.ts'
 import { LISTED, NAME, face, fakeHost, get, id, ownProof, person, profileOf, proofBody, put, rows, scratch, startHost, startIndex, stopCurve } from './world.ts'
 
@@ -28,7 +26,6 @@ test('a folder with a proof under a listed key counts, and the index says so at 
   await put(host.url, profile, proof, entry(a.writer, 'listing/1', { text: 'not kept in this step' }, T + 2))
   await index.pass()
 
-  const hash = createHash('sha256').update(base64urlnopad.decode(proof.fields.body!.proof as string)).digest('hex')
   const seen = Number(index.store.get('SELECT first FROM seen')!.first)
   assert.deepEqual((await get(url, `/v1/folders/${a.folder}`)).body, {
     folder: a.folder,
@@ -46,10 +43,10 @@ test('a folder with a proof under a listed key counts, and the index says so at 
   assert.deepEqual(about.hosts, [{ host: host.url, cursor: 3, read: about.hosts[0].read, failed: null }])
   assert.equal(typeof about.hosts[0].read, 'number')
   assert.deepEqual(about.verifiers, LISTED)
-  assert.deepEqual(about.paths, ['profile', 'proof/verification/'])
+  assert.deepEqual(about.paths, ['profile', 'proof/verification/<verifier key>'])
   assert.deepEqual([about.folders, about.counted, about.profileIds, about.readSeconds], [1, 1, 1, 30])
 
-  assert.deepEqual((await get(url, '/v1/seen')).body, { seen: [{ key: face.key, proof: hash, first: seen }], cursor: 1 })
+  assert.deepEqual((await get(url, '/v1/seen')).body, { seen: [{ key: face.key, profileId: a.profileId, first: seen }], cursor: 1 })
   assert.deepEqual((await get(url, '/v1/seen?after=1')).body, { seen: [], cursor: 1 })
 
   // Only the kept paths are kept, and a second pass with nothing new changes nothing.
@@ -101,11 +98,13 @@ test('a delete and a locked entry at a proof\'s path take its place; a folder th
   await put(host.url, removed, locked, lockedNote)
   await index.pass()
   assert.deepEqual([(await folder()).counts, (await folder()).why, (await folder()).proofs], [false, 'unverified', []])
-  // The delete is kept, as the host serves it; no locked entry is, and nothing is at the path it took.
-  assert.deepEqual(index.store.all('SELECT id FROM entries WHERE folder = ? ORDER BY path', b.folder).map((r) => r.id), [index.store.get("SELECT profile FROM folders")!.profile, removed.id])
-  assert.equal(index.store.get('SELECT count(*) AS n FROM entries WHERE id IN (?, ?)', locked.id, lockedNote.id)!.n, 0)
-  // What it remembers stays: when it first saw each proof.
-  assert.equal(index.store.get('SELECT count(*) AS n FROM seen')!.n, 2)
+  // The delete and the locked entry are kept as the host serves them, the locked one unopened, and the
+  // proofs they replaced are dropped at the count; nothing at a path it does not keep is kept.
+  const atProofs = [[PROOFS + face.key, removed.id], [PROOFS + id.key, locked.id]].sort().map(([, entry]) => entry)
+  assert.deepEqual(index.store.all('SELECT id FROM entries WHERE folder = ? ORDER BY path', b.folder).map((r) => r.id), [index.store.get('SELECT profile FROM folders')!.profile, ...atProofs])
+  assert.equal(index.store.get('SELECT count(*) AS n FROM entries WHERE id = ?', lockedNote.id)!.n, 0)
+  // No folder shows that profile id under either key any more: first seen goes with it.
+  assert.equal(index.store.get('SELECT count(*) AS n FROM seen')!.n, 0)
 
   // It leaves this host: the host keeps only the profile entry that says so, and so does the index.
   const leaving = profileOf(b, ['https://elsewhere.example'], T + 6, { folderKey: 1 })
@@ -136,8 +135,8 @@ test('a host taken off the list goes, with all it served', async (t) => {
   assert.deepEqual((await get(url, `/v1/folders/${a.folder}`)), { status: 404, body: { error: 'unknown' } })
   assert.deepEqual(index.store.all('SELECT host FROM hosts').map((r) => r.host), [other.url])
   assert.equal(index.store.get('SELECT count(*) AS n FROM entries')!.n, 0)
-  // What it first saw stays, for good.
-  assert.equal(index.store.get('SELECT count(*) AS n FROM seen')!.n, 1)
+  // No folder shows that profile id any more: first seen goes with it.
+  assert.equal(index.store.get('SELECT count(*) AS n FROM seen')!.n, 0)
 })
 
 test('what it cannot answer: a bad id, an unknown one, an unknown route, another method', async (t) => {

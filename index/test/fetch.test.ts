@@ -25,8 +25,8 @@ test('main.ts never turns the loopback setting on: the index it starts reads thr
   }
 })
 
-test('which network addresses it reaches: public ones only, loopback only when a test allows it', () => {
-  for (const ip of ['1.1.1.1', '8.8.8.8', '2606:4700:4700::1111', '::ffff:1.1.1.1']) assert.equal(isAllowed(ip), true, ip)
+test('which network addresses it reaches: public ones only, IPv6 only in global unicast, loopback only when a test allows it', () => {
+  for (const ip of ['1.1.1.1', '8.8.8.8', '2606:4700:4700::1111', '2a00:1450:4001::1', '3ffe::1', '::ffff:1.1.1.1']) assert.equal(isAllowed(ip), true, ip)
   for (const ip of [
     '10.0.0.1',
     '172.16.0.1',
@@ -47,6 +47,22 @@ test('which network addresses it reaches: public ones only, loopback only when a
     '::ffff:a9fe:a9fe',
     '64:ff9b::a9fe:a9fe',
     '2002:a9fe:a9fe::1',
+    // IPv4 written the translated way, outside global unicast.
+    '::ffff:0:a9fe:a9fe',
+    '::ffff:0:7f00:1',
+    // Global unicast's own parts that are not public: protocol assignments, Teredo, documentation.
+    '2001::1',
+    '2001:0:4136:e378:8000:63bf:3fff:fdd2',
+    '2001:1ff::1',
+    '2001:db8::1',
+    '3fff::1',
+    '3fff:fff::1',
+    // Anything else in IPv6: discard, NAT64, site-local, multicast, and what is not yet assigned.
+    '100::1',
+    '64:ff9b:1::1',
+    'fec0::1',
+    'ff02::1',
+    '4000::1',
     'not an IP',
   ])
     assert.equal(isAllowed(ip), false, ip)

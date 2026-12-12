@@ -2,15 +2,19 @@
 // verifier keys it counts. A list that is not exactly as below stops the start, and says why, so a
 // list replaced by hand (the keys change at launch) is either right or not used.
 //
-//   hosts.json      { "hosts": [<origin>, …] }: each once, as a profile entry names a host
-//   verifiers.json  { "keys": [{ "key", "name", "confidence", "until"? }, …] }: each key once, 64
-//                   lowercase hex as the standard writes a verifier key; the verifier's name its
-//                   proofs must carry; this index's confidence, a whole number from 0 to 100; and,
-//                   for a key that leaked, `until`, ms since 1970: a proof first seen after it does
-//                   not count
+//   hosts.json      { "hosts": [<origin>, …] }: each once, an https origin as a profile entry names
+//                   a host
+//   verifiers.json  { "keys": [{ "key", "name", "confidence", "until"? }, …] }: each key once, a
+//                   verifier key as the standard writes one (a point of its curve, so a typo stops
+//                   the start); the verifier's name its proofs must carry; this index's confidence,
+//                   a whole number from 0 to 100; and, for a key that leaked, `until`, ms since
+//                   1970: a proof first seen after it does not count
 
 import { readFileSync } from 'node:fs'
 import { normalizeOrigin } from '@foundationforest/hosts'
+// The standard's own check of a verifier key, which its package does not export yet: reached in its
+// dist/, as the tests reach the circuit.
+import { pointOf } from '../node_modules/@foundationforest/verifiers/dist/key.js'
 
 export type Verifier = { key: string; name: string; confidence: number; until?: number }
 export type Lists = { hosts: string[]; verifiers: Verifier[] }
@@ -27,7 +31,7 @@ function fieldsOf(v: unknown, what: string, needed: string[], optional: string[]
 export function checkHosts(value: unknown): string[] {
   const { hosts } = fieldsOf(value, 'hosts.json', ['hosts'])
   if (!Array.isArray(hosts) || !hosts.length) throw new Error('hosts.json lists at least one host')
-  for (const h of hosts) if (typeof h !== 'string' || normalizeOrigin(h) !== h) throw new Error(`hosts.json: ${JSON.stringify(h)} is not an origin, https://host`)
+  for (const h of hosts) if (typeof h !== 'string' || !h.startsWith('https://') || normalizeOrigin(h) !== h) throw new Error(`hosts.json: ${JSON.stringify(h)} is not an https origin, https://host`)
   if (new Set(hosts).size !== hosts.length) throw new Error('hosts.json lists a host twice')
   return hosts as string[]
 }
@@ -38,6 +42,11 @@ export function checkVerifiers(value: unknown): Verifier[] {
   const out = keys.map((k, i) => {
     const { key, name, confidence, until } = fieldsOf(k, `verifiers.json's key ${i + 1}`, ['key', 'name', 'confidence'], ['until'])
     if (typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key)) throw new Error(`verifiers.json: ${JSON.stringify(key)} is not a verifier key, 64 lowercase hex`)
+    try {
+      pointOf(key)
+    } catch {
+      throw new Error(`verifiers.json: ${key} is not a verifier key: no point of the curve`)
+    }
     if (typeof name !== 'string' || !name) throw new Error(`verifiers.json: the name of ${key} is text`)
     if (!Number.isInteger(confidence) || (confidence as number) < 0 || (confidence as number) > 100) throw new Error(`verifiers.json: the confidence of ${key} is a whole number from 0 to 100`)
     if (until !== undefined && (!Number.isSafeInteger(until) || (until as number) < 0)) throw new Error(`verifiers.json: the until of ${key} is ms since 1970`)

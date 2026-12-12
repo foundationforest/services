@@ -30,7 +30,7 @@ const quoted = (cell: string) => [...cell.matchAll(/`([^`]+)`/g)].map((m) => m[1
 test('what it keeps: every table of a new file, and every column of each, named once', async () => {
   const index = new Index({ dataDir: scratch(), lists: { hosts: ['https://host.example'], verifiers: LISTED }, url: 'https://index.test', log: () => {} })
   const made = new Map(
-    index.store.all("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").map((r) => [String(r.name), index.store.all(`PRAGMA table_info(${String(r.name)})`).map((c) => String(c.name)).sort()]),
+    index.store.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map((r) => [String(r.name), index.store.all(`PRAGMA table_info(${String(r.name)})`).map((c) => String(c.name)).sort()]),
   )
   await index.close()
   const said = table('### What it keeps')

@@ -1,10 +1,13 @@
 // The index: it opens its file, sets its hosts and its verifier list against what the file says it
-// was read and counted with, then makes passes, each one a read of every host it lists and a count
-// of every folder that read touched, and answers what it worked out (api.ts).
+// was read and counted with, then makes passes, and answers what it worked out (api.ts). A pass
+// counts every folder left touched, reads each host it lists from its cursor, at most CHOICES.pages
+// of each (read.ts), then counts every folder that read touched (count.ts).
 //
-// Passes never overlap: the next starts `readSeconds` after one ends. A pass that is stopped (close)
-// stops between two pages or two folders: what it had taken stays, and the next start goes on from
-// there, so a stop anywhere loses nothing and counts nothing twice (store.ts).
+// Passes never overlap. The next starts at once while a host has more to read than a pass reads,
+// else `readSeconds` after one ends. Nothing waits on a pass: it starts after the index listens,
+// and a count lets requests be answered between two folders. A pass that is stopped (close) stops
+// between two pages or two folders: what it had taken stays, and the next start goes on from there,
+// so a stop anywhere loses nothing and counts nothing twice (store.ts).
 
 import { mkdirSync } from 'node:fs'
 import type { Server } from 'node:http'
@@ -41,11 +44,11 @@ export class Index {
   readonly url: string
   readonly readSeconds: number
   readonly now: () => number
+  readonly log: (line: string) => void
   private readonly fetch: typeof fetch
-  private readonly log: (line: string) => void
   private readonly afterPage: ReadContext['afterPage']
   private readonly stopping = new AbortController()
-  private passing: Promise<void> | null = null
+  private passing: Promise<boolean> | null = null
   private timer: NodeJS.Timeout | undefined
   private server: Server | undefined
 
@@ -66,7 +69,8 @@ export class Index {
   /**
    * The hosts and the verifier list set against what the file was read and counted with, in one
    * transaction: a host no longer listed goes, with what it served; a host read for other paths is
-   * read again from the start, and what it served at a path no longer kept goes; a verifier key whose
+   * read again from the start, as if never read to its end, and what it served at a path no longer
+   * kept goes; a verifier key whose
    * line changed has its folders counted again; and a change of hosts has every folder counted again,
    * since whether a folder names a host this index reads may change.
    */
@@ -84,7 +88,7 @@ export class Index {
       const added = hosts.filter((h) => !held.some((r) => r.host === h))
       for (const host of added) s.run('INSERT INTO hosts (host, cursor, paths) VALUES (?, 0, ?)', host, KEPT_TEXT)
       if (held.some((h) => hosts.includes(h.host) && h.paths !== KEPT_TEXT)) {
-        s.run('UPDATE hosts SET cursor = 0, paths = ?, read = NULL', KEPT_TEXT)
+        s.run('UPDATE hosts SET cursor = 0, paths = ?, read = NULL, ended = NULL', KEPT_TEXT)
         for (const { path } of s.all('SELECT DISTINCT path FROM entries')) {
           if (isKept(String(path))) continue
           s.run('INSERT OR IGNORE INTO touched (folder) SELECT DISTINCT folder FROM entries WHERE path = ?', path)
@@ -105,28 +109,32 @@ export class Index {
     })
   }
 
-  /** Every host, each from its cursor; whether each reached the end of its feed is in its row. */
-  async read(): Promise<void> {
+  /** Every host, each from its cursor; whether one has more than a pass reads. How far each got is in its row. */
+  async read(): Promise<boolean> {
     const c: ReadContext = { store: this.store, fetch: this.fetch, now: this.now, log: this.log, signal: this.stopping.signal, ...(this.afterPage && { afterPage: this.afterPage }) }
+    let more = false
     for (const host of this.lists.hosts) {
-      if (this.stopping.signal.aborted) return
-      await readHost(c, host)
+      if (this.stopping.signal.aborted) break
+      if (await readHost(c, host)) more = true
     }
+    return more
   }
 
   /** Every folder touched, and every one with an entry that was ahead of the clock and is no more. */
   async count(): Promise<void> {
     const now = this.now()
     this.store.run('INSERT OR IGNORE INTO touched (folder) SELECT folder FROM folders WHERE due IS NOT NULL AND due <= ?', now)
-    await countTouched(this.store, this.lists.hosts, this.lists.verifiers, now, this.stopping.signal)
+    await countTouched({ store: this.store, hosts: this.lists.hosts, verifiers: this.lists.verifiers, now, log: this.log, stop: this.stopping.signal })
   }
 
-  /** One pass, a read then a count; the one running, if one is. */
-  pass(): Promise<void> {
+  /** One pass, the one running if one is: a count, a read, a count. Whether a host has more to read. */
+  pass(): Promise<boolean> {
     this.passing ??= (async () => {
       try {
-        await this.read()
         await this.count()
+        const more = await this.read()
+        await this.count()
+        return more
       } finally {
         this.passing = null
       }
@@ -134,15 +142,18 @@ export class Index {
     return this.passing
   }
 
-  /** A pass now, and the next `readSeconds` after each ends, until it closes. */
+  /** A pass now, and the next at once or `readSeconds` after each ends, until it closes. */
   run(): void {
     const next = () => {
       if (this.stopping.signal.aborted) return
       this.pass().then(
-        () => undefined,
-        (err: unknown) => this.log(`a pass failed: ${(err as Error).stack ?? String(err)}`),
-      ).finally(() => {
-        if (!this.stopping.signal.aborted) this.timer = setTimeout(next, this.readSeconds * 1000)
+        (more) => more,
+        (err: unknown) => {
+          this.log(`a pass failed: ${(err as Error).stack ?? String(err)}`)
+          return false
+        },
+      ).then((more) => {
+        if (!this.stopping.signal.aborted) this.timer = setTimeout(next, more ? 0 : this.readSeconds * 1000)
       })
     }
     next()

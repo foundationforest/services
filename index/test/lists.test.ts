@@ -32,14 +32,18 @@ test('a list that is not exactly right stops the start, and says why', () => {
   const key = LISTED[0]!.key
   for (const [value, why] of [
     [{ hosts: [] }, /at least one host/],
-    [{ hosts: ['https://host.example/'] }, /not an origin/],
-    [{ hosts: ['http://host.example'] }, /not an origin/],
+    [{ hosts: ['https://host.example/'] }, /not an https origin/],
+    [{ hosts: ['http://host.example'] }, /not an https origin/],
+    [{ hosts: ['http://127.0.0.1:4000'] }, /not an https origin/],
     [{ hosts: ['https://a.example', 'https://a.example'] }, /twice/],
     [{ hosts: ['https://a.example'], more: 1 }, /does not take: more/],
   ] as const)
     assert.throws(() => checkHosts(value), why)
   for (const [value, why] of [
     [{ keys: [{ key: key.toUpperCase(), name: 'v', confidence: 1 }] }, /64 lowercase hex/],
+    // A typo in a real key: 64 hex characters, but no point of the curve.
+    [{ keys: [{ key: '00'.repeat(32), name: 'v', confidence: 1 }] }, /no point of the curve/],
+    [{ keys: [{ key: `${key.slice(0, 63)}${key.at(-1) === '0' ? '1' : '0'}`, name: 'v', confidence: 1 }] }, /no point of the curve/],
     [{ keys: [{ key, name: '', confidence: 1 }] }, /name/],
     [{ keys: [{ key, name: 'v', confidence: 101 }] }, /0 to 100/],
     [{ keys: [{ key, name: 'v', confidence: 1.5 }] }, /0 to 100/],
