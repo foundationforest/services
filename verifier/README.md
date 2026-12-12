@@ -366,8 +366,9 @@ It asks Stripe the price at start and every sweep, so the face check never waits
   whether the payment is the verifier's (`metadata.check: id`), holds the money, and since when: if
   not, or held 22 hours ago or more, `402 not_paid`. Each session takes a try; one Didit does not
   open gives it back.
-- **A new signature takes the hold** and uses the payment up; a session asked again within its hour
-  uses nothing.
+- **The price is taken only after the signature is kept, so it is never taken for nothing.** A new
+  signature looks that the hold is still there, is kept, which uses the payment up, and then takes
+  the hold, tried three times; a session asked again within its hour uses nothing.
 - **The hold is cancelled,** and the payment used up, by a refusal that ends it, a signature that is
   not new, `POST /id/cancel`, or the hourly search: every hour Stripe is asked for the verifier's
   holds made 46 hours ago or more (`status:'requires_capture' AND metadata['check']:'id' AND
@@ -727,6 +728,7 @@ against the code.
 - A deletion Didit does not answer, or a question the sweep needs answered, leaves a session there, images and all, till a later sweep.
 - A check opened or signed in the instant between the hourly pass's last read of a Didit user and its delete goes with that user: one opened is taken again, and one signed keeps no face.
 - A number whose face Didit keeps opens no face check, `face_kept`, so one whose first check was an ID check gets no face gift while its face is kept.
+- If Stripe does not take a hold after its signature is kept, the check was free: the hourly search cancels the hold.
 - A signature describes the document on the day of the check; a renewed one takes a new, paid ID check.
 - A new seed is a new number, with its own free face check.
 - The answer that signs an ID or strong signature says who the person is: keep it as a key is kept.

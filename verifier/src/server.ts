@@ -335,6 +335,10 @@ export const OPEN_FOR_MS = 86_400_000
 /** How often the sweep looks for sessions to delete. */
 export const SWEEP_EVERY_MS = 60_000
 
+/** How many times a hold is asked to be taken, once its signature is kept, before it is left: TAKE_WAIT_MS more between each. */
+export const TAKE_TRIES = 3
+export const TAKE_WAIT_MS = 500
+
 /** How often the sweep searches Stripe for old holds to cancel. */
 export const HOLDS_EVERY_MS = 3_600_000
 
@@ -982,6 +986,26 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     return [200, answer]
   }
 
+  /**
+   * Takes a payment's hold, once its signature is kept: tried TAKE_TRIES times while Stripe fails, and
+   * never thrown, since the signature is kept and given either way. One not taken is logged and left
+   * for the hourly search (`sweepHolds`), which cancels it: that check was free.
+   */
+  async function take(payments: Payments, payment: string): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        if (!(await payments.capture(payment))) log('verifier: a hold was cancelled before its signature took it, so that check was free')
+        return
+      } catch (error) {
+        if (attempt === TAKE_TRIES) {
+          log(`verifier: a hold could not be taken at Stripe after its signature was kept, left for the hourly search, so that check is free (${why(error)})`)
+          return
+        }
+        await new Promise((resolve) => setTimeout(resolve, TAKE_WAIT_MS * attempt))
+      }
+    }
+  }
+
   /** Cancels a payment's hold at Stripe; one Stripe does not answer is left for the hourly search (`sweepHolds`), and logged. */
   async function cancel(payments: Payments, payment: string): Promise<void> {
     try {
@@ -991,8 +1015,8 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     }
   }
 
-  // One ID check's last steps at a time: checked again, its hold taken, and kept, so two requests at
-  // once never both take money for one session, or take it for signatures they then cannot keep.
+  // One ID check's last steps at a time: checked again, kept, and its hold taken, so two requests at
+  // once never both take money for one session, and money is taken only for signatures kept.
   let settling: Promise<unknown> = Promise.resolve()
   function settle<T>(steps: () => Promise<T>): Promise<T> {
     const run = settling.then(steps)
@@ -1023,9 +1047,8 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
       const ends = error instanceof HttpError && error.status === 403 && !NOT_A_TRY.has(error.message)
       // A session signed meanwhile, by a request beside this one, never ends its payment.
       if (!again && ends && !store.holds(sessionId) && (KNOWN.has(error.message) || store.lastTry(sessionId))) {
-        // In the queue an ID check's last steps take (`settle`): used up outside it, the payment could
-        // end while another of its sessions is having its hold taken, which would then keep nothing
-        // for the money it took.
+        // In the queue an ID check's last steps take (`settle`): outside it, the hold could be cancelled
+        // between another of its sessions' keep and its take, giving that signature for free.
         await settle(async () => {
           store.useUp(hash)
           await cancel(payments, payment)
@@ -1145,19 +1168,21 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
       const fresh = again ? store.gave(sessionId) : !store.holdsDocument(decision.vendorData, kind, numbers)
       const takes = !again && fresh
       if (takes) {
-        let taken: boolean
+        let holding: number | null
         try {
-          taken = await payments.capture(a.payment)
+          holding = await payments.held(a.payment)
         } catch (error) {
           throw unavailable('payment_unavailable', error)
         }
         // The hold was cancelled, by the hourly search or at Stripe: this payment gives nothing more.
-        if (!taken) {
+        if (holding === null) {
           store.useUp(hash)
           throw new HttpError(409, 'payment_used')
         }
       }
       kept(store.remember({ sessionId, number, vendorData: decision.vendorData, kind, since: since(), signedAt: now(), faceUntil: faceUntil(now()), signatures, gift: fresh, copy, mark, numbers, payment: hash }))
+      // The price is taken only now, once the signature is kept, so it is never taken for nothing.
+      if (takes) await take(payments, a.payment)
       if (!again && !takes) await cancel(payments, a.payment)
       // Read after `remember`: a signature beside the lead goes with the answer only when it is the one
       // N holds from this session, now or within its hour. The same facts mean the same session.
