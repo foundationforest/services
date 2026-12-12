@@ -123,8 +123,9 @@
 // signed, it gives the same signatures: Didit still has the decision. After that hour it is refused,
 // `session_used`. The sweep (`sweep`), every minute: after a session's hour, deletes it in Didit,
 // keeping its face template (didit.ts) only when Didit held none of N and N's face has not ended
-// since, till that face's day; asks Didit about every session opened that gave no signature, and
-// deletes one Didit refused at once, face and all; deletes any other a day after it opened; 28 days
+// since, till that face's day; asks Didit about each session opened that gave no signature an hour,
+// then six, after it opened, and deletes one Didit refused at once, face and all; deletes any other a
+// day after it opened; 28 days
 // after its person asked to delete their face, purges N's template and deletes its Didit user, every
 // session of it with it; and, five years after Didit first kept a face, purges its template and
 // deletes the number's scrambled copies and the mark that its person deleted the face. N's face is
@@ -335,6 +336,13 @@ export const OPEN_FOR_MS = 86_400_000
 /** How often the sweep looks for sessions to delete. */
 export const SWEEP_EVERY_MS = 60_000
 
+/**
+ * When the sweep asks Didit what a session opened that gave no signature came to: an hour after it
+ * opened, then six. A session the app asks a signature of learns its decision then; one it never asks
+ * about is deleted at its day whatever it came to, so asking each minute would only spend Didit's reads.
+ */
+export const ASK_AFTER_MS = [3_600_000, 6 * 3_600_000]
+
 /** How often the sweep searches Stripe for old holds to cancel. */
 export const HOLDS_EVERY_MS = 3_600_000
 
@@ -406,9 +414,10 @@ export const SAME_FACE = 90
  * days left till that face's day (`keepDays`), and the template's id kept, with the day Didit says it
  * purges it: one whose five years ended, or whose person's deletion ran, within the hour keeps none.
  * When Didit kept no template it was asked to, the number holds no face (`faceLost`), so its next
- * check keeps one. Then Didit is asked about every
- * session opened that gave no signature, and each it refused, Declined or In Review, is kept with its
- * code (`reasonFor`). Then each session released: refused, deleted in Didit at once, without waiting
+ * check keeps one. Then Didit is asked about each
+ * session opened that gave no signature, an hour and six hours after it opened (`ASK_AFTER_MS`), and
+ * each it refused, Declined or In Review, is kept with its code (`reasonFor`). Then each session
+ * released: refused, deleted in Didit at once, without waiting
  * for the app to ask; any other a day after it opened; face and all. Its Didit user goes in the
  * hourly pass (`sweepUsers`). Then each face its person asked to delete 28 days ago: its template
  * purged by its id, and its Didit user deleted, every session of it and any template kept on it with
@@ -421,7 +430,7 @@ export const SAME_FACE = 90
  * did (`why`), and what Didit said it did with a face when it kept no template it was asked to, when
  * that is shaped as a code (`loggable`).
  */
-export async function sweep(deps: { store: Store; checks: Record<Check, FaceCheck>; vendorKey: Uint8Array; now?: () => number; log?: (line: string) => void }): Promise<void> {
+export async function sweep(deps: { store: Store; checks: Record<Check, FaceCheck>; vendorKey: Uint8Array; now?: () => number; log?: (line: string) => void; asked?: Map<string, number> }): Promise<void> {
   const log = deps.log ?? ((line) => console.log(line))
   const { store, checks } = deps
   const now = (deps.now ?? Date.now)()
@@ -453,7 +462,14 @@ export async function sweep(deps: { store: Store; checks: Record<Check, FaceChec
     if (days !== undefined && !deleted.template) log(`verifier: Didit kept no face template for a deleted session (${loggable(deleted.outcome) ? deleted.outcome : 'no code'})`)
   }
 
-  for (const { sessionId, kind: check } of store.undecided()) {
+  // How many of ASK_AFTER_MS each session was asked at: kept in memory, so after a restart a session
+  // is asked once more at most, at the first sweep.
+  const asked = deps.asked ?? new Map<string, number>()
+  const open = new Set<string>()
+  for (const { sessionId, kind: check, openedAt } of store.undecided()) {
+    open.add(sessionId)
+    const due = ASK_AFTER_MS.filter((after) => now - openedAt >= after).length
+    if (due <= (asked.get(sessionId) ?? 0)) continue
     let decision
     try {
       decision = await checks[check].decision(sessionId)
@@ -462,8 +478,10 @@ export async function sweep(deps: { store: Store; checks: Record<Check, FaceChec
       failed.askedWhy = why(error)
       continue
     }
+    asked.set(sessionId, due)
     if (decision && refuses(decision)) store.refuse(sessionId, reasonFor(decision, check), decision.vendorData)
   }
+  for (const sessionId of asked.keys()) if (!open.has(sessionId)) asked.delete(sessionId)
 
   const stale = store.stale(now - OPEN_FOR_MS)
   for (const { sessionId } of stale.filter((session) => session.gone)) store.deleted(sessionId)

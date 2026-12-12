@@ -412,7 +412,7 @@ Every minute; what Didit or Stripe does not answer is tried at the next.
 
 | When | At Didit |
 |---|---|
-| A session refused | Deleted at once, face and all, whether an app asked or not |
+| A session refused | Deleted at once, face and all, once an app asks its signature or the sweep asks Didit what it came to: an hour after it opened, then six |
 | A day after a session opened, unfinished | Deleted, face and all |
 | An hour after a session's first signing | Deleted, keeping one face template (`retain_face_embeddings`, `face_retention_days` the days left till that face's day, rounded up, one at least) if Didit held no face of N's when it was signed, a first or one ended before, and none ended within the hour: numbers, no image, for face searches alone. Its id (`biometric_template_uuid`) and the day Didit says it purges it (`biometric_template_expires_at`) go in `faces`. When Didit keeps none, or the session is gone already, N holds no face, as after a deletion |
 | The hourly pass: at the first sweep, then at the first an hour after the last list Didit answered | Each Didit user whose newest session opened 25 hours ago or more (`GET /v3/users/`, `last_session_at`), read again just before it goes (`GET /v3/users/{vendor_data}/`), deleted, with every session of it (`POST /v3/users/delete/`). It waits while that read says a newer session, or while N has a session that gave a signature and is not yet deleted, as the file says then. While Didit holds N's face, the templates on the user are listed (`GET /v3/biometric-templates/`), every one but N's purged, and only then the user deleted, N's kept under no user for the days left, rounded up, and the day Didit says it purges it put in `faces`. A purge Didit does not answer leaves the user till the next hour; a template Didit keeps beside N's unasked goes in `strays`, purged at the next sweep. Else Didit's default purges the user's templates with it |
@@ -724,6 +724,7 @@ against the code.
 - It trusts Didit's decisions and face comparisons, by workflow settings it cannot see.
 - The strong way is as strong as Didit's government step, and its name rule is simple.
 - Didit's sandbox mocks every government step, so no register or identity app has answered this code for real.
+- A refused session no app asks about stays at Didit, images and all, till the sweep asks Didit an hour, then six hours, after it opened, or its day ends.
 - A deletion Didit does not answer, or a question the sweep needs answered, leaves a session there, images and all, till a later sweep.
 - A check opened or signed in the instant between the hourly pass's last read of a Didit user and its delete goes with that user: one opened is taken again, and one signed keeps no face.
 - A number whose face Didit keeps opens no face check, `face_kept`, so one whose first check was an ID check gets no face gift while its face is kept.

@@ -40,7 +40,7 @@ import { DiditClient, DiditUnavailable, type Decision, numberHash } from '../src
 import { ID_FACTS, PHOTO, RECIPE, faceList, idList, saltsOf } from '../src/facts.ts'
 import { referenceHash } from '../src/gift.ts'
 import { INFO, SECRET_FILE, parseSecret, secretFrom } from '../src/secret.ts'
-import { DELETE_AFTER_MS, DELETED_KEPT_MS, FACE_KEPT_MS, HOLD_FOR_MS, HOLDS_EVERY_MS, OPEN_FOR_MS, PAYMENT_KEPT_MS, PAYS_FOR_MS, SAME_FACE, SIGNED_FOR_MS, USER_KEPT_MS, USERS_EVERY_MS, faceUntil, keepDays, lockPayment } from '../src/server.ts'
+import { ASK_AFTER_MS, DELETE_AFTER_MS, DELETED_KEPT_MS, FACE_KEPT_MS, HOLD_FOR_MS, HOLDS_EVERY_MS, OPEN_FOR_MS, PAYMENT_KEPT_MS, PAYS_FOR_MS, SAME_FACE, SIGNED_FOR_MS, USER_KEPT_MS, USERS_EVERY_MS, faceUntil, keepDays, lockPayment } from '../src/server.ts'
 import { AGREE, CANCEL_RIGHT, CONSENT, DELETION, FACE_CONSENT, readConfig, startVerifier, type Verifier } from '../src/service.ts'
 import { fromBytes32 } from '../src/number.ts'
 import { FACE_TRIES, ID_TRIES, Store } from '../src/store.ts'
@@ -1194,7 +1194,7 @@ test('one session asked twice at once, the first still waiting on Didit’s deci
   }
 })
 
-test('the sweep: after its hour, a session that gave a signature deleted in Didit, face or ID, keeping its face template when Didit held none of its number’s; a refused one deleted at once, asked about by the app or not; any other a day after it opened, face and all', async () => {
+test('the sweep: after its hour, a session that gave a signature deleted in Didit, face or ID, keeping its face template when Didit held none of its number’s; a refused one deleted at once once the app asks, or once the sweep asks Didit an hour after it opened; any other a day after it opened, face and all', async () => {
   const h = await start()
   try {
     const [n, r, t, u] = [await aNumber(), await aNumber(), await aNumber(), await aNumber()]
@@ -1216,10 +1216,25 @@ test('the sweep: after its hour, a session that gave a signature deleted in Didi
     assert.equal((await idSignature(h, id, n)).status, 200)
     assert.deepEqual([h.faces.deleted, h.ids.deleted], [[], []], 'a request deletes nothing')
 
-    // The next sweep asks Didit about every session open, and deletes each it refused at once, face and all.
+    // The next sweep deletes each the app was refused, face and all, and asks Didit about none yet.
+    const before = h.faces.asked + h.ids.asked
     await h.verifier.sweep()
-    assert.deepEqual([h.faces.deleted.toSorted(), h.ids.deleted.toSorted()], [[declined, unasked].toSorted(), [idDeclined, idUnasked].toSorted()])
+    assert.deepEqual([h.faces.deleted, h.ids.deleted], [[declined], [idDeclined]])
+    assert.equal(h.faces.asked + h.ids.asked, before, 'no question to Didit within the hour')
     assert.deepEqual([h.faces.keptFaces, h.ids.keptFaces], [[], []])
+
+    h.later(SIGNED_FOR_MS - 1)
+    await h.verifier.sweep()
+    assert.deepEqual([h.faces.deleted.length, h.ids.deleted.length], [1, 1], 'nothing more within the hour')
+    // An hour after they opened, the sweep asks Didit about each session open that gave no signature,
+    // and deletes each it refused, face and all; and each that gave a signature goes, its hour over.
+    h.later(1)
+    await h.verifier.sweep()
+    assert.equal(h.faces.asked + h.ids.asked, before + 4, 'each session open that gave no signature, once')
+    assert.deepEqual([h.faces.deleted.toSorted(), h.ids.deleted.toSorted()], [[declined, unasked, signed.sessionId].toSorted(), [idDeclined, idUnasked, id].toSorted()])
+    assert.deepEqual([h.faces.keptFaces, h.ids.keptFaces], [[signed.sessionId], []], 'keeping its face template: Didit held none of n’s, and an ID session keeping none: Didit holds n’s')
+    await h.verifier.sweep()
+    assert.equal(h.faces.asked + h.ids.asked, before + 4, 'asked once at the hour')
     // The app asking later gets the code the sweep read, for that number alone, with no question to Didit.
     const asked = h.faces.asked + h.ids.asked
     assert.deepEqual(await faceSignature(h, unasked, t), { status: 403, body: { error: 'known_face' } })
@@ -1227,15 +1242,6 @@ test('the sweep: after its hour, a session that gave a signature deleted in Didi
     assert.equal(h.faces.asked + h.ids.asked, asked)
     assert.equal(h.payments.state(h.paidFor.get(idUnasked)!), 'cancelled', 'its hold cancelled once the app asks with its payment')
     assert.deepEqual(await faceSignature(h, unasked, n), { status: 409, body: { error: 'session_used' } })
-
-    h.later(SIGNED_FOR_MS - 1)
-    await h.verifier.sweep()
-    assert.equal(h.faces.deleted.length, 2, 'nothing more within the hour')
-    h.later(1)
-    await h.verifier.sweep()
-    assert.deepEqual(h.faces.deleted.at(-1), signed.sessionId, 'a face session that gave a signature, once the hour is over')
-    assert.deepEqual([h.faces.keptFaces, h.ids.keptFaces], [[signed.sessionId], []], 'keeping its face template: Didit held none of n’s')
-    assert.equal(h.ids.deleted.at(-1), id, 'an ID session that gave a signature too, keeping no face: Didit holds n’s')
     assert.deepEqual(h.logs, [], 'Didit kept each face template: nothing to say')
     assert.deepEqual(await faceSignature(h, signed.sessionId, n), { status: 409, body: { error: 'session_used' } })
     assert.deepEqual(await idSignature(h, id, n), { status: 409, body: { error: 'session_used' } }, 'its hour over, forgotten')
@@ -1244,6 +1250,7 @@ test('the sweep: after its hour, a session that gave a signature deleted in Didi
     h.later(OPEN_FOR_MS - SIGNED_FOR_MS - 1)
     await h.verifier.sweep()
     assert.equal(h.faces.deleted.length, 3, 'not before the day is over')
+    assert.equal(h.faces.asked + h.ids.asked, asked + 2, 'the two still open asked about once more, six hours after they opened')
     h.later(1)
     await h.verifier.sweep()
     assert.deepEqual(h.faces.deleted.slice(3).toSorted(), [unfinished, lost].toSorted())
@@ -1265,13 +1272,14 @@ test('the sweep: after its hour, a session that gave a signature deleted in Didi
     await h.verifier.sweep()
     assert.equal(h.faces.deleted.at(-1), later.sessionId)
 
-    // Didit not saying what a session came to: asked again at the next sweep.
+    // Didit not saying what a session came to, an hour after it opened: asked again at the next sweep.
+    // m's two still open were asked at their hour, the sweep before.
     const q = await aNumber()
     const quiet = await h.session(refusedWith(['DUPLICATED_FACE']), q)
+    h.later(ASK_AFTER_MS[0]!)
     h.faces.down = true
     await h.verifier.sweep()
-    // q's, and m's two still open.
-    assert.equal(h.logs.at(-1), 'verifier: Didit did not say what 3 sessions came to, asked again at the next sweep (Error)')
+    assert.equal(h.logs.at(-1), 'verifier: Didit did not say what 1 session came to, asked again at the next sweep (Error)')
     h.faces.down = false
     await h.verifier.sweep()
     assert.equal(h.faces.deleted.at(-1), quiet)
@@ -1348,6 +1356,7 @@ test('the hourly pass: each Didit user whose newest session opened 25 hours ago 
     const refused = await h.session(refusedWith(['LOW_LIVENESS_SCORE']), r)
     await h.idSession(passedId('uli', doc('Uli'), { status: 'In Progress' }), u)
     await face(h, 'wim', w)
+    assert.equal((await faceSignature(h, refused, r)).status, 403)
     await h.verifier.sweep()
     assert.ok(h.faces.deleted.includes(refused), 'a refused session goes at once')
     assert.equal(h.faces.deletedUsers.length, 0, 'its user, not before its 25 hours')

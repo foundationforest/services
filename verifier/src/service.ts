@@ -293,10 +293,11 @@ export async function startVerifier(
   const clock = overrides.now ?? Date.now
   let listedAt = -Infinity
   let searchedAt = -Infinity
+  const asked = new Map<string, number>()
   let sweeping: Promise<void> | undefined
   const sweepNow = () =>
     (sweeping ??= (async () => {
-      await sweep({ store, checks: { face: faceCheck, id: idCheck, strong: strongCheck }, vendorKey: hashKeys.vendorData, now: clock, log: overrides.log })
+      await sweep({ store, checks: { face: faceCheck, id: idCheck, strong: strongCheck }, vendorKey: hashKeys.vendorData, now: clock, log: overrides.log, asked })
       if (clock() - listedAt >= USERS_EVERY_MS && (await sweepUsers({ store, check: faceCheck, vendorKey: hashKeys.vendorData, now: clock, log: overrides.log }))) listedAt = clock()
       if (payments && clock() - searchedAt >= HOLDS_EVERY_MS && (await sweepHolds({ payments, now: clock, log: overrides.log }))) searchedAt = clock()
       await askPrice()
