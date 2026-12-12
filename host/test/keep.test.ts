@@ -464,6 +464,36 @@ describe('what the host keeps', () => {
     }
   })
 
+  test('a folder’s profile entry is read once while it is the one held: a newer one, or one rolled back, is read again', async () => {
+    const host = new Host({ dataDir: scratch(), origin: ORIGIN })
+    await host.listen()
+    try {
+      const f = await folderOf(crypto.getRandomValues(new Uint8Array(32)), 'keep/profiles')
+      const t = Date.now()
+      const p = await first(f, [ORIGIN], t)
+      assert.ok((await post(host.url, '/v1/entries', p.bytes))[0]!.ok)
+      const read = host.store.profile(f.id)!
+      assert.equal(host.store.profile(f.id), read, 'kept, not read again')
+      assert.equal(read.entry.id, p.id)
+      // A newer one taken: that one is read.
+      const newer = await profile(f, { ...f.body!, label: 'keep/profiles again' }, t + 1)
+      assert.ok((await post(host.url, '/v1/entries', newer.bytes))[0]!.ok)
+      assert.equal(host.store.profile(f.id)!.entry.id, newer.id)
+      // One taken inside a write that is rolled back: read while it lasts, then the one held again.
+      const rolled = await profile(f, { ...f.body!, label: 'keep/profiles rolled back' }, t + 2)
+      assert.throws(() =>
+        host.store.tx(() => {
+          host.accept(rolled.bytes)
+          assert.equal(host.store.profile(f.id)!.entry.id, rolled.id)
+          throw new Error('rolled back')
+        }),
+      /rolled back/)
+      assert.equal(host.store.profile(f.id)!.entry.id, newer.id)
+    } finally {
+      await host.close()
+    }
+  })
+
   test('a copy of the database taken in the middle of a write opens, as it was before the write', () => {
     const dir = scratch()
     const file = join(dir, 'host.sqlite')

@@ -249,6 +249,7 @@ All in `src/choices.ts`.
 | Requests in flight that check a signature: entries, lists and removes of knocks, buys, balance reads, push registrations | `maxChecking` | 8 |
 | Bytes of writes' bodies held in memory at once: uploads, and requests of entries, items, knocks or flags, each at the size it is read to | `maxHeld` | 1,000,000,000, but one write alone always |
 | What a busy answer asks a client to wait, its `Retry-After` | `busySeconds` | 1 second |
+| Profile entries kept read in memory | `PROFILES_KEPT_BYTES`, in `store.ts` | 64,000,000 bytes as they came, the least lately read going first: a knock, a flag's folder or a list request reads the largest in about 30 ms, then about 0.05 ms while it is the one held |
 | What it logs of a failure | | A line each: the status a failed request answered, 500, or 502 when Stripe failed, and its route, a file's without its hash; or `500 sweep`, a file's bytes that would not delete. Then the error's kind, and the status and codes Stripe or the bucket answered: never a message ([Promises](#promises)) |
 
 The caps are sized for one Railway service of 8 vCPU and 8 GB. Node checks signatures on one core,
