@@ -45,6 +45,25 @@ describe('what a write costs', () => {
     }
   })
 
+  test('its directory gives its rates, so an app works out what a write costs before it writes', async () => {
+    const sponsor = sponsorOf()
+    const host = await moneyHost(sponsor)
+    try {
+      const directory = await (await fetch(`${host.origin}${DIRECTORY_PATH}`)).json()
+      assert.deepEqual(directory['forest-credit'].rates, { entry: '0.0036', item: '0.0036', file: '0.00037' })
+      const service = (await serviceAt(host.origin))!
+      assert.deepEqual(service.rates, { entry: dataPerKB, item: dataPerKB, file: filePerKB })
+      // A start, the folder's first profile entry, priced from the directory alone, is what the host takes.
+      const f = await folderOf(seed(), 'money/rates')
+      await gift(host, sponsor, f.id, 1)
+      const p = await first(f, [host.origin], Date.now())
+      assert.deepEqual(await entries(host, p), [true])
+      assert.equal(balance(host, f), MILLION - priceOf(p.bytes.length, service.rates.entry))
+    } finally {
+      await host.close()
+    }
+  })
+
   test('a profile entry pays only for the bytes above the largest its folder has paid for here, which outlives leaving and a delete', async () => {
     const sponsor = sponsorOf()
     const host = await moneyHost(sponsor)

@@ -30,7 +30,7 @@ import { check } from '@foundationforest/keys'
 import { PROFILE_PATH, hostsOf, isDelete, keysOf, readEntry } from '@foundationforest/hosts'
 import { REQUEST_WINDOW_MS } from '@foundationforest/conversations'
 import { base58, base64urlnopad as b64u } from '@scure/base'
-import { DIRECTORY_PATH, MILLION, PATHS, PIECE_TYPE, balanceMessage, buyMessage, creditsText, giftReference, referenceOf, ticketMessage } from '../client/client.ts'
+import { DIRECTORY_PATH, MILLION, PATHS, PIECE_TYPE, balanceMessage, buyMessage, creditsText, giftReference, priceOf, referenceOf, ticketMessage } from '../client/client.ts'
 import type { Choices, Hooks, Take } from './choices.ts'
 import { type PieceCheck, type PieceKey, answer, checkPiece, countOf, keyAt, pieceCheck } from './pieces.ts'
 import type { Holder, Store } from './store.ts'
@@ -68,10 +68,7 @@ const refuse = (error: MoneyCode, status: number, detail?: string): MoneyAnswer 
 const ok = (body: unknown): MoneyAnswer => ({ status: 200, body })
 const TAKE: Take = { take: true }
 
-/** What `bytes` cost at `perKB` millionths of a credit per 1,000 bytes: rounded up to a millionth, no minimum. */
-export function priceOf(bytes: number, perKB: number): number {
-  return Math.floor((bytes * perKB + 999) / 1000)
-}
+export { priceOf }
 
 const credits = (millionths: number) => `${creditsText(millionths)} credit${millionths === MILLION ? '' : 's'}`
 
@@ -190,13 +187,15 @@ export class Money {
     return this.store.bills()
   }
 
-  /** The directory: Privacy Pass's (RFC 9578 §4), with its `forest-credit` entry. */
+  /** The directory: Privacy Pass's (RFC 9578 §4), with its `forest-credit` entry: what a piece is worth, what each write costs, its packs. */
   directory(): Record<string, unknown> {
     const packs = [...this.prices].sort(([a], [b]) => a - b).map(([credits, price]) => ({ credits, price }))
+    const { dataPerKB, filePerKB } = this.choices
+    const rates = { entry: creditsText(dataPerKB), item: creditsText(dataPerKB), file: creditsText(filePerKB) }
     return {
       'issuer-request-uri': `${this.origin()}${PATHS.buy}`,
       'token-keys': [{ 'token-type': PIECE_TYPE, 'token-key': b64u.encode(this.key!.published) }],
-      'forest-credit': { unit: UNIT, piece: creditsText(this.choices.piece), packs },
+      'forest-credit': { unit: UNIT, piece: creditsText(this.choices.piece), rates, packs },
     }
   }
 
