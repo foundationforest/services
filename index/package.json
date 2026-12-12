@@ -1,0 +1,27 @@
+{
+  "name": "@forest/index",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The Forest Foundation's index: it reads the hosts it lists, keeps each folder's profile entry and its verification proofs, checks every entry and every proof itself, and says which folders count, by profile id, as JSON. One process over one SQLite file.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/main.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=tap --test-force-exit test/*.test.ts",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@foundationforest/hosts": "file:../standard/hosts",
+    "@foundationforest/keys": "file:../standard/keys",
+    "@foundationforest/verifiers": "file:../standard/verifiers",
+    "@scure/base": "2.4.0",
+    "undici": "7.30.5"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "5.9.3"
+  }
+}

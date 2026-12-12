@@ -1,0 +1,16 @@
+# The index, started as its README says. The build context is the repo root: the index depends on
+# the standard's packages through file: links into standard/; standard.sh fetches the standard at the
+# commit in STANDARD into standard/, installs it and builds it, and needs git. It needs PUBLIC_URL,
+# and refuses to start without it.
+# Node's official image from Google's Docker Hub mirror, as the host's: Docker Hub's pull limit
+# failed our builds.
+FROM mirror.gcr.io/library/node:24.23.0-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+WORKDIR /services
+COPY STANDARD standard.sh ./
+RUN ./standard.sh
+COPY index/ index/
+RUN cd index && npm ci --omit=dev --no-audit --no-fund
+WORKDIR /services/index
+CMD ["node", "--disable-warning=ExperimentalWarning", "src/main.ts"]

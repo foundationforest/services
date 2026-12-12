@@ -1,0 +1,81 @@
+// This README says what the code does: its What it keeps names every table and every column of a
+// new file; its why tables are count.ts's, in order; its API is api.ts's routes; its choices are
+// choices.ts's; its lists are lists/'s; its settings are main.ts's; and it, like the code, keeps to
+// the words this directory uses.
+
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
+import { test } from 'node:test'
+import { ROUTES } from '../src/api.ts'
+import { CHOICES } from '../src/choices.ts'
+import { FOLDER_WHYS, PROOF_WHYS } from '../src/count.ts'
+import { Index } from '../src/index.ts'
+import { readLists } from '../src/lists.ts'
+import { LISTED, scratch } from './world.ts'
+
+const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
+/** A section's tables, each line its cells, the header left out: the first table, or the nth. */
+const table = (heading: string, nth = 0) => {
+  const section = readme.split(`\n${heading}\n`)[1]!.split('\n## ')[0]!.split('\n### ')[0]!
+  const tables = section.split(/\n\n+/).filter((block) => block.startsWith('|'))
+  return tables[nth]!
+    .split('\n')
+    .filter((l) => l.startsWith('|') && !l.startsWith('|---'))
+    .slice(1)
+    .map((l) => l.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim()))
+}
+const quoted = (cell: string) => [...cell.matchAll(/`([^`]+)`/g)].map((m) => m[1]!)
+
+test('what it keeps: every table of a new file, and every column of each, named once', async () => {
+  const index = new Index({ dataDir: scratch(), lists: { hosts: ['https://host.example'], verifiers: LISTED }, url: 'https://index.test', log: () => {} })
+  const made = new Map(
+    index.store.all("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").map((r) => [String(r.name), index.store.all(`PRAGMA table_info(${String(r.name)})`).map((c) => String(c.name)).sort()]),
+  )
+  await index.close()
+  const said = table('### What it keeps')
+  assert.deepEqual(said.map(([name]) => quoted(name!)[0]).sort(), [...made.keys()].sort())
+  for (const [name, what] of said) assert.deepEqual([...new Set(quoted(what!))].sort(), made.get(quoted(name!)[0]!), name)
+})
+
+test('why a folder or a proof does not count: count.ts\'s, in the order it checks', () => {
+  assert.deepEqual(table('### Which folders count', 0).map(([why]) => quoted(why!)[0]), [...FOLDER_WHYS])
+  assert.deepEqual(table('### Which folders count', 1).map(([why]) => quoted(why!)[0]), [...PROOF_WHYS])
+})
+
+test('its API is every route it answers, and no other', () => {
+  assert.deepEqual(table('## Its API').map(([request]) => quoted(request!)[0]), [...ROUTES])
+})
+
+test('its choices are choices.ts\'s', () => {
+  const said = new Map(table('### Its choices').map(([, key, value]) => [quoted(key!)[0]!, value!]))
+  assert.deepEqual([...said.keys()].sort(), Object.keys(CHOICES).sort())
+  for (const [key, value] of Object.entries(CHOICES)) assert.equal(Number(/[\d,]+/.exec(said.get(key)!)![0].replaceAll(',', '')), value, key)
+})
+
+test('its lists are lists/\'s, and its settings main.ts\'s', () => {
+  const lists = readLists()
+  const section = readme.split('\n### Its lists\n')[1]!.split('\n### ')[0]!
+  for (const host of lists.hosts) assert.ok(section.includes(`\`${host}\``), host)
+  for (const v of lists.verifiers) {
+    assert.ok(section.includes(`\`${v.key.slice(0, 8)}…${v.key.slice(-4)}\`, at ${v.confidence}`), v.key)
+    assert.ok(section.includes(`\`${v.name}\``), v.name)
+  }
+  const env = new Set([...read('../src/main.ts').matchAll(/env\.([A-Z_]+)/g)].map((m) => m[1]!))
+  assert.deepEqual(table('### Settings').map(([name]) => quoted(name!)[0]).sort(), [...env].sort())
+})
+
+test('the README and the code keep to this directory\'s words', () => {
+  const files = [
+    readme,
+    ...readdirSync(new URL('../src/', import.meta.url)).map((f) => read(`../src/${f}`)),
+    ...readdirSync(new URL('./', import.meta.url))
+      .filter((f) => f !== 'readme.test.ts')
+      .map((f) => read(`./${f}`)),
+  ]
+  for (const text of files) {
+    // Node's own names keep theirs: AddressInfo, server.address(), a lookup's address.
+    const prose = text.replace(/network\s+(\/\/\s+)?address(es)?|AddressInfo|LookupAddress|\.address\b/g, '')
+    assert.doesNotMatch(prose, /\baddress|\bstamp|\bvouch|\binbox|\btaps?\b|—/i)
+  }
+})
