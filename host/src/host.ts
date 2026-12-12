@@ -51,6 +51,7 @@ import {
   splitUnits,
 } from '@foundationforest/hosts'
 import { type Item, type KnockHere, checkFlag, checkKnockIn, checkKnocksRequest, readItem } from '@foundationforest/conversations'
+import { addressOf, perAddress } from './addresses.ts'
 import { CHOICES, type Choices, FREE, type Hooks } from './choices.ts'
 import { BucketUnavailable, type Files, type FilesAt, filesAt } from './files.ts'
 import { PATHS, PUSH_PATH } from '../client/client.ts'
@@ -100,6 +101,8 @@ export class Host {
   /** What the caps count now: requests in flight that check a key's signature, and bytes of writes' bodies held. */
   readonly load = { checking: 0, held: 0 }
   private readonly now: () => number
+  /** Payment pages asked for, by address (addresses.ts). */
+  private readonly pages: (address: string) => boolean
   private readonly locks = new Map<string, Promise<unknown>>()
   private sweeping?: Promise<void>
   private sweepAgain = false
@@ -112,6 +115,7 @@ export class Host {
     this.files = filesAt(options.files ?? { kind: 'disk', dir: join(options.dataDir, 'files') })
     this.choices = options.choices ?? CHOICES
     this.now = options.now ?? Date.now
+    this.pages = perAddress(this.choices.pagesAnHour, this.now)
     if (options.money && options.hooks) throw new Error('a host charges by money.ts’s hooks, or by its own: not both')
     if (options.money) this.money = new Money({ store: this.store, origin: () => this.origin, choices: this.choices, options: options.money, now: this.now, dataDir: options.dataDir })
     this.hooks = this.money?.hooks ?? options.hooks ?? FREE
@@ -482,6 +486,7 @@ export class Host {
     const payment = req.headers['forest-payment'] as string | undefined
 
     if (money) {
+      if (url.pathname === PATHS.payment && !this.pages(addressOf(req))) return sendJson(res, 429, { error: 'too_many', detail: `at most ${this.choices.pagesAnHour} payment pages an hour from one address` })
       const body = await readBody(req, money.limit(this.choices))
       if (!body) return unread(res, 413)
       const answer = await this.money!.handle(url.pathname, body)

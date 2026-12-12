@@ -487,7 +487,9 @@ is open. Every code is in `src/codes.ts`. Errors are `{"error": "<code>"}`:
   `government_mismatch`, `other`, `unknown_session`, `wrong_workflow`, `expired`, `not_approved`.
 - **`409`:** `session_used`, `payment_used`, `strong_tries_used`, `face_tries_used`, `face_kept`,
   `nothing_to_delete`, `nothing_to_undo`.
-- **Others:** `404 not_found`, `405 post_only`, `405 get_only`, `413 too_large`,
+- **Others:** `404 not_found`, `405 post_only`, `405 get_only`, `413 too_large`, `429 too_many`
+  (past 60 checks opened, face and ID together, or 30 payment pages, from one network address in an
+  hour),
   `502 face_check_unavailable` (Didit), `502 payment_unavailable` (Stripe), `503 not_for_sale`,
   `500 internal`.
 
@@ -724,6 +726,7 @@ against the code.
 - It trusts Didit's decisions and face comparisons, by workflow settings it cannot see.
 - The strong way is as strong as Didit's government step, and its name rule is simple.
 - Didit's sandbox mocks every government step, so no register or identity app has answered this code for real.
+- `429 too_many` counts by network address: people behind one, as on some phone networks, share its 60 checks and 30 payment pages an hour. The address is Railway's `X-Real-IP`; reached other than through Railway's edge, a client could send any. The counts are in memory, each address under a key drawn at start, and a restart forgets them.
 - A deletion Didit does not answer, or a question the sweep needs answered, leaves a session there, images and all, till a later sweep.
 - A check opened or signed in the instant between the hourly pass's last read of a Didit user and its delete goes with that user: one opened is taken again, and one signed keeps no face.
 - A number whose face Didit keeps opens no face check, `face_kept`, so one whose first check was an ID check gets no face gift while its face is kept.

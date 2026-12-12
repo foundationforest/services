@@ -73,6 +73,8 @@ export const CHOICES = {
   maxPushes: 5,
   /** Seconds between two pings of one folder, at least: news within them gives one more ping at their end. */
   pushSeconds: 10,
+  /** Payment pages one network address may ask for in an hour: each makes a Checkout Session at Stripe, for anyone. */
+  pagesAnHour: 30,
   /**
    * Requests in flight that check a key's signature: entries, lists and removes of knocks, buys,
    * balance reads and push registrations. One event loop checks them one after another: a full

@@ -40,7 +40,7 @@ import { DiditClient, DiditUnavailable, type Decision, numberHash } from '../src
 import { ID_FACTS, PHOTO, RECIPE, faceList, idList, saltsOf } from '../src/facts.ts'
 import { referenceHash } from '../src/gift.ts'
 import { INFO, SECRET_FILE, parseSecret, secretFrom } from '../src/secret.ts'
-import { DELETE_AFTER_MS, DELETED_KEPT_MS, FACE_KEPT_MS, HOLD_FOR_MS, HOLDS_EVERY_MS, OPEN_FOR_MS, PAYMENT_KEPT_MS, PAYS_FOR_MS, SAME_FACE, SIGNED_FOR_MS, USER_KEPT_MS, USERS_EVERY_MS, faceUntil, keepDays, lockPayment } from '../src/server.ts'
+import { DELETE_AFTER_MS, DELETED_KEPT_MS, FACE_KEPT_MS, HOLD_FOR_MS, HOLDS_EVERY_MS, OPEN_FOR_MS, OPENS_AN_HOUR, PAGES_AN_HOUR, PAYMENT_KEPT_MS, PAYS_FOR_MS, SAME_FACE, SIGNED_FOR_MS, USER_KEPT_MS, USERS_EVERY_MS, faceUntil, keepDays, lockPayment } from '../src/server.ts'
 import { AGREE, CANCEL_RIGHT, CONSENT, DELETION, FACE_CONSENT, readConfig, startVerifier, type Verifier } from '../src/service.ts'
 import { fromBytes32 } from '../src/number.ts'
 import { FACE_TRIES, ID_TRIES, Store } from '../src/store.ts'
@@ -1189,6 +1189,32 @@ test('one session asked twice at once, the first still waiting on Didit’s deci
     assert.deepEqual(await waitingId, signedId, 'the same signatures and the same ticket, not wrong_country')
     assert.equal(h.faces.searched.length, searchedId, 'no second paid face search: m holds the face the first request gave it')
     assert.equal(h.payments.state(h.paidFor.get(id)!), 'taken')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('one network address opens at most OPENS_AN_HOUR checks an hour, face and ID together, and asks for at most PAGES_AN_HOUR payment pages; another address is counted apart, and the hour ends', async () => {
+  const h = await start()
+  try {
+    const from = (address: string) => ({ 'x-real-ip': address })
+    // Counted before the body is read: a body refused still counts.
+    for (let i = 0; i < OPENS_AN_HOUR; i++) {
+      const path = i % 2 ? '/face/session' : '/id/session'
+      assert.equal((await h.post(path, {}, from('203.0.113.7'))).status, 400, `open ${i + 1}`)
+    }
+    assert.deepEqual(await h.post('/face/session', {}, from('203.0.113.7')), { status: 429, body: { error: 'too_many' } })
+    assert.deepEqual(await h.post('/id/session', {}, from('203.0.113.7')), { status: 429, body: { error: 'too_many' } })
+    assert.equal((await h.post('/face/session', {}, from('203.0.113.8'))).status, 400, 'another address')
+    // Payment pages, counted apart from opens.
+    for (let i = 0; i < PAGES_AN_HOUR; i++) assert.equal((await h.post('/id/payment', {}, from('203.0.113.7'))).status, 400, `page ${i + 1}`)
+    assert.deepEqual(await h.post('/id/payment', {}, from('203.0.113.7')), { status: 429, body: { error: 'too_many' } })
+    // Signatures, cancels and the rest are not counted.
+    assert.equal((await h.post('/face/signature', {}, from('203.0.113.7'))).status, 400)
+    // The hour from the address's first: then it opens again.
+    h.later(3_600_000)
+    assert.equal((await h.post('/face/session', {}, from('203.0.113.7'))).status, 400)
+    assert.equal((await h.post('/id/payment', {}, from('203.0.113.7'))).status, 400)
   } finally {
     await h.verifier.close()
   }

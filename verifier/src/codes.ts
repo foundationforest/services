@@ -45,11 +45,12 @@ export const CODES = [
   'face_kept',
   'nothing_to_delete',
   'nothing_to_undo',
-  // 404, 405, 413, 502, 503, 500
+  // 404, 405, 413, 429, 502, 503, 500
   'not_found',
   'post_only',
   'get_only',
   'too_large',
+  'too_many',
   'face_check_unavailable',
   'payment_unavailable',
   'not_for_sale',

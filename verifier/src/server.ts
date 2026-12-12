@@ -135,7 +135,7 @@
 //
 // No request is logged, and the client's address is never read.
 
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import { type Fact, type VerifierKey, type VerifierSignature, factsNumber, signPerson } from '@foundationforest/verifiers'
@@ -334,6 +334,49 @@ export const OPEN_FOR_MS = 86_400_000
 
 /** How often the sweep looks for sessions to delete. */
 export const SWEEP_EVERY_MS = 60_000
+
+/**
+ * How many checks one network address may open in an hour, face and ID sessions together, and how
+ * many payment pages it may ask for: past either, `429 too_many` till its hour ends. So one loop
+ * cannot fill Didit with sessions or run Stripe into its rate limit for everyone else.
+ */
+export const OPENS_AN_HOUR = 60
+export const PAGES_AN_HOUR = 30
+/** The most addresses counted at once: past it, the oldest hour is forgotten first. */
+const ADDRESSES_COUNTED = 100_000
+
+/**
+ * Counts by network address, `limit` an hour from each address's first: whether one more is allowed
+ * now. In memory only, and each address under a key drawn at start, so no address is kept as it is.
+ */
+export function perAddress(limit: number, now: () => number): (address: string) => boolean {
+  const key = randomBytes(32)
+  const counts = new Map<string, { from: number; count: number }>()
+  return (address) => {
+    const at = now()
+    const id = createHmac('sha256', key).update(address).digest('base64url')
+    let counted = counts.get(id)
+    if (!counted || at - counted.from >= 3_600_000) {
+      counts.delete(id)
+      counted = { from: at, count: 0 }
+      counts.set(id, counted)
+    }
+    // Oldest first: each hour ended, and the oldest past ADDRESSES_COUNTED, forgotten.
+    for (const [other, c] of counts) {
+      if (counts.size <= ADDRESSES_COUNTED && at - c.from < 3_600_000) break
+      counts.delete(other)
+    }
+    if (counted.count >= limit) return false
+    counted.count++
+    return true
+  }
+}
+
+/** The address a request came from: Railway's edge gives it in `X-Real-IP`; on loopback, the socket's. */
+export function addressOf(req: IncomingMessage): string {
+  const real = req.headers['x-real-ip']
+  return typeof real === 'string' && real ? real : (req.socket.remoteAddress ?? '')
+}
 
 /** How often the sweep searches Stripe for old holds to cancel. */
 export const HOLDS_EVERY_MS = 3_600_000
@@ -1248,6 +1291,11 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     return [200, { deletion: { state: 'undone' } }]
   }
 
+  // Opening a check and asking for a payment page each call Didit or Stripe, for anyone: counted by address.
+  const opens = perAddress(OPENS_AN_HOUR, now)
+  const pages = perAddress(PAGES_AN_HOUR, now)
+  const counted: Record<string, (address: string) => boolean> = { '/face/session': opens, '/id/session': opens, '/id/payment': pages }
+
   const routes: Record<string, Route> = {
     '/face/session': openFace,
     '/face/signature': faceSignature,
@@ -1279,6 +1327,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
         if (!Object.hasOwn(routes, path)) throw new HttpError(404, 'not_found')
         const route = routes[path]!
         if (req.method !== 'POST') throw new HttpError(405, 'post_only')
+        if (Object.hasOwn(counted, path) && !counted[path]!(addressOf(req))) throw new HttpError(429, 'too_many')
         const [status, body] = await route(await readBody(req))
         send(res, status, body)
       } catch (error) {

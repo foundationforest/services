@@ -26,6 +26,26 @@ const seed = () => crypto.getRandomValues(new Uint8Array(32))
 /** The folder's profile entry the host holds. */
 const held = (host: Host, f: { id: string }) => host.store.profile(f.id)!.entry
 
+describe('payment pages', () => {
+  test('one network address asks for at most pagesAnHour an hour; another is counted apart, and the hour ends', async () => {
+    let clock = Date.now()
+    const host = await moneyHost(sponsorOf(), { now: () => clock })
+    try {
+      const ask = (address: string) => fetch(`${host.origin}${PATHS.payment}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-real-ip': address }, body: '{}' })
+      // Counted before the body is read: a request refused still counts.
+      for (let i = 0; i < CHOICES.pagesAnHour; i++) assert.notEqual((await ask('203.0.113.7')).status, 429, `page ${i + 1}`)
+      const refused = await ask('203.0.113.7')
+      assert.equal(refused.status, 429)
+      assert.equal((await refused.json()).error, 'too_many')
+      assert.notEqual((await ask('203.0.113.8')).status, 429, 'another address')
+      clock += 3_600_000
+      assert.notEqual((await ask('203.0.113.7')).status, 429, 'the hour over')
+    } finally {
+      await host.close()
+    }
+  })
+})
+
 describe('what a write costs', () => {
   test('its size at its rate, in millionths of a credit, rounded up, with no minimum: 0.0036 credits per 1,000 bytes of data, 0.00037 of a file', async () => {
     assert.deepEqual([0, 1, 1000, 1001, 5000].map((n) => priceOf(n, dataPerKB)), [0, 4, 3600, 3604, 18_000])

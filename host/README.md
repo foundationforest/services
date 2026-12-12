@@ -205,7 +205,7 @@ codes are the standard's; the money's and the pushes' are this host's own (`MONE
   503 with `Retry-After`, before its body is read: nothing is taken, paid or stored, and the
   standard's client sends it once more after that wait.
 - A money code's status: 400 for `bad_request`, `not_a_buy`, `too_many`, `piece` and
-  `bad_return_url`; 402 `not_paid`; 403 `not_signed`, which a folder this host does not hold also
+  `bad_return_url`, but 429 `too_many` past `pagesAnHour` payment pages from one address; 402 `not_paid`; 403 `not_signed`, which a folder this host does not hold also
   gets; 404 `unknown`, a payment this host did not make; 409 `spent` and `used`; 410 `expired`, a
   page that expired unpaid; 502 `payment_unavailable`, Stripe failing; 503 `not_for_sale`, a host
   with no packs, with no `Retry-After`. A push code's: 400 for `bad_request`, `push_service`, an
@@ -249,6 +249,7 @@ All in `src/choices.ts`.
 | Requests in flight that check a signature: entries, lists and removes of knocks, buys, balance reads, push registrations | `maxChecking` | 8 |
 | Bytes of writes' bodies held in memory at once: uploads, and requests of entries, items, knocks or flags, each at the size it is read to | `maxHeld` | 1,000,000,000, but one write alone always |
 | What a busy answer asks a client to wait, its `Retry-After` | `busySeconds` | 1 second |
+| Payment pages one network address may ask for an hour, each a Checkout Session at Stripe | `pagesAnHour` | 30; past it, 429 `too_many` till the hour from its first ends. The address is Railway's `X-Real-IP`, kept in memory only under a key drawn at start |
 | What it logs of a failure | | A line each: the status a failed request answered, 500, or 502 when Stripe failed, and its route, a file's without its hash; or `500 sweep`, a file's bytes that would not delete. Then the error's kind, and the status and codes Stripe or the bucket answered: never a message ([Promises](#promises)) |
 
 The caps are sized for one Railway service of 8 vCPU and 8 GB. Node checks signatures on one core,
@@ -375,6 +376,9 @@ beside the standard's test host, and this README's tables against the code.
 
 ## Limits
 
+- **Payment pages count by network address:** people behind one, as on some phone networks, share
+  its 30 an hour, and a client that reaches the host other than through Railway's edge could send
+  any `X-Real-IP`.
 - **What the host can tell:** which folder buys pieces, and where pieces are spent. Amounts and
   timing can tie a buy to its spends, so our app keeps a small stock, bought at random times, never
   right before a spend.
