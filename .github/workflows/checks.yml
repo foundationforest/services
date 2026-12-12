@@ -12,6 +12,9 @@
 #             Cloudflare's own Privacy Pass issuer; its push pings, against a stand-in push service;
 #             its caps under load, with the standard's client and its own sending again; its README's
 #             numbers
+#   index     its type-check and its tests: reading the host, which its tests start, through its
+#             fetch guard, with real verification proofs; hosts that lie; which proofs and folders
+#             count; a stop mid-pass; the guard's refusals; its README's tables
 #
 # Not here: check-host.yml, run by hand, the host check against a running copy of the host.
 #
@@ -72,6 +75,28 @@ jobs:
         run: npm run check
       - name: Test
         working-directory: host
+        run: |
+          npm test | tee "$RUNNER_TEMP/tap"
+          grep -qx '# skipped 0' "$RUNNER_TEMP/tap"
+
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Install
+        run: |
+          ./standard.sh
+          (cd host && npm ci --no-audit --no-fund)
+          (cd index && npm ci --no-audit --no-fund)
+      - name: Type-check
+        working-directory: index
+        run: npm run check
+      - name: Test
+        working-directory: index
         run: |
           npm test | tee "$RUNNER_TEMP/tap"
           grep -qx '# skipped 0' "$RUNNER_TEMP/tap"
