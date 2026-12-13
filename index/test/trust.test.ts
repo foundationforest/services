@@ -5,6 +5,7 @@
 
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import { test } from 'node:test'
 
 import {
@@ -18,6 +19,7 @@ import {
   type Person,
   ratingShown,
   ratingsOf,
+  type Review,
   searchOrder,
   settle,
   sharesOf,
@@ -49,13 +51,26 @@ test('the badge: one verifier\'s keys are one check, so a face check gives 75, a
   assert.equal(badgeOf([FACE, FACE]), 0.75, 'a key given twice counts once')
   assert.deepEqual([badgeOf([FACE]), badgeOf([FACE, ID]), badgeOf([FACE, ID, STRONG])].map(badgeShown), [75, 95, 99])
   assert.ok(near(badgeOf([FACE, { name: 'another.example', confidence: 95 }]), 0.9875))
+})
+
+test('the badge: names walked in id order, where the order shows in the bits', () => {
+  // 5, 25 and 60 give a different badge in some orders; 70, 80 and 90 differ only in the product,
+  // and 1 - x rounds them back together.
   const three = [
-    { name: 'a.example', confidence: 75 },
-    { name: 'b.example', confidence: 95 },
+    { name: 'a.example', confidence: 5 },
+    { name: 'b.example', confidence: 25 },
     { name: 'c.example', confidence: 60 },
   ]
-  const badge = badgeOf(three)
-  for (const order of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) assert.equal(badgeOf(order.map((i) => three[i]!)), badge, 'names walked in id order')
+  const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+  const byHand = (order: number[]) => 1 - order.reduce((left, i) => left * ((100 - three[i]!.confidence) / 100), 1)
+  assert.ok(new Set(orders.map(byHand)).size > 1, 'the order shows')
+  for (const order of orders) assert.equal(badgeOf(order.map((i) => three[i]!)), byHand([0, 1, 2]))
+})
+
+test('the badge: a confidence that is no whole number from 0 to 100 throws', () => {
+  for (const confidence of [NaN, Infinity, -1, 101, 75.5, 0.75]) assert.throws(() => badgeOf([{ name: NAME, confidence }]), RangeError, String(confidence))
+  assert.equal(badgeOf([{ name: NAME, confidence: 0 }]), 0)
+  assert.equal(badgeOf([{ name: NAME, confidence: 100 }]), 1)
 })
 
 test('trust: 50 with no connection and no report; connections 0.5 give 60; connections 2.5 give 77.8, shown 80, still New', () => {
@@ -113,6 +128,7 @@ test('shown: to the nearest 5, halves up, even where floating point lands a hair
   assert.equal(shown(0.375), 40)
   assert.equal(shown(0.0249), 0)
   assert.equal(shown(1), 100)
+  for (const x of [-0, -0.001]) assert.ok(Object.is(shown(x), 0) && Object.is(badgeShown(x), 0) && Object.is(ratingShown(x), 0), `${x} shows 0, never -0`)
 })
 
 test('a badge shown as a whole number and a rating to one decimal, past the same trap', () => {
@@ -201,7 +217,7 @@ const allPairs = (ids: string[]): Connection[] => ids.flatMap((a, i) => ids.slic
 
 // A newcomer's report weighs the voice its market profile shows, 40, over 100: 0.4, where its
 // settled voice is 0.375.
-const NEWCOMER = settle([one('n')], []).settled.get('n')!
+const NEWCOMER = settle([one('n')], []).numbers.get('n')!
 const REPORT = shown(NEWCOMER.voice) / 100
 
 /** Each line's who, everyone in it, their connections, and whose numbers the line shows. */
@@ -226,9 +242,9 @@ const SCENARIOS = (() => {
 /** A scenario's line as the old table writes it: who, connections, reports, trust to one decimal, trust as shown, New, Judgment and voice as shown. */
 function lineOf(who: string): string {
   const s = SCENARIOS.get(who)!
-  const { settled, rounds } = settle(s.people, s.connections)
-  assert.ok(rounds < TRUST.maxRounds, `${who}: settled in ${rounds} rounds`)
-  const n = settled.get(s.of)!
+  const { numbers, settled, rounds } = settle(s.people, s.connections)
+  assert.ok(settled, `${who}: settled in ${rounds} rounds`)
+  const n = numbers.get(s.of)!
   const reports = s.people.find((p) => p.id === s.of)!.reports
   /** A sum to at most three decimals, as written: 0.443, 0.004, 0. */
   const sum = (x: number) => String(Math.round(x * 1000) / 1000)
@@ -247,12 +263,12 @@ test('"What this code works out", line by line, in its order', () => {
 test('the line "One of 100 people reported by one newcomer who reports them all" is settle on reports 0.004, which the reports list holds as 0: the index gives that person the newcomer\'s line, voice 40 where the old text says 35', () => {
   assert.equal(inUnits(REPORT / 100), 0)
   const listed = inUnits(REPORT / 100) / TRUST.reportUnit
-  const n = settle([one('a', listed)], []).settled.get('a')!
+  const n = settle([one('a', listed)], []).numbers.get('a')!
   assert.deepEqual([tenthOf(n.trust), shown(n.trust), shown(n.judgment), shown(n.voice)], [50, 50, 100, 40])
 })
 
 test('settle: a connection moves both trusts, and a report on one lowers the other\'s Judgment, until it settles', () => {
-  const pair = settle([one('a'), one('b')], [['a', 'b']]).settled
+  const pair = settle([one('a'), one('b')], [['a', 'b']]).numbers
   for (const x of ['a', 'b']) {
     assert.equal(tenthOf(pair.get(x)!.trust), 59.1)
     assert.equal(shown(pair.get(x)!.trust), 60)
@@ -261,9 +277,9 @@ test('settle: a connection moves both trusts, and a report on one lowers the oth
 
   // b is reported, 0.4 by weight: b's trust falls, and with it a's Judgment, so a's voice, so b's
   // connections; b's voice falls too, so a's connections. Settled, b at 36.4 and a's Judgment at 61.4.
-  const { settled } = settle([one('a'), one('b', 0.4)], [['b', 'a']])
-  const a = settled.get('a')!
-  const b = settled.get('b')!
+  const { numbers } = settle([one('a'), one('b', 0.4)], [['b', 'a']])
+  const a = numbers.get('a')!
+  const b = numbers.get('b')!
   assert.ok(near(b.connections, a.voice, 1e-8), "b's connections are a's voice")
   assert.ok(near(a.connections, b.voice, 1e-8), "and a's are b's")
   assert.ok(near(a.voice, 0.75 * a.trust * a.judgment, 1e-8))
@@ -278,15 +294,15 @@ test('settle: a connection moves both trusts, and a report on one lowers the oth
 
 test('settle: a connection with anyone without numbers, or with oneself, is left out, and one given twice counts once', () => {
   const alone = { trust: 0.5, judgment: 1, voice: 0.375, connections: 0, kept: 1, isNew: true }
-  assert.deepEqual(settle([one('a')], [['a', 'nobody'], ['a', 'a']]).settled.get('a'), alone)
-  const once = settle([one('a'), one('b')], [['a', 'b']]).settled
-  assert.deepEqual(settle([one('a'), one('b')], [['a', 'b'], ['b', 'a'], ['a', 'b']]).settled, once)
+  assert.deepEqual(settle([one('a')], [['a', 'nobody'], ['a', 'a']]).numbers.get('a'), alone)
+  const once = settle([one('a'), one('b')], [['a', 'b']]).numbers
+  assert.deepEqual(settle([one('a'), one('b')], [['a', 'b'], ['b', 'a'], ['a', 'b']]).numbers, once)
 })
 
 test('settle: ten face checks all connected to each other leave New and settle near 87; New ends once connections reach 5', () => {
   const ten = names(10, 'f')
-  const { settled } = settle(ten.map((f) => one(f)), allPairs(ten))
-  const first = settled.get(ten[0]!)!
+  const { numbers } = settle(ten.map((f) => one(f)), allPairs(ten))
+  const first = numbers.get(ten[0]!)!
   assert.equal(shown(first.trust), 85)
   assert.ok(first.connections >= 5 && !first.isNew)
   assert.ok(near(first.connections, 9 * first.voice, 1e-8))
@@ -391,25 +407,232 @@ test('the same bits whatever order the people, the connections, the reports and 
   assert.notEqual(0.1 + 0.2 + 0.3, 0.3 + 0.2 + 0.1)
   assert.equal(sharesOf(reports, voices).on.get('s'), 0.1 + 0.2 + 0.3)
   assert.deepEqual(sharesOf([...reports].reverse(), voices), sharesOf(reports, voices))
-
-  // 1 + 1.2 + 1.7 is 3.9000000000000004 one way and 3.9 the other.
-  const reviews = [
-    { id: 'v1', writer: 'rater', subject: 'shop', score: 1 },
-    { id: 'v2', writer: 'rater', subject: 'shop', score: 1.2 },
-    { id: 'v3', writer: 'rater', subject: 'shop', score: 1.7 },
-    { id: 'v4', writer: 'other', subject: 'shop', score: 9.7 },
-  ]
-  assert.notEqual(1 + 1.2 + 1.7, 1.7 + 1.2 + 1)
-  const raters = new Map([
-    ['rater', 0.35],
-    ['other', 0.65],
-  ])
-  const rated = ratingsOf(['shop', 'rater', 'other'], reviews, raters)
-  assert.deepEqual(ratingsOf(['other', 'rater', 'shop'], [...reviews].reverse(), raters), rated)
 })
 
-test('trust.ts uses + - * / alone, and Math\'s round, abs and max, which every engine works out to the same bits', () => {
-  const code = readFileSync(new URL('../src/trust.ts', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')
-  assert.deepEqual([...new Set(code.match(/Math\.\w+/g))].sort(), ['Math.abs', 'Math.max', 'Math.round'])
-  assert.doesNotMatch(code, /\*\*/)
+test('ratings: every sum in id order: a rater\'s scores, the raters of a profile, and the profiles in the average, on values where another order shows in the bits', () => {
+  const v = { a: 0.05, b: 0.1, c: 0.35 }
+  // Review ids run z before y before x, and c before b before a, so the order in which they are
+  // first seen is the reverse of id order. a's three scores of x are 2.1, 7.3 and 8.5 in id order.
+  const reviews: Review[] = (
+    [
+      ['r01', 'c', 'z', 4.1],
+      ['r02', 'b', 'z', 2.8],
+      ['r03', 'a', 'z', 3.2],
+      ['r04', 'c', 'y', 4.9],
+      ['r05', 'b', 'y', 6.2],
+      ['r06', 'a', 'y', 6],
+      ['r07', 'c', 'x', 1.2],
+      ['r08', 'b', 'x', 1.2],
+      ['r09', 'a', 'x', 2.1],
+      ['r10', 'a', 'x', 7.3],
+      ['r11', 'a', 'x', 8.5],
+    ] as const
+  ).map(([id, writer, subject, score]) => ({ id, writer, subject, score }))
+  const profiles = ['a', 'b', 'c', 'u', 'x', 'y', 'z']
+  const voices = new Map(Object.entries(v))
+  const rated = ratingsOf(profiles, reviews, voices)
+
+  // By hand: each sum from 0, added in the order given.
+  type Sum = { sum: number; weight: number }
+  const weighed = (scores: Array<[number, number]>): Sum => scores.reduce((s, [w, score]) => ({ sum: s.sum + w * score, weight: s.weight + w }), { sum: 0, weight: 0 })
+  const mean = (scores: number[]) => scores.reduce((sum, score) => sum + score, 0) / scores.length
+  const value = (s: Sum) => s.sum / s.weight
+  const average = (sums: Sum[]) => value(sums.reduce((all, s) => ({ sum: all.sum + s.sum, weight: all.weight + s.weight }), { sum: 0, weight: 0 }))
+  const x = (own: number[], raters: Array<'a' | 'b' | 'c'>) => weighed(raters.map((r): [number, number] => [v[r], r === 'a' ? mean(own) : 1.2]))
+  const y = weighed([
+    [v.a, 6],
+    [v.b, 6.2],
+    [v.c, 4.9],
+  ])
+  const z = weighed([
+    [v.a, 3.2],
+    [v.b, 2.8],
+    [v.c, 4.1],
+  ])
+  const inIdOrder = x([2.1, 7.3, 8.5], ['a', 'b', 'c'])
+
+  assert.equal(rated.ratings.get('x')!.value, value(inIdOrder))
+  assert.notEqual(value(x([8.5, 7.3, 2.1], ['a', 'b', 'c'])), value(inIdOrder), "a's scores in another order show")
+  assert.notEqual(value(x([2.1, 7.3, 8.5], ['c', 'b', 'a'])), value(inIdOrder), 'the raters in another order show')
+  assert.equal(rated.ratings.get('u')!.order, average([inIdOrder, y, z]), 'no one rated u: it sorts at the average, the profiles added x, y, z')
+  assert.notEqual(average([z, y, inIdOrder]), average([inIdOrder, y, z]), 'the profiles in another order show')
+  const shuffles = [<T,>(xs: T[]) => [...xs].reverse(), <T,>(xs: T[]) => [...xs.slice(3), ...xs.slice(0, 3)], <T,>(xs: T[]) => xs.map((_, i) => xs[(i * 5) % xs.length]!)]
+  for (const shuffle of shuffles) assert.deepEqual(ratingsOf(shuffle(profiles), shuffle(reviews), voices), rated)
+})
+
+test('settle: the cases where the old halving froze, each settled from the top', () => {
+  // All connected to each other: 74 at badge 0.99 and reports 4, where the halving stopped at trust
+  // 50.8 after all 1,000 rounds and plain rounds settle at 10.6; 48 at reports 2.4; 101 at badge
+  // 0.75 and reports 5; and 74 at reports 3.5, near a tipping point, the slowest.
+  for (const [n, badge, reports, trust, most] of [
+    [74, 0.99, 4, 10.6, 50],
+    [48, 0.99, 2.4, 30.9, 500],
+    [101, 0.75, 5, 7.5, 50],
+    [74, 0.99, 3.5, 54.7, 6300],
+  ] as const) {
+    const ids = names(n, 'c')
+    const people = ids.map((id) => ({ id, badge, reports }))
+    const { numbers, settled, rounds } = settle(people, allPairs(ids))
+    assert.ok(settled && rounds <= most, `${n} at reports ${reports}: ${rounds} rounds`)
+    for (const id of ids) assert.equal(tenthOf(numbers.get(id)!.trust), trust)
+    if (reports === 3.5) {
+      const short = settle(people, allPairs(ids), 100)
+      assert.deepEqual([short.settled, short.rounds], [false, 100], 'cut short, it says it did not settle')
+    }
+  }
+  assert.throws(() => settle([], [], 0), RangeError)
+})
+
+test('settle: from the top, every round only lowers each value, bit for bit, so the rounds never swing', () => {
+  // Three each connected to the same 80, badge 0.75, reports 3 on the three: from trust 0.5 and
+  // Judgment 1, the first one's trust went up, down, up, down and up before it settled.
+  const three = names(3, 'h')
+  const eighty = names(80, 'k')
+  const clique = (n: number, badge: number, reports: number) => {
+    const ids = names(n, 'c')
+    return { people: ids.map((id) => ({ id, badge, reports })), connections: allPairs(ids) }
+  }
+  const upTo = (k: number) => Array.from({ length: k }, (_, i) => i + 1)
+  const cases = [
+    { people: [...three.map((id) => ({ id, badge: 0.75, reports: 3 })), ...eighty.map((id) => ({ id, badge: 0.75, reports: 0 }))], connections: three.flatMap((h) => toAll(h, eighty)), rounds: upTo(30) },
+    { ...clique(74, 0.99, 4), rounds: upTo(50) },
+    { ...clique(64, 0.75, 2.4), rounds: [...upTo(12), 100, 300, 600, 698] },
+  ]
+  for (const c of cases) {
+    for (const k of c.rounds) {
+      const before = settle(c.people, c.connections, k).numbers
+      const after = settle(c.people, c.connections, k + 1).numbers
+      for (const [id, a] of after) assert.ok(a.trust <= before.get(id)!.trust && a.judgment <= before.get(id)!.judgment, `${id} rose in round ${k + 1}`)
+    }
+  }
+})
+
+test('settle: where two sets of numbers both hold, it settles on the higher', () => {
+  // 64 all connected to each other, badge 0.75, reports 2.4. Worked out by hand, where everyone's
+  // numbers are the same: rounds from trust 0 and Judgment 0 settle at trust 33.6, and from the
+  // top at 49.4. Both hold.
+  const ids = names(64, 'c')
+  const { numbers, settled } = settle(ids.map((id) => ({ id, badge: 0.75, reports: 2.4 })), allPairs(ids))
+  const round = ([t, j]: [number, number]): [number, number] => {
+    const c = 63 * voiceOf(0.75, t, j)
+    return [trustOf(c, 2.4), judgmentOf(Array<number>(63).fill(keptOf(c, 2.4)))]
+  }
+  let low: [number, number] = [0, 0]
+  for (let k = 0; k < 100_000; k++) low = round(low)
+  const high: [number, number] = [numbers.get(ids[0]!)!.trust, numbers.get(ids[0]!)!.judgment]
+  for (const [t, j] of [low, high]) {
+    const [t2, j2] = round([t, j])
+    assert.ok(near(t2, t) && near(j2, j), 'it holds')
+  }
+  assert.ok(settled)
+  assert.deepEqual([tenthOf(low[0]), tenthOf(high[0])], [33.6, 49.4])
+})
+
+test("a number out of its range, or an id given twice, is the caller's mistake, and throws naming it", () => {
+  for (const [badge, reports] of [
+    [NaN, 0],
+    [1.5, 0],
+    [-0.1, 0],
+    [Infinity, 0],
+    [0.75, NaN],
+    [0.75, -1],
+    [0.75, Infinity],
+  ]) {
+    assert.throws(() => settle([{ id: 'p1', badge: badge!, reports: reports! }], []), /of p1 is/, `badge ${badge}, reports ${reports}`)
+  }
+  assert.throws(() => settle([one('p1'), { id: 'p1', badge: 0.95, reports: 0 }], []), /person p1 is given twice/)
+
+  const report = { id: 'r1', writer: 'w', subject: 's' }
+  assert.throws(() => sharesOf([report, report], new Map()), /report r1 is given twice/)
+  for (const voice of [NaN, -0.1, 1.5, Infinity]) assert.throws(() => sharesOf([report], new Map([['w', voice]])), /voice of w is/, String(voice))
+
+  const review = (score: number) => ({ id: 'v1', writer: 'w', subject: 's', score })
+  assert.throws(() => ratingsOf(['w', 's'], [review(5), review(6)], new Map()), /review v1 is given twice/)
+  assert.throws(() => ratingsOf(['w', 's', 'w'], [], new Map()), /profile w is given twice/)
+  for (const score of [NaN, 0, 0.5, 10.1, Infinity, -Infinity]) assert.throws(() => ratingsOf(['w', 's'], [review(score)], new Map([['w', 0.5]])), /score of v1 is/, String(score))
+  for (const voice of [NaN, -1, 2]) assert.throws(() => ratingsOf(['w', 's'], [review(5)], new Map([['w', voice]])), /voice of w is/, String(voice))
+})
+
+test("sharesOf: a report about its own writer weighs nothing, and takes no share of its writer's voice", () => {
+  const { shares, on } = sharesOf(
+    [
+      { id: 'r1', writer: 'w', subject: 'w' },
+      { id: 'r2', writer: 'w', subject: 's' },
+    ],
+    new Map([['w', 0.4]]),
+  )
+  assert.deepEqual(
+    shares,
+    new Map([
+      ['r1', 0],
+      ['r2', 0.4],
+    ]),
+  )
+  assert.deepEqual(on, new Map([['s', 0.4]]))
+})
+
+test('empty inputs give empty answers', () => {
+  assert.deepEqual(settle([], []), { numbers: new Map(), settled: true, rounds: 1 })
+  assert.deepEqual(sharesOf([], new Map()), { shares: new Map(), on: new Map() })
+  assert.deepEqual(ratingsOf([], [], new Map()), { ratings: new Map(), weights: new Map() })
+})
+
+test("ids in code-unit order, never a locale's: 'B' before 'a', in every sum and in every map given back", () => {
+  assert.ok('B' < 'a' && 'a'.localeCompare('B') < 0, 'the two orders differ')
+  // Voices 0.1, 0.3 and 0.2 for a, B and C: added B, C, a they make 0.6, and added a, B, C,
+  // 0.6000000000000001.
+  const voices = new Map([
+    ['a', 0.1],
+    ['B', 0.3],
+    ['C', 0.2],
+  ])
+  assert.notEqual(0.3 + 0.2 + 0.1, 0.1 + 0.3 + 0.2)
+  const { shares, on } = sharesOf(
+    ['a', 'B', 'C'].map((w) => ({ id: w, writer: w, subject: 's' })),
+    voices,
+  )
+  assert.equal(on.get('s'), 0.3 + 0.2 + 0.1)
+  assert.deepEqual([...shares.keys()], ['B', 'C', 'a'])
+  const about = (subject: string, id: string) => ({ id, writer: 'w', subject })
+  assert.deepEqual([...sharesOf([about('a', 'r1'), about('B', 'r2')], new Map()).on.keys()], ['B', 'a'])
+  assert.deepEqual([...settle([one('a'), one('B')], [['a', 'B']]).numbers.keys()], ['B', 'a'])
+  const rated = ratingsOf(['w', 'a', 'B'], [{ ...about('s', 'a'), score: 5 }, { ...about('s', 'B'), score: 5 }], new Map())
+  assert.deepEqual([...rated.ratings.keys()], ['B', 'a', 'w'])
+  assert.deepEqual([...rated.weights.keys()], ['B', 'a'])
+})
+
+/** What a piece of code uses that is not exact, or not the same on every machine: anything but + - * /, and Math's round, abs and max. Its types are stripped first, so a type's `|` is not read as bitwise. */
+function inexact(code: string): string[] {
+  const plain = stripTypeScriptTypes(code)
+    .replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')
+    .replace(/'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g, "''")
+  const found = new Set<string>()
+  for (const m of plain.matchAll(/Math\.\w+/g)) if (!['Math.abs', 'Math.max', 'Math.round'].includes(m[0])) found.add(m[0])
+  const refused: Array<[string, RegExp]> = [
+    ['**', /\*\*/],
+    ['%', /%/],
+    ['a bitwise operator', /(?<![&|])[&|](?![&|])|[~^]|<<|>>/],
+    ['localeCompare', /localeCompare/],
+    ['a bare sort()', /\.sort\(\s*\)/],
+  ]
+  for (const [what, pattern] of refused) if (pattern.test(plain)) found.add(what)
+  return [...found]
+}
+
+test("trust.ts uses + - * / alone, and Math's round, abs and max, which every engine works out to the same bits", () => {
+  assert.deepEqual(inexact(readFileSync(new URL('../src/trust.ts', import.meta.url), 'utf8')), [])
+  for (const [code, what] of [
+    ['Math.pow(2, 3)', 'Math.pow'],
+    ['2 ** 3', '**'],
+    ['7 % 2', '%'],
+    ['x | 0', 'a bitwise operator'],
+    ['x & 1', 'a bitwise operator'],
+    ['x >> 1', 'a bitwise operator'],
+    ['~x', 'a bitwise operator'],
+    ['a.localeCompare(b)', 'localeCompare'],
+    ['ids.sort()', 'a bare sort()'],
+  ]) {
+    assert.deepEqual(inexact(code), [what], code)
+  }
+  assert.deepEqual(inexact('const v: number | null = a || (b && c) // x % y'), [], 'a type, logic and a comment are none of these')
 })
