@@ -75,6 +75,8 @@ Plain words, no em-dashes.
   (`read`, `write`, `read-conversations`, `write-conversations`) and its knock key; a conversation is
   at its address, its items a start and messages; a knock is left for a folder under its knock id,
   and a flag raised on it. It has no inbox.
+- The index (`index/`) uses the standards' words and the shapes' (folder id, profile id, access key,
+  verification proof, entry; market, handshake, connection), not the older ones listed here.
 - The seed is only a person's: the secret on their device. A service's own is its secret.
 - The foundation runs every service here, never Soil; the app is the Forest app. In prose it is the
   Forest Foundation; its registered name, the Open Forest Foundation, is only in legal text: the

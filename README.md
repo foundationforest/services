@@ -8,8 +8,9 @@ The Forest Foundation runs one copy of each service Forest needs, so Forest work
 |---|---|---|
 | [verifier](verifier/README.md) | Checks with Didit that you are one real person, by your face or your ID, and signs a verifier's signature for your number at it. Your profiles then prove they're verified without saying who you are. | [verifier.forest.foundation](https://verifier.forest.foundation) |
 | [host](host/README.md) | Keeps your profiles' folders (listings, reviews, photos), their files and the conversations at it, and serves them to anyone. Each write is paid from its folder's credits, prepaid at that host; your first credits are a gift from the verifier. | [host.forest.foundation](https://host.forest.foundation) |
+| [index](index/README.md) | Reads the hosts, checks every profile's verification proofs itself, and says which profiles count, by profile id, to anyone who asks, as JSON. | [index.forest.foundation](https://index.forest.foundation) |
 
-An index, which reads the hosts and rates profiles, comes here later as `index/`. None of the services touches a chain.
+None of the services touches a chain.
 
 ## The pin
 
@@ -17,7 +18,7 @@ A pin is the one commit of another repo that every service here uses: `STANDARD`
 
 ## Run a copy
 
-Each service's directory has its own `deploy/Dockerfile`, built from the repo root, and a README that lists its settings. On your own machine, with Node 24, `./standard.sh` fetches the standard at its pin, then `npm ci && npm start` in either service's directory; the verifier first fetches its face models (`npm run fetch -- models`).
+Each service's directory has its own `deploy/Dockerfile`, built from the repo root, and a README that lists its settings. On your own machine, with Node 24, `./standard.sh` fetches the standard at its pin, then `npm ci && npm start` in any service's directory; the verifier first fetches its face models (`npm run fetch -- models`).
 
 ## Who decides what
 
