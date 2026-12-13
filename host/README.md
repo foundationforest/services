@@ -187,7 +187,7 @@ codes are the standard's; the money's and the pushes' are this host's own (`MONE
 | `POST /v1/flags` | NDJSON, one `{i, ok, error?, message?}` a flag | `shape`, `closed`, `unknown` |
 | `POST /v1/knocks/list` | A folder's knocks after the cursor the signed request names, each after the host's `{ time, flag? }`, or, flagged only since, `{ knock, flag }` | `canonical`, `shape`, `version`, `key`, `time`, `elsewhere`, `unlisted`, `signature` |
 | `POST /v1/knocks/remove` | `{ok, error?, message?}` | `canonical`, `shape`, `version`, `key`, `time`, `elsewhere`, `unlisted`, `signature` |
-| `GET /.well-known/private-token-issuer-directory` | Privacy Pass's directory: the piece key, and `forest-credit`, `{ unit, piece, rates: { entry, item, file }, packs: [{ credits, price }] }`: `piece` in credits as decimal text (`"0.05"`), each rate in credits per 1,000 bytes as decimal text (Prices), a pack's `credits` whole, its `price` `{ amount, currency }` as Stripe gives it, or null until it has | |
+| `GET /.well-known/private-token-issuer-directory` | Privacy Pass's directory: the piece key, and `forest-credit`, `{ unit, piece, rates: { entry, item, file }, packs: [{ credits, price }] }`: `piece` in credits as decimal text (`"0.05"`), each rate in credits per 1,000 bytes as decimal text ([Prices](#prices)), a pack's `credits` whole, its `price` `{ amount, currency }` as Stripe gives it, or null until it has | |
 | `POST /credits/redeem` | `{ folder, salt, ticket }`, a gift, or `{ payment }`, a pack once paid: `{ added }`, in millionths of a credit | `bad_request`, `not_signed`, `used`, `not_paid`, `expired`, `unknown`, `not_for_sale`, `payment_unavailable` |
 | `POST /credits/payment` | `{ folder, credits, returnUrl }`, `credits` a pack's, whole: `{ payment, url }`, Stripe's page for that pack | `bad_request`, `bad_return_url`, `not_for_sale`, `payment_unavailable` |
 | `POST /credits/buy` | `{ folder, key, request, signature }`, the request and the signature in base64url: the blind signatures, as `application/private-token-generic-batch-response` | `bad_request`, `not_a_buy`, `too_many`, `not_signed`, `not_paid` |
@@ -287,9 +287,11 @@ about nine times what its bytes would cost as data: a piece is the least it can 
 
 The directory gives the rates, so an app works out what a write costs before it writes it: an
 entry's or an item's bytes at `rates.entry` or `rates.item`, a file's at `rates.file`, each per
-1,000 bytes and rounded up to a millionth of a credit; a knock is one piece. A profile entry pays
-only for its bytes above the largest its folder has paid for here, so a folder's first one pays for
-all of them; a delete over a live entry is free.
+1,000 bytes and rounded up to a millionth of a credit, and a knock is one piece. That is the exact
+price of a folder's first profile entry, a new entry, an item, a file and a knock. For a later
+profile entry, or one that leaves, it is an upper limit: those pay only for their bytes above the
+largest profile entry their folder has paid for here, and one that leaves only for its bytes above
+that and the room a full list of hosts takes (`leavingRoom`). A delete over a live entry is free.
 
 - **Gifts** come from the verifier at `https://verifier.forest.foundation`: 10 credits with the first
   face signature, 100 with each new ID or strong one ([its gifts](../verifier/README.md#the-gifts)).
@@ -381,6 +383,9 @@ beside the standard's test host, and this README's tables against the code.
 
 ## Limits
 
+- **Nothing limits how often anyone may call it:** a flood can make it busy for everyone, as its caps
+  answer 503 past them, and make Stripe answer for nothing (`POST /credits/payment`, and
+  `POST /credits/redeem` with a payment). A shield for that sits in front of the service, not in it.
 - **What the host can tell:** which folder buys pieces, and where pieces are spent. Amounts and
   timing can tie a buy to its spends, so our app keeps a small stock, bought at random times, never
   right before a spend.

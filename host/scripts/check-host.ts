@@ -60,7 +60,8 @@ export function payFrom(stock: Piece[], service: Service): Payment {
     const items = readAll(units, readItem)
     const owed = new Map<string, number>()
     for (const [i, item] of (items ?? []).entries()) owed.set(item.fields.address, (owed.get(item.fields.address) ?? 0) + priceOf(units[i]!.length, service.rates.item))
-    for (const [address, price] of owed) await spendInto(host, { conversation: address }, stock.splice(-Math.ceil(price / service.piece)))
+    // A rate of 0 owes nothing: no piece is spent (`splice(-0)` would take them all).
+    for (const [address, price] of owed) if (price > 0) await spendInto(host, { conversation: address }, stock.splice(-Math.ceil(price / service.piece)))
     return undefined
   }
 }
