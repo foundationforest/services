@@ -144,8 +144,6 @@ export type HeldProfile = { entry: Entry; size: number }
 /** A profile entry as read, with what says it is still the one held: its number and id. */
 type KeptProfile = { seq: number; id: string; held: HeldProfile }
 
-/** How many bytes of profile entries, as they came, the store keeps read in memory: the least lately read go first. */
-export const PROFILES_KEPT_BYTES = 64_000_000
 
 /** What a query gives back, by column. */
 type Got = Record<string, SQLInputValue>
@@ -153,12 +151,15 @@ type Got = Record<string, SQLInputValue>
 export class Store {
   readonly db: DatabaseSync
   private readonly statements = new Map<string, StatementSync>()
+  private readonly profilesKept: number
   private depth = 0
   /** Profile entries read, by folder, least lately read first (`profile`). */
   readonly #profiles = new Map<string, KeptProfile>()
   #profilesBytes = 0
 
-  constructor(file: string) {
+  /** `profilesKept`: bytes of profile entries, as they came, kept read in memory (choices.ts). */
+  constructor(file: string, profilesKept = 0) {
+    this.profilesKept = profilesKept
     this.db = new DatabaseSync(file)
     // Per connection: these last only as long as it does.
     this.db.exec('PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON;')
@@ -218,9 +219,9 @@ export class Store {
     if (!found) return undefined
     const seq = found.seq as number
     const id = found.id as string
-    // Read once and kept while it is the one held: a knock, a flag's folder or a list request asks for
-    // it each time, and reading the largest takes about 0.2 seconds. Its number and id both match, so
-    // neither a newer one nor a write rolled back is mistaken for it.
+    // Read once and kept while it is the one held: a knock, or a list or remove request of knocks,
+    // asks for it each time, and reading the largest takes about 30 ms. Its number and id both match,
+    // so neither a newer one nor a write rolled back is mistaken for it.
     const kept = this.#profiles.get(folder)
     if (kept && kept.seq === seq && kept.id === id) {
       this.#profiles.delete(folder)
@@ -233,18 +234,18 @@ export class Store {
     return held
   }
 
-  /** Keeps a profile entry read, dropping the least lately read past PROFILES_KEPT_BYTES. */
+  /** Keeps a profile entry read, dropping the least lately read past `profilesKept` bytes. */
   private keepProfile(folder: string, read: KeptProfile): void {
     const old = this.#profiles.get(folder)
     if (old) {
       this.#profiles.delete(folder)
       this.#profilesBytes -= old.held.size
     }
-    if (read.held.size > PROFILES_KEPT_BYTES) return
+    if (read.held.size > this.profilesKept) return
     this.#profiles.set(folder, read)
     this.#profilesBytes += read.held.size
     for (const [f, r] of this.#profiles) {
-      if (this.#profilesBytes <= PROFILES_KEPT_BYTES) break
+      if (this.#profilesBytes <= this.profilesKept) break
       this.#profiles.delete(f)
       this.#profilesBytes -= r.held.size
     }
