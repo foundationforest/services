@@ -272,7 +272,7 @@ export class Store {
     // Only a session opened and giving no signature is refused, and its first code stays.
     this.#refuse = this.#db.prepare('INSERT OR IGNORE INTO refused (session_id, code, owner, gone) SELECT session_id, ?, ?, 0 FROM opened WHERE session_id = ?')
     this.#refusal = this.#db.prepare('SELECT code, owner FROM refused WHERE session_id = ?')
-    this.#toPoll = this.#db.prepare('SELECT session_id, kind FROM opened WHERE session_id NOT IN (SELECT session_id FROM refused) ORDER BY opened_at')
+    this.#toPoll = this.#db.prepare('SELECT session_id, kind, opened_at FROM opened WHERE session_id NOT IN (SELECT session_id FROM refused) ORDER BY opened_at')
     this.#toRefuse = this.#db.prepare('SELECT r.session_id, o.kind FROM refused r JOIN opened o ON o.session_id = r.session_id WHERE r.gone = 0 ORDER BY o.opened_at')
     this.#gone = this.#db.prepare('UPDATE refused SET gone = 1 WHERE session_id = ?')
     this.#forgetRefusal = this.#db.prepare('DELETE FROM refused WHERE session_id = ?')
@@ -637,8 +637,8 @@ export class Store {
   }
 
   /** The sessions opened that gave no signature and are not refused, oldest first: those the sweep asks Didit about. */
-  undecided(): { sessionId: string; kind: Check }[] {
-    return this.#toPoll.all().map((r) => ({ sessionId: r.session_id as string, kind: r.kind as Check }))
+  undecided(): { sessionId: string; kind: Check; openedAt: number }[] {
+    return this.#toPoll.all().map((r) => ({ sessionId: r.session_id as string, kind: r.kind as Check, openedAt: r.opened_at as number }))
   }
 
   /** A refusal of an opened session, by its code and its `vendor_data` at Didit; the first one stays. */
