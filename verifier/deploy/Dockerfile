@@ -15,4 +15,5 @@ RUN ./standard.sh
 COPY verifier/ verifier/
 RUN cd verifier && npm ci --no-audit --no-fund && npm run fetch -- models
 WORKDIR /services/verifier
-CMD ["npm", "start"]
+# Node itself, not npm, so the SIGTERM a deploy sends reaches it and the queue of last steps drains (main.ts).
+CMD ["node", "--disable-warning=ExperimentalWarning", "src/main.ts"]
