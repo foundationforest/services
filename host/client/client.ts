@@ -16,8 +16,9 @@
 // What an app keeps, for each host: a small stock of pieces, refilled at a random time once it runs
 // low (STOCK, `refillDelay`), never right before a spend, so a buy and the spend after it are not
 // side by side in time; a buy waiting for its answer (`Pending`); and each payment not yet
-// redeemed, kept before Stripe's page opens (`checkout`), redeemed when the app starts
-// (`redeemPayments`), so closing the page after paying loses nothing.
+// redeemed, kept before Stripe's page opens (`checkout`), which the app sends to `POST
+// /credits/redeem` itself when it comes back or starts, so closing the page after paying loses
+// nothing.
 //
 // It also registers a folder's push subscription at a host, this host's own (`registerPush`; see
 // ../README.md, Pushes). A host that answers busy is waited on, a short while at most, and sent the
@@ -440,24 +441,6 @@ export async function checkout(origin: string, folder: string, credits: number, 
   const { payment, url } = await answered<{ payment: string; url: string }>(origin, await postJson(fetchWith, `${origin}${PATHS.payment}`, { folder, credits, returnUrl }), 'opened no payment')
   await keep(payment)
   return url
-}
-
-/**
- * The payments an app holds, redeemed at the host at `origin`: the millionths they added, and
- * those still to keep, not yet paid. One redeemed before, or whose page expired unpaid, is dropped.
- */
-export async function redeemPayments(origin: string, payments: string[], fetchWith: typeof fetch = fetch): Promise<{ added: number; left: string[] }> {
-  let added = 0
-  const left: string[] = []
-  for (const payment of payments) {
-    try {
-      added += (await answered<{ added: number }>(origin, await postJson(fetchWith, `${origin}${PATHS.redeem}`, { payment }), 'redeemed no payment')).added
-    } catch (err) {
-      if (err instanceof HostSaid && (err.code === 'used' || err.code === 'expired' || err.code === 'unknown')) continue
-      left.push(payment)
-    }
-  }
-  return { added, left }
 }
 
 /** When to refill a stock that ran low: a random time in the next hour, so the buy does not sit beside the spend that ran it low. */
