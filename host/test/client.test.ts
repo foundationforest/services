@@ -29,7 +29,6 @@ import {
   millionthsOf,
   newSalt,
   pieceList,
-  redeemPayments,
   referenceOf,
   refillDelay,
   serviceOf,
@@ -215,31 +214,17 @@ test('a knock’s payment: each knock’s own piece, by position, in each half; 
   assert.deepEqual(spentBy(results, pieces), { spent: [pieces[0], pieces[3]], kept: [pieces[1], pieces[2]] }, 'already here and refused spend nothing')
 })
 
-test('payments: kept before the page opens; redeemed, used, expired or unknown ones dropped, the rest kept', async () => {
+test('a payment is kept before its page opens', async () => {
   const order: string[] = []
-  const answers: Record<string, [number, object]> = {
-    cs_test_paid: [200, { added: 500_000_000 }],
-    cs_test_used: [409, { error: 'used' }],
-    cs_test_expired: [410, { error: 'expired' }],
-    cs_test_unknown: [404, { error: 'unknown' }],
-    cs_test_waiting: [402, { error: 'not_paid' }],
-    cs_test_down: [502, { error: 'payment_unavailable' }],
-  }
-  const fake = (async (url: string, init: RequestInit) => {
-    const body = JSON.parse(init.body as string) as { payment?: string }
-    if (url.endsWith('/credits/payment')) {
-      order.push('asked')
-      return Response.json({ payment: 'cs_test_new', url: 'https://checkout.stripe.com/c/pay/cs_test_new' })
-    }
-    if (body.payment === 'cs_test_offline') throw new TypeError('fetch failed')
-    const [status, json] = answers[body.payment!]!
-    return Response.json(json, { status })
+  const fake = (async (url: string) => {
+    assert.ok(url.endsWith('/credits/payment'))
+    order.push('asked')
+    return Response.json({ payment: 'cs_test_new', url: 'https://checkout.stripe.com/c/pay/cs_test_new' })
   }) as typeof fetch
   const url = await checkout(stand.origin, 'folder', 500, 'https://app.example', (payment) => void order.push(`kept ${payment}`), fake)
   order.push(`opened ${url}`)
   assert.deepEqual(order, ['asked', 'kept cs_test_new', 'opened https://checkout.stripe.com/c/pay/cs_test_new'])
   await assert.rejects(checkout(stand.origin, 'folder', 500, 'https://app.example', () => Promise.reject(new Error('the disk is full')), fake), /disk is full/, 'not kept: no page')
-  assert.deepEqual(await redeemPayments(stand.origin, [...Object.keys(answers), 'cs_test_offline'], fake), { added: 500_000_000, left: ['cs_test_waiting', 'cs_test_down', 'cs_test_offline'] })
 })
 
 test('a stock runs low, and is refilled at a random time in the next hour, never at once', () => {

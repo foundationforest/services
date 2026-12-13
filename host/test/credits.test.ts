@@ -12,7 +12,7 @@ import { endKey, profileEntry } from '@foundationforest/hosts'
 import { addressOf } from '@foundationforest/conversations'
 import { genericBatched, publicVerif } from '@cloudflare/privacypass-ts'
 import { base58, base64urlnopad as b64u } from '@scure/base'
-import { DIRECTORY_PATH, HostSaid, MILLION, PATHS, balanceAt, balanceRead, buy, buyMessage, checkout, collect, referenceOf, giftReference, newSalt, pieceList, redeemPayments, redeemGift, serviceAt, spendInto } from '../client/client.ts'
+import { DIRECTORY_PATH, HostSaid, MILLION, PATHS, balanceAt, balanceRead, buy, buyMessage, checkout, collect, referenceOf, giftReference, newSalt, pieceList, redeemGift, serviceAt, spendInto } from '../client/client.ts'
 import { CHOICES } from '../src/choices.ts'
 import type { Host } from '../src/host.ts'
 import { StripeClient } from '../src/stripe.ts'
@@ -23,6 +23,13 @@ import { buyer, folderOf, moneyHost, newKey, piecesOf, post, profile, scratch, s
 async function refused(host: Host, path: string, body: unknown): Promise<[number, string | undefined]> {
   const res = await fetch(`${host.url}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body) })
   return [res.status, ((await res.json().catch(() => ({}))) as { error?: string }).error]
+}
+
+/** A payment redeemed directly, as an app sends each: the millionths it added. */
+async function redeemed(host: Host, payment: string): Promise<number> {
+  const res = await fetch(`${host.url}${PATHS.redeem}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ payment }) })
+  assert.equal(res.status, 200)
+  return ((await res.json()) as { added: number }).added
 }
 
 /** A host's refusal, by its status and code. */
@@ -277,12 +284,11 @@ describe('payments', () => {
       assert.equal(url, session.url)
       assert.deepEqual([session.metadata, session.price, session.success_url], [{ forest: 'credits', folder, credits: '500' }, 'price_small', `${APP}/#/credits`])
 
-      assert.deepEqual(await redeemPayments(host.origin, kept), { added: 0, left: kept }, 'not paid yet: kept')
+      assert.deepEqual(await refused(host, PATHS.redeem, { payment: kept[0] }), [402, 'not_paid'], 'not paid yet')
       stripe.pay(kept[0]!)
-      assert.deepEqual(await redeemPayments(host.origin, kept), { added: 500 * MILLION, left: [] })
+      assert.equal(await redeemed(host, kept[0]!), 500 * MILLION)
       assert.equal(host.store.balance({ folder }), 500 * MILLION)
       assert.deepEqual(await refused(host, PATHS.redeem, { payment: kept[0] }), [409, 'used'])
-      assert.deepEqual(await redeemPayments(host.origin, kept), { added: 0, left: [] }, 'redeemed before: dropped')
 
       const late = await checkout(host.origin, folder, 2500, APP, () => {})
       const expired = [...stripe.sessions.values()].find((s) => s.url === late)!.id
@@ -290,7 +296,6 @@ describe('payments', () => {
       assert.deepEqual(await refused(host, PATHS.redeem, { payment: expired }), [410, 'expired'])
       stripe.other('cs_test_theirs')
       for (const payment of ['cs_test_nothere', 'cs_test_theirs']) assert.deepEqual(await refused(host, PATHS.redeem, { payment }), [404, 'unknown'], payment)
-      assert.deepEqual(await redeemPayments(host.origin, [expired, 'cs_test_nothere']), { added: 0, left: [] }, 'expired or unknown: dropped')
       assert.equal(host.store.balance({ folder }), 500 * MILLION)
     } finally {
       await host.close()
@@ -337,7 +342,6 @@ describe('payments', () => {
       for (const [path, body] of [[PATHS.payment, { folder, credits: 500, returnUrl: APP }], [PATHS.redeem, { payment: kept[0] }]] as const) {
         assert.deepEqual(await refused(host, path, body), [502, 'payment_unavailable'], path)
       }
-      assert.deepEqual(await redeemPayments(host.origin, kept), { added: 0, left: kept }, 'kept, to redeem later')
       assert.deepEqual(logged.slice(0, 2), ['502 /credits/payment: PaymentUnavailable 500 api_error', '502 /credits/redeem: PaymentUnavailable 500 api_error'])
       assert.ok(logged.every((l) => !l.includes('cs_test') && !l.includes(folder)), 'no payment and no folder in the log')
 
@@ -348,7 +352,7 @@ describe('payments', () => {
         await later.close()
       }
       stripe.fail(false)
-      assert.deepEqual(await redeemPayments(host.origin, kept), { added: 500 * MILLION, left: [] })
+      assert.equal(await redeemed(host, kept[0]!), 500 * MILLION, 'redeemed once Stripe answers')
     } finally {
       console.error = log
       await host.close()
