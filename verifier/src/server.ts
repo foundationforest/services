@@ -414,12 +414,12 @@ export const SAME_FACE = 90
  * days left till that face's day (`keepDays`), and the template's id kept, with the day Didit says it
  * purges it: one whose five years ended, or whose person's deletion ran, within the hour keeps none.
  * When Didit kept no template it was asked to, the number holds no face (`faceLost`), so its next
- * check keeps one. Then Didit is asked about each
- * session opened that gave no signature, an hour and six hours after it opened (`ASK_AFTER_MS`), and
- * each it refused, Declined or In Review, is kept with its code (`reasonFor`). Then each session
- * released: refused, deleted in Didit at once, without waiting
- * for the app to ask; any other a day after it opened; face and all. Its Didit user goes in the
- * hourly pass (`sweepUsers`). Then each face its person asked to delete 28 days ago: its template
+ * check keeps one. Then each session that gave no signature and whose time is over (OPEN_FOR_MS)
+ * deleted in Didit, face and all, whatever it came to, so it is never asked about. Then Didit is asked
+ * about each still open, an hour and six hours after it opened (`ASK_AFTER_MS`), and each it refused,
+ * Declined or In Review, is kept with its code (`reasonFor`). Then each refused deleted in Didit at
+ * once, face and all, without waiting for the app to ask. Its Didit user goes in the hourly pass
+ * (`sweepUsers`). Then each face its person asked to delete 28 days ago: its template
  * purged by its id, and its Didit user deleted, every session of it and any template kept on it with
  * it; and, for each face whose five years since Didit first kept it are over, its template purged,
  * deleted by its person or not, and with it its number's scrambled copies and the mark of its
@@ -462,8 +462,14 @@ export async function sweep(deps: { store: Store; checks: Record<Check, FaceChec
     if (days !== undefined && !deleted.template) log(`verifier: Didit kept no face template for a deleted session (${loggable(deleted.outcome) ? deleted.outcome : 'no code'})`)
   }
 
-  // How many of ASK_AFTER_MS each session was asked at: kept in memory, so after a restart a session
-  // is asked once more at most, at the first sweep.
+  // Each session whose time is over (OPEN_FOR_MS) goes first, whatever it came to, so none is asked about.
+  for (const { sessionId, kind: check, gone } of store.stale(now - OPEN_FOR_MS)) {
+    if (!gone && (await remove(sessionId, check)) === null) continue
+    store.deleted(sessionId)
+  }
+
+  // Then each still open is asked about at ASK_AFTER_MS: how many of those it was asked at is kept in
+  // memory, so after a restart a session is asked once more at most, at the first sweep.
   const asked = deps.asked ?? new Map<string, number>()
   const open = new Set<string>()
   for (const { sessionId, kind: check, openedAt } of store.undecided()) {
@@ -483,16 +489,8 @@ export async function sweep(deps: { store: Store; checks: Record<Check, FaceChec
   }
   for (const sessionId of asked.keys()) if (!open.has(sessionId)) asked.delete(sessionId)
 
-  const stale = store.stale(now - OPEN_FOR_MS)
-  for (const { sessionId } of stale.filter((session) => session.gone)) store.deleted(sessionId)
-  const dayOver = new Set(stale.map((session) => session.sessionId))
-  const refused = store.refusedNotGone()
-  const releasing = [...refused, ...stale.filter((session) => !session.gone && !refused.some((r) => r.sessionId === session.sessionId))]
-  for (const { sessionId, kind: check } of releasing) {
-    if ((await remove(sessionId, check)) === null) continue
-    if (dayOver.has(sessionId)) store.deleted(sessionId)
-    else store.gone(sessionId)
-  }
+  // Then each refused, deleted in Didit at once; its refusal stays, for the app, till its time ends.
+  for (const { sessionId, kind: check } of store.refusedNotGone()) if ((await remove(sessionId, check)) !== null) store.gone(sessionId)
 
   // A face deleted: its template purged by its id, then its Didit user, which takes any template Didit
   // kept on it whose id the file does not have.
@@ -810,6 +808,12 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
       if (refusal) throw refusal.theirs ? new HttpError(403, refusal.code as Code) : new HttpError(409, 'session_used')
     }
     kept()
+    // Only a session this verifier opened as this check, or one that gave a signature, is asked
+    // about: a made-up session id never reaches Didit, and one opened as another check is answered
+    // as Didit would, by its workflow.
+    const opened = store.holds(sessionId) ? kind : store.openedAs(sessionId)?.kind
+    if (opened === undefined) throw new HttpError(403, 'unknown_session')
+    if (opened !== kind) throw new HttpError(403, 'wrong_workflow')
     let decision
     try {
       decision = await c.check.decision(sessionId)

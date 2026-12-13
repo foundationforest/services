@@ -2116,6 +2116,24 @@ test('a payment’s hash is kept 30 days after its first session, then forgotten
   }
 })
 
+test('a session the verifier did not open never reaches Didit; one whose time is over is deleted before the sweep asks about any', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    const asked = h.faces.asked + h.ids.asked
+    assert.deepEqual(await faceSignature(h, randomUUID(), n), { status: 403, body: { error: 'unknown_session' } })
+    assert.equal(h.faces.asked + h.ids.asked, asked, 'a made-up session id: Didit not asked')
+    // Opened, never asked about by the app: at its time's end, deleted with no question to Didit.
+    const open = await h.session(passed('nia', { status: 'In Progress' }), n)
+    h.later(OPEN_FOR_MS)
+    await h.verifier.sweep()
+    assert.ok(h.faces.deleted.includes(open))
+    assert.equal(h.faces.asked + h.ids.asked, asked, 'deleted first, so never asked about')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
 test('refusals, malformed requests, and Didit not answering', async () => {
   const h = await start()
   try {
