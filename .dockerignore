@@ -4,6 +4,7 @@
 standard/
 **/node_modules
 host/data
+index/data
 verifier/data
 verifier/models
 verifier/test/faces

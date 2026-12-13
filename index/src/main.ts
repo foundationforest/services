@@ -1,0 +1,39 @@
+// The index as a service: its settings from the environment, its lists from lists/, then it reads
+// and answers until stopped. It has no secret.
+//
+//   DATA_DIR      where its file goes, in index/ inside it (./data)
+//   PORT          where it listens, a port from 1 to 65535 (8080)
+//   PUBLIC_URL    where it is reached, an https origin, shown at GET / (required)
+//   READ_SECONDS  seconds from the end of one pass to the start of the next (30)
+//
+// Every fetch goes through the guard as it is (fetch.ts), loopback never allowed.
+
+import { resolve } from 'node:path'
+import { Index, READ_SECONDS } from './index.ts'
+import { readLists } from './lists.ts'
+
+const env = process.env
+
+const url = env.PUBLIC_URL
+if (!url) throw new Error('PUBLIC_URL is not set')
+const parsed = URL.parse(url)
+if (parsed?.protocol !== 'https:' || parsed.origin !== url) throw new Error('PUBLIC_URL is an https origin, https://host, and nothing more')
+const readSeconds = Number(env.READ_SECONDS ?? READ_SECONDS)
+if (!Number.isInteger(readSeconds) || readSeconds < 1) throw new Error('READ_SECONDS is a whole number of seconds, from 1')
+const portText = env.PORT ?? '8080'
+const port = Number(portText)
+if (!/^[0-9]{1,5}$/.test(portText) || port < 1 || port > 65_535) throw new Error('PORT is a port, a whole number from 1 to 65535')
+
+const index = new Index({ dataDir: resolve(env.DATA_DIR ?? './data'), lists: readLists(), url, readSeconds })
+await index.listen(port, true)
+console.log(`index at ${url}, listening on port ${port}, reading ${index.lists.hosts.join(' ')} every ${readSeconds} s, counting ${index.lists.verifiers.length} verifier keys`)
+index.run()
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => {
+    index.close().then(
+      () => process.exit(0),
+      () => process.exit(1),
+    )
+  })
+}
