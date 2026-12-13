@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import { type Entry, entry, lockedEntry } from '@foundationforest/hosts'
 import { folderKey } from '@foundationforest/keys'
-import { valuesOf } from '@foundationforest/shapes'
+import { type Named, valuesOf } from '@foundationforest/shapes'
 import { PROOFS } from '../src/paths.ts'
 import { PINNED, answer, face, fakeHost, fieldOf, get, ownProof, pagesOf, person, profileOf, proofBody, put, roleAsking, startHost, startIndex, stopCurve } from './world.ts'
 
@@ -16,6 +16,7 @@ const OFFER = roleAsking(['text', 'place', 'date', 'choice', 'price', 'photo'])
 const [text, place, date, choice, price, photo] = (['text', 'place', 'date', 'choice', 'price', 'photo'] as const).map((type) => fieldOf(OFFER.label, type))
 const values = valuesOf(choice!, PINNED.shapes.lists) as [string, string, ...string[]]
 const lisbon = { lat: '38.72', lon: '-9.14', radiusKm: 5 }
+const eur = (amount: string) => ({ amount, currency: 'EUR' })
 const porto = { lat: '41.15', lon: '-8.61', radiusKm: 5 }
 const file = { sha256: 'ab'.repeat(32), type: 'image/jpeg', size: 1000 }
 const q = (params: Record<string, unknown>) =>
@@ -135,6 +136,8 @@ test('a market folder\'s listings are listed, say why when not, and are found by
   assert.deepEqual(ids((await get(url, q({ market: OFFER.market, side: 'offers', [`f.${price!.name}`]: { amount: '30', currency: 'EUR' } }))).body), ['one'])
   assert.deepEqual(ids((await get(url, q({ market: OFFER.market, side: 'requests', [`f.${price!.name}`]: { amount: '25', currency: 'EUR' } }))).body), ['want'])
   assert.deepEqual(ids((await get(url, q({ market: OFFER.market, side: 'requests', [`f.${price!.name}`]: { amount: '35', currency: 'EUR' } }))).body), [])
+  // A list matches when any of its answers does, each matched alone: a price is one answer a side.
+  assert.deepEqual(ids((await get(url, q({ market: OFFER.market, side: 'offers', [`f.${price!.name}`]: [eur('10'), eur('30')] }))).body), ['one'])
 
   // What a search cannot take, and why.
   for (const [params, about] of [
@@ -163,6 +166,24 @@ test('a market folder\'s listings are listed, say why when not, and are found by
     assert.equal(res.status, 400, JSON.stringify(params))
     assert.equal(res.body.error, 'bad_request')
     assert.ok(res.body.why.startsWith(`${about}: `), res.body.why)
+  }
+  // An answer that does not fit, each of a list alone, is a 400 in checkAnswer's words.
+  const spots = PINNED.shapes.directory.markets.flatMap((m) => m.roles.map((r) => ({ market: m.name, field: PINNED.fields(`${m.name}/${r.role}`)!.find((f) => f.name === 'spots') }))).find((x) => x.field)!
+  const north = { ...lisbon, lat: '91' }
+  const misfits: Array<[Record<string, unknown>, string, Named, unknown]> = [
+    [{ market: OFFER.market, [`f.${price!.name}`]: {} }, `f.${price!.name}`, price!, {}],
+    [{ market: OFFER.market, [`f.${price!.name}`]: [eur('10'), eur('ten')] }, `f.${price!.name}`, price!, eur('ten')],
+    [{ market: OFFER.market, [`f.${choice!.name}`]: [values[0], 'no such value'] }, `f.${choice!.name}`, choice!, 'no such value'],
+    [{ market: OFFER.market, [`f.${choice!.name}`]: [[values[0]]] }, `f.${choice!.name}`, choice!, [values[0]]],
+    [{ market: OFFER.market, [`f.${place!.name}`]: north }, `f.${place!.name}`, place!, north],
+    [{ market: spots.market, 'f.spots': null }, 'f.spots', spots.field!, null],
+    [{ where: north }, 'where', { name: 'where', type: 'place' }, north],
+    [{ when: { on: '2027-02-30' } }, 'when', { name: 'when', type: 'date' }, { on: '2027-02-30' }],
+  ]
+  for (const [params, key, field, wrong] of misfits) {
+    const words = PINNED.shapes.checkAnswer(field, wrong)
+    assert.notEqual(words, null, JSON.stringify(wrong))
+    assert.deepEqual(await get(url, q(params)), { status: 400, body: { error: 'bad_request', why: `${key}: ${words}` } })
   }
 
   // A delete takes a listing away within the pass; a folder that stops counting lists nothing, and says so.

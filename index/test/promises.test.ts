@@ -44,8 +44,13 @@ test('no hidden input: the same hosts, lists and clock give the same answers, wh
     per = size
     const { index, url } = await startIndex([host.url], { now })
     while (await index.pass());
-    const routes = [...[a, b, c, d].map((p) => `/v1/folders/${p.folder}`), ...[a, b, c, d].map((p) => `/v1/profiles/${p.profileId}`), '/v1/seen']
-    answers.push(await Promise.all(routes.map(async (route) => [route, await get(url, route)])))
+    // What it remembers is published whole at the routes GET / lists, which answer the same too.
+    const { remembers } = (await get(url, '/')).body as { remembers: string[] }
+    assert.ok(remembers.length)
+    const routes = [...[a, b, c, d].map((p) => `/v1/folders/${p.folder}`), ...[a, b, c, d].map((p) => `/v1/profiles/${p.profileId}`), ...remembers]
+    const got = await Promise.all(routes.map(async (route) => [route, await get(url, route)] as const))
+    for (const route of remembers) assert.equal(got.find(([r]) => r === route)![1].status, 200, route)
+    answers.push(got)
     await index.close()
   }
   t.after(() => host.server.close())

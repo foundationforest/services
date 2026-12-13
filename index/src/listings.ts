@@ -1,6 +1,6 @@
 // Listings: what the shapes say of each listing a folder holds, at the commit in SHAPES. Everything
 // about a market comes from @foundationforest/shapes (its directory, `ask`, `checkEntry`,
-// `valuesOf`, `match`); this file names no market, and only one of the shapes' own fields, contact,
+// `checkAnswer`, `match`); this file names no market, and only one of the shapes' own fields, contact,
 // which it leaves out of the words.
 //
 // A listing is listed when, in this order (else `why` is the first that does not hold):
@@ -399,12 +399,11 @@ export function listingAnswer(store: Store, row: Row, fields: Fields | null, rea
   }
 }
 
-/** Matches an answer of a listing against a query's, the offer first as `match` takes them; an answer that does not fit matches nothing. */
+/**
+ * Matches an answer of a listing against a query's, the offer first as `match` takes them. `match`
+ * throws only on a program's mistake, never on an answer, so a throw here is ours and is not caught.
+ */
 export function matches(pinned: Pinned, field: Named, side: string | null, listing: unknown, query: unknown, today: string): boolean {
-  try {
-    return side === 'requests' ? pinned.shapes.match(field, query, listing, { today }) : pinned.shapes.match(field, listing, query, { today })
-  } catch {
-    return false
-  }
+  return side === 'requests' ? pinned.shapes.match(field, query, listing, { today }) : pinned.shapes.match(field, listing, query, { today })
 }
 

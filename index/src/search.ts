@@ -26,7 +26,7 @@
 // Nothing about a search is kept.
 
 import { idBytesOf } from '@foundationforest/hosts'
-import { type Asked, valuesOf } from '@foundationforest/shapes'
+import type { Asked, Named } from '@foundationforest/shapes'
 import type { Choices } from './choices.ts'
 import { LONG, type Pinned, SIDES, type Side, WIDE, dateFilters, filter, fold, heldFields, listingAnswer, matches, placeFilters, wordsOf } from './listings.ts'
 import type { Row, Store } from './store.ts'
@@ -45,8 +45,8 @@ const BATCH = 200
 /** The types a field filter cannot take: `match` never compares them. */
 const READ_NOT_MATCHED = new Set(['text', 'photo', 'link'])
 
-/** A field filter: the field as `ask` gives it, the answer asked, and its index's values (null: none). */
-type FieldFilter = { field: Asked; value: unknown; group: string[] | null }
+/** A field filter: the field as `ask` gives it, the answers asked, any of which may match, and its index's values (null: none). */
+type FieldFilter = { field: Asked; values: unknown[]; group: string[] | null }
 
 export type Query = {
   market: string | undefined
@@ -110,20 +110,29 @@ export function parseQuery(pinned: Pinned, choices: Choices, params: URLSearchPa
   const words = all.filter((w) => [...fold(w)].length >= 3)
   const short = all.filter((w) => [...fold(w)].length < 3).map(fold)
 
+  // Each answer asked is checked alone, in the package's words, so `match` only ever meets answers that fit.
+  const wrong = (key: string, field: Named, answer: unknown): Bad | null => {
+    const why = pinned.shapes.checkAnswer(field, answer)
+    return why === null ? null : { why: `${key}: ${why}` }
+  }
   type Typed = { value: unknown; group: string[] | null }
   // One answer: a place or a date is one area or one stretch, and one keeps the lists a search walks few.
-  const typed = (name: string, read: (v: unknown) => string[] | null, catchAll: string, what: string): Typed | Bad | undefined => {
-    const text = params.get(name)
+  const typed = (key: string, field: Named, read: (v: unknown) => string[] | null, catchAll: string, what: string): Typed | Bad | undefined => {
+    const text = params.get(key)
     if (text === null) return undefined
     const v = json(text)
-    const values = v === null || Array.isArray(v.value) ? null : read(v.value)
-    if (!values) return { why: `${name}: ${what}, in JSON, one` }
-    return { value: v!.value, group: groupOf([values], catchAll) }
+    if (v === null || Array.isArray(v.value)) return { why: `${key}: ${what}, in JSON, one` }
+    const bad = wrong(key, field, v.value)
+    if (bad) return bad
+    // An answer that fits and gives the index no values drives nothing, and `match` still checks it.
+    const values = read(v.value)
+    return { value: v.value, group: values ? groupOf([values], catchAll) : null }
   }
   const place = (v: unknown) => placeFilters(v, choices.cellDegrees)
-  const where = typed('where', place, WIDE, 'a place as the shapes write one, { "lat", "lon", "radiusKm" }')
+  // where and when are checked as a place and a date, whatever a market names its own fields.
+  const where = typed('where', { name: 'where', type: 'place' }, place, WIDE, 'a place as the shapes write one, { "lat", "lon", "radiusKm" }')
   if (where && 'why' in where) return where as Bad
-  const when = typed('when', dateFilters, LONG, 'a date as the shapes write one, its days readable')
+  const when = typed('when', { name: 'when', type: 'date' }, dateFilters, LONG, 'a date as the shapes write one')
   if (when && 'why' in when) return when as Bad
 
   const fields: FieldFilter[] = []
@@ -138,22 +147,21 @@ export function parseQuery(pinned: Pinned, choices: Choices, params: URLSearchPa
     if (!field) return { why: `${key}: not a field of ${market}${side ? `'s ${side}` : ''}` }
     if (READ_NOT_MATCHED.has(field.type)) return { why: `${key}: a ${field.type} is read, not matched` }
     if (field.type === 'place' || field.type === 'date') {
-      const t = typed(key, field.type === 'place' ? place : dateFilters, field.type === 'place' ? WIDE : LONG, field.takes)
-      if (t && 'why' in t) return t as Bad
-      fields.push({ field, ...(t as Typed) })
+      const t = typed(key, field, field.type === 'place' ? place : dateFilters, field.type === 'place' ? WIDE : LONG, field.takes) as Typed | Bad
+      if ('why' in t) return t
+      fields.push({ field, values: [t.value], group: t.group })
       continue
     }
     const v = json(params.get(key)!)
     const list = v === null ? [] : once(many(v.value))
     if (v === null || !list.length || list.length > LIST) return { why: `${key}: an answer or a list of 1 to ${LIST} different answers, in JSON` }
-    const value = Array.isArray(v.value) ? list : v.value
-    let group: string[] | null = null
-    if (field.type === 'choice') {
-      const values = valuesOf(field, pinned.shapes.lists)
-      if (!list.every((x) => typeof x === 'string' && values.includes(x))) return { why: `${key}: ${field.takes}` }
-      group = list.map((x) => filter.choice(market, name, x as string))
+    for (const answer of list) {
+      const bad = wrong(key, field, answer)
+      if (bad) return bad
     }
-    fields.push({ field, value, group })
+    // One answer of a choice is one of its values, as checkAnswer says.
+    const group = field.type === 'choice' ? list.map((x) => filter.choice(market, name, x as string)) : null
+    fields.push({ field, values: list, group })
   }
   return { market, side, words, short, where: where as Typed | undefined, when: when as Typed | undefined, fields, folder, after: afterText === null ? undefined : Number(afterText) }
 }
@@ -274,8 +282,8 @@ export function search(store: Store, pinned: Pinned, choices: Choices, q: Query,
     const checks: Array<{ field: Asked; value: unknown }[]> = []
     if (q.where) checks.push(asked.filter((f) => f.type === 'place').map((field) => ({ field, value: q.where!.value })))
     if (q.when) checks.push(asked.filter((f) => f.type === 'date').map((field) => ({ field, value: q.when!.value })))
-    for (const f of q.fields) checks.push(asked.filter((a) => a.name === f.field.name).map((field) => ({ field, value: f.value })))
-    // Each check passes when any of its fields answers it.
+    for (const f of q.fields) checks.push(asked.filter((a) => a.name === f.field.name).flatMap((field) => f.values.map((value) => ({ field, value }))))
+    // Each check passes when any of its fields answers it, with any of its answers.
     for (const check of checks) {
       let passes = false
       for (const { field, value } of check) {

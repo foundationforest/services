@@ -47,6 +47,7 @@ test('a folder with a proof under a listed key counts, and the index says so at 
   assert.equal(typeof about.hosts[0].read, 'number')
   assert.deepEqual(about.verifiers, LISTED)
   assert.deepEqual(about.paths, ['profile', 'proof/verification/<verifier key>', 'listing/<id>'])
+  assert.deepEqual(about.remembers, ['/v1/seen'])
   assert.deepEqual([about.folders, about.counted, about.profileIds, about.readSeconds, about.listings], [1, 1, 1, 30, 0])
   assert.match(about.shapes, /^[0-9a-f]{40}$/)
 

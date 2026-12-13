@@ -26,6 +26,12 @@ export const ROUTES = [
   'GET /v1/listings/<folder id>/<listing id>',
 ] as const
 
+/**
+ * Where it publishes, whole, what it remembers beyond what the hosts serve: the README's promise 2
+ * points to this list, so a route that adds to what it remembers is added here.
+ */
+export const REMEMBERS = ['/v1/seen'] as const
+
 /** What GET / says it is: true of any copy, whoever runs it. */
 const ABOUT = 'A Forest index: it reads the hosts it lists, checks every entry and verification proof itself, and says which folders count, by profile id, and which listings are listed, with a search, at /v1/. Its code: https://github.com/foundationforest/services/tree/main/index'
 
@@ -84,6 +90,7 @@ function about(index: Index) {
     verifiers: index.lists.verifiers,
     ...shapesOf(index.store),
     paths: KEPT,
+    remembers: REMEMBERS,
     readSeconds: index.readSeconds,
     folders: count(index, 'SELECT count(*) AS n FROM folders'),
     counted: count(index, 'SELECT count(*) AS n FROM folders WHERE counts = 1'),

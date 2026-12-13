@@ -156,10 +156,11 @@ host its folder names that this index reads, `<host>/v1/files/<sha256>`, as host
 | `q` | Listings holding every word, at most 10 of at most 32 characters: text answers as written, choices in the shapes' words, never the contact, so no one finds every listing by a phone number. Case aside as SQLite folds it, Latin, Greek and Cyrillic among others; accents aside on Latin letters alone | Every three characters of a listing's words (SQLite's FTS5, `trigram`); a shorter word, none: it is looked for in each listing another filter finds |
 | `where` | Listings with a place, in any market, that meets this one place, `{ lat, lon, radiusKm }` | Each place under the grid cells, `cellDegrees` a side, of the box around its circle, at most 16, else under one list for wider ones |
 | `when` | Listings with a date, in any market, that shares a moment with this one date, as the shapes write a date | Each date under the weeks it holds, two days each side, at most 8, else under one list for longer ones |
-| `f.<field>` | With `market`: listings answering that field of the market, in JSON, that match it: one place or one date, else an answer or a list of 1 to 16 different ones | A choice, one list a value; a place or a date, as `where` and `when`; a number, a price or spots, none |
+| `f.<field>` | With `market`: listings answering that field of the market, in JSON, that match it: one place or one date, else an answer or a list of 1 to 16 different ones, any of which may match | A choice, one list a value; a place or a date, as `where` and `when`; a number, a price or spots, none |
 
-Whether a place, a date or a field matches is the shapes' `match`, the listing as the offer when it
-offers. Each search is one walk:
+Each answer asked is checked alone with the shapes' `checkAnswer`, each of a list on its own, `where`
+as a place and `when` as a date. Whether one matches is the shapes' `match`, the listing as the offer
+when it offers. Each search is one walk:
 
 1. Of the filters asked that have an index, it walks the one with the fewest listings, each counted
    up to 10,000; with none, every listed listing.
@@ -178,8 +179,8 @@ A search that cannot be read is a 400 with `why`: a parameter it does not take, 
 or not as it takes it (`q` at most 10 words of at most 32 characters, with no NUL; a place or a date
 one; any other field's list 1 to 16 different answers, one given twice counted once); a market the
 shapes do not hold; a field the market does not ask, one that is text, a photo or a link, which are
-read, not matched, or a field without `market`; a choice the field does not take; a place or a date
-whose cells or weeks cannot be worked out; JSON that does not parse.
+read, not matched, or a field without `market`; an answer that does not fit, in `checkAnswer`'s words;
+JSON that does not parse.
 
 ### First seen
 
@@ -248,7 +249,7 @@ the parameter and what it takes), 404 `unknown` (a route, or an id it holds noth
 
 | Request | Answer |
 |---|---|
-| `GET /` | `{ about, url, hosts: [{ host, cursor, read, failed }], verifiers: [{ key, name, confidence, until? }], shapes, shapesMove, paths, readSeconds, folders, counted, profileIds, listings }`: its lists; the shapes' commit the listings were worked out with, `null` while a move is worked out, and then `shapesMove`, `{ to, from }`, the commit it moves to and those some listings still come from; how far it read each host, how many folders it holds, how many count, how many profile ids they give, and how many listings are listed |
+| `GET /` | `{ about, url, hosts: [{ host, cursor, read, failed }], verifiers: [{ key, name, confidence, until? }], shapes, shapesMove, paths, remembers, readSeconds, folders, counted, profileIds, listings }`: its lists; the shapes' commit the listings were worked out with, `null` while a move is worked out, and then `shapesMove`, `{ to, from }`, the commit it moves to and those some listings still come from; how far it read each host, how many folders it holds, how many count, how many profile ids they give, and how many listings are listed; and `remembers`, the routes where what it remembers is published whole |
 | `GET /v1/folders/<folder id>` | `{ folder, counts, why, profileId, profile: { entry, time, label, hosts } \| null, proofs: [{ key, entry, time, name, profileId, seen, why }], ignored: [{ entry, path, why }], listings: { listed, notListed: [{ id, entry, why, says }] } }`: a folder as [Which folders count](#which-folders-count) works it out, `why` `uncounted` and the rest empty between its read and its count; `profileId` when it counts, and each proof's own; `ignored`, what it holds that does not count; how many of its listings are listed, and the first `folderListings` of the others, by id, with why |
 | `GET /v1/profiles/<profile id>` | `{ profileId, counts, folders: [{ folder, counts, why }] }`: every folder with a proof that counts and gives this profile id; it counts when one of them does |
 | `GET /v1/seen?after=<n>` | `{ seen: [{ key, profileId, first }], cursor }`: [first seen](#first-seen), as `seen` keeps it, `seenPage` a page in its order, after the cursor given (0 when none); a page with none is the end |
@@ -325,8 +326,8 @@ README's tables and three of its promises to the code.
   is read with the standard's `readEntry` and viewed with `viewFolder`, and each proof under a key
   its list names is checked with `checkVerificationProof`, here, whatever a host says.
 - **It has no hidden input.** Its answers come from what the hosts have served, the two files in
-  `lists/`, the shapes at the commit `GET /` names, what it publishes at `GET /v1/seen`, and the
-  time.
+  `lists/`, the shapes at the commit `GET /` names, what it remembers, published whole at the routes
+  `GET /` lists, and the time.
 - **It keeps only what hosts serve publicly, and never a network address.**
 - **Every folder it holds can be read here, and one that does not count says why.**
 - **No sign-up, no login, no request logged.** It logs only a host it could not read, a folder it
@@ -364,7 +365,6 @@ README's tables and three of its promises to the code.
 - A price filter keeps listings priced in another currency, and does not tell hourly from total: the
   shapes' `match` compares neither.
 - A date filter's today is this index's day in UTC, not the searcher's.
-- A filter value it can read but that does not fit its field matches nothing, with no 400.
 - A market's counts are listings, not people: one person can raise them.
 
 ## FAQ
