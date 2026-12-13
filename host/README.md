@@ -297,9 +297,10 @@ that and the room a full list of hosts takes (`leavingRoom`). A delete over a li
 - **Gifts** come from the verifier at `https://verifier.forest.foundation`: 10 credits with the first
   face signature, 100 with each new ID or strong one ([its gifts](../verifier/README.md#the-gifts)).
   `SPONSORS` lists its sponsor key, `HZkohgiHhxsZ4r1AxZMha5H2qctstya7vFjRjApeEPCV`.
-- **Packs:** none yet: it runs with no `STRIPE_SECRET_KEY`. Set up, it sells those `STRIPE_PACKS`
-  lists ([Settings](#settings)), and the directory shows each one's price as Stripe gives it, asked at
-  the start and each minute until it answers.
+- **Packs:** two, in Stripe's test mode since Dec 12, so no real money moves yet: 500 credits for
+  $5 and 2,500 for $20. `STRIPE_PACKS` lists them ([Settings](#settings)), and `STRIPE_SECRET_KEY` is
+  read from the verifier's own setting, so both sell through one Stripe account. The directory shows
+  each one's price as Stripe gives it, asked at the start and each minute until it answers.
 - **A chargeback** takes the payment back from us; the credits it added stay where they went, and we
   chase nothing.
 
