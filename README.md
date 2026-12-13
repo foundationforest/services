@@ -1,6 +1,6 @@
 # services
 
-The Forest Foundation runs one copy of each service Forest needs, so Forest works from day one. Each is open source ([Apache-2.0](LICENSE)), so anyone can run another. None of them holds your seed or a main key, so none can take your profiles or your money.
+The Open Forest Foundation runs one copy of each service Forest needs, so Forest works from day one. Each is open source ([Apache-2.0](LICENSE)), so anyone can run another. None of them holds your seed or a main key, so none can take your profiles or your money.
 
 ## What we run
 

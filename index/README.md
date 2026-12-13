@@ -2,7 +2,7 @@
 
 An index: it reads hosts, checks every entry and every verification proof itself, and says which
 profiles' folders count, by profile id, and which listings are listed, with a search over them, to
-anyone who asks. The Forest Foundation runs this one ([How we run it](#how-we-run-it)). Anyone can
+anyone who asks. The Open Forest Foundation runs this one ([How we run it](#how-we-run-it)). Anyone can
 run an index; the main way is this code, with lists of their own. It keeps what
 [What it keeps](#what-it-keeps) lists, and nothing else: no key, no request and no search.
 

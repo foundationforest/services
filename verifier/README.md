@@ -4,9 +4,9 @@ A verifier: it checks that you are one real person, by your face or a
 government ID, and signs a verifier's signature for your number at it, so your profiles can show a
 verification proof without saying who you are or which of them go together. Anyone can sign for
 people; the main way is a verifier like this one, and each reader decides which verifiers count. The
-Forest Foundation runs this one; it took the old verifier's place at what this README calls the
-switch. It is for people
-18 and older, as each person says; it checks no age. It keeps your number, the signatures it signed
+Open Forest Foundation runs this one; it took the old verifier's place at what this README calls
+the switch. It is for people 18 and older: each person says so, the ID check refuses a birth date
+under 18, and the face check refuses a face Didit estimates under 16. It keeps your number, the signatures it signed
 you and, after an ID check, scrambled copies of your name, birth date and ID numbers; Didit, its
 check provider, keeps a template of your face ([What it keeps](#what-it-keeps)). No key of yours, no
 account.
@@ -193,10 +193,10 @@ code with no status is a `403`.
 | 2 | No refusal is kept for it | Its code, without asking Didit; one kept for another number, `409 session_used` |
 | 3 | This verifier opened it as this check, or it gave a signature, so a made-up session id never reaches Didit; and Didit knows it, on this check's workflow, and, if approved, it ran each step its check needs: liveness, and for an ID check the document and the face match | `unknown_session`, `wrong_workflow` |
 | 4 | Its `vendor_data` is N's | `409 session_used` |
-| 5 | Didit's status is Approved; on the strong way, the government step passed | Declined or In Review: Didit's refusal, below. Expired or Abandoned: `expired`, so the app opens a new one. Else `not_approved`: it asks again once the person is done. On the strong way, `government_mismatch` |
+| 5 | Didit's status is Approved; on the strong way, the government step passed. For the face check, the face Didit estimates is 16 or older (`FACE_AGE`, the liveness step's `age_estimation`), or Didit gives no estimate; the estimate is kept nowhere, file or log | Declined or In Review: Didit's refusal, below. Expired or Abandoned: `expired`, so the app opens a new one. Else `not_approved`: it asks again once the person is done. On the strong way, `government_mismatch`. A younger face, `face_young`, a try like any refusal, so the app can offer the ID check |
 | 6 | The document's country is the one picked | `wrong_country` |
 | 7 | On the strong way, each government step is one `ways.json` names for it | `government_mismatch` |
-| 8 | Didit read a name, a plausible birth date and a document number | `id_unclear` |
+| 8 | Didit read a name, a plausible birth date and a document number; the birth date says 18 or older on the UTC day (`ADULT_AGE`) | `id_unclear`; `under_18`, which ends the payment, its hold cancelled at once, whichever try it was, before anything of the person is made or kept |
 | 9 | [The face model](#the-face-model) finds a face in the selfie | `face_unclear` |
 | 10 | [The same face](#the-same-face) | `different_face` |
 | 11 | One check at a time, [the scrambled copies](#counting-each-person-once) match no other number | `known_person`, `known_document`, `known_name` |
@@ -503,7 +503,8 @@ is open. Every code is in `src/codes.ts`. Errors are `{"error": "<code>"}`:
 - **`402`:** `not_paid`.
 - **`403`** ([Before it signs](#before-it-signs)): `known_person`, `known_document`, `known_name`,
   `different_face`, `known_face`, `wrong_country`, `face_mismatch`, `id_unclear`, `face_unclear`,
-  `government_mismatch`, `other`, `unknown_session`, `wrong_workflow`, `expired`, `not_approved`.
+  `government_mismatch`, `other`, `unknown_session`, `wrong_workflow`, `expired`, `not_approved`,
+  `under_18`, `face_young`.
 - **`409`:** `session_used`, `payment_used`, `check_ended`, `strong_tries_used`, `face_tries_used`,
   `face_kept`, `nothing_to_delete`, `nothing_to_undo`.
 - **Others:** `404 not_found`, `405 post_only`, `405 get_only`, `413 too_large`,
@@ -514,8 +515,7 @@ is open. Every code is in `src/codes.ts`. Errors are `{"error": "<code>"}`:
 
 What the foundation sets, at https://verifier.forest.foundation, with the old verifier's name and
 Didit application. The switch deletes what the old verifier kept and every Didit user of it, face
-templates too; this one started with a new secret and file. Stripe is in test mode, so the ID check
-charges nobody yet.
+templates too; this one started with a new secret and file.
 
 ### Settings
 
@@ -527,8 +527,8 @@ charges nobody yet.
 | `DIDIT_BASE_URL` | `https://verification.didit.me` | For a stand-in Didit | the default |
 | `FACE_MODEL` | `sface` | Or `stand-in`, with `DIDIT_BASE_URL` on loopback | `sface` |
 | `APP_ORIGINS` | none: no `returnUrl`, no frame | Where Didit and Stripe send a person back, and who frames the page, comma-separated | https://app.forest.foundation |
-| `STRIPE_SECRET_KEY` | none: not for sale | `sk_…` or a restricted `rk_…`. A secret | a test-mode key |
-| `STRIPE_PUBLISHABLE_KEY` | required with it | `pk_…`, of the same mode | a test-mode key |
+| `STRIPE_SECRET_KEY` | none: not for sale | `sk_…` or a restricted `rk_…`. A secret | the foundation's |
+| `STRIPE_PUBLISHABLE_KEY` | required with it | `pk_…`, of the same mode | the foundation's |
 | `STRIPE_ID_PRICE` | required with it | The ID check's Price, `price_…` | "Forest ID check", `price_1UXRbDILoxkbMfX4cfwRfCOI` |
 | `HOST_URL` | none: no gift | The gifts' host, `https://<host>` | https://host.forest.foundation |
 | `FACE_CREDITS`, `ID_CREDITS` | `10`, `100` | A gift's credits; 0 for none | the defaults, a cent of writes each |
@@ -547,7 +547,9 @@ write to support@forest.foundation or open a pull request on `APP_ORIGINS`'s lin
   runs only when Didit holds N's face and the session's list does not name it
   ([The same face](#the-same-face)); a government step at its catalog price, from $0.19 to South Africa's register at $2.63, which is why
   `ways.json` gives it one try. A prepaid balance, no auto-refill, caps it.
-- **"forest id",** one application, three workflows, three takes each, none asking an age:
+- **"forest id",** one application, three workflows, three takes each, none asking an age: the
+  verifier sets its own floors ([Before it signs](#before-it-signs)), the face check's from the age
+  Didit estimates on every liveness step, which its list prices with the liveness step itself:
   - face: liveness with face search; a duplicated face declined;
   - ID: document, liveness, face match; a match under 40 declined; a duplicated face takes no
     action, so twins pass; a possible duplicated user takes none, as Didit's name check sees only ID
@@ -590,56 +592,35 @@ write to support@forest.foundation or open a pull request on `APP_ORIGINS`'s lin
 
 **The face check's consent screen.** `face.consent`:
 
-> Forest, run by the Open Forest Foundation, checks your face with Didit, its provider, to make sure
-> each person is counted once. The check is free, once, and within it you can take your selfie up to
-> three times. Forest is for people 18 and older. Didit keeps your selfie and a short video while it
-> checks. If you already hold a face signature, Didit compares your selfie with the face it keeps of
-> yours, and keeps nothing of that search. An hour after your signature is signed, Forest deletes
-> the check at Didit, which still keeps a template of your face (numbers, no photo), and after an ID
-> check your name, birth date and your ID's country with it, until you delete your face or five
-> years pass, so it can tell if you come back; it keeps no second template when it already holds one
-> of yours. A check that does not pass is deleted at Didit once Forest has its answer, a day after
-> it began at the latest, and one left unfinished a day after it began. Forest keeps nothing about
-> who you are: only the signature it signed you, a one-way hash of what the check saw, so it can
-> hand it back if you lose it. It gives you a face signature, with the face model's name and the 128
-> numbers it makes from your selfie beside it, for you to keep; a profile that shows it says only
-> that you were checked.
+> Forest checks your face to count each person once. The check is free, once, with up to three
+> selfies. Didit, our provider, takes your selfie and a short video, checks that you are a live
+> person, compares your face with the faces it keeps, and estimates your age: a face that looks
+> under 16 is refused, and you can use your ID instead. An hour after you pass, Didit deletes the
+> photos and the video. It keeps a template of your face (numbers, no photo) until five years after
+> it first kept it, or until you delete it in the app, which takes 28 days. A check that does not
+> pass is deleted within a day. Our verifier makes 128 numbers from your selfie and signs them into
+> a signature that only you keep. It keeps your number and that signature, with a one-way hash of
+> what the check saw, so it can hand the signature back if you lose it, and it keeps no face. Forest
+> is run by the Open Forest Foundation, and its privacy notice has the full detail.
 
 **The ID check's consent screen.** `consent`, for either way:
 
-> The check's price is held through Stripe for the Open Forest Foundation and covers up to three
-> tries in a day, on either way, each ending 23 hours after you pay at the latest: it is taken only
-> if the check gives you a new signature, and its hold is otherwise cancelled within 24 hours of
-> paying. Stripe keeps your payment details and email; Forest keeps of the payment only a one-way
-> hash and how it was used, for 30 days, never beside your signature. Forest, run by the Open Forest
-> Foundation, checks your face and a government ID with Didit, its provider, to make sure each
-> person is counted once; on the strong way, Didit also asks your government's register, or the
-> identity app you sign in with, to confirm your name and birth date. Forest is for people 18 and
-> older. Didit keeps photos of your ID, what it reads on it, your selfie and a short video while it
-> checks. If you already hold a face signature, Didit compares your selfie with the face it keeps of
-> yours, and keeps nothing of that search. An hour after your signature is signed, Forest deletes
-> the check at Didit, which still keeps a template of your face (numbers, no photo), with your name,
-> birth date and your ID's country, until you delete your face or five years pass; it keeps no
-> second template when it already holds one of yours. A check that does not pass is deleted at Didit
-> once Forest has its answer, a day after it began at the latest, and one left unfinished a day
-> after it began, or 23 hours after you paid if that comes first. To count each person and each ID
-> once, Forest's verifier keeps beside your signature a scrambled copy of your first name, first
-> last name and birth date, and one of each of your ID's numbers with its country, and for a
-> national number its ID's type. They can't be read back: they can only tell whether a given name
-> and birth date, or a given ID number, match, and whether your ID of a given country and type
-> showed a national number. Until five years after Didit first kept your face, an ID check on
-> another seed that shows your ID's number is refused, and one that shows your name and birth date
-> is checked against your face: the same face is refused, a different face passes. If you have
-> deleted your face, such a match is refused, unless both IDs are of one country and type and show
-> different national numbers. Five years after Didit first kept your face, the copies are deleted.
-> So if you lose this seed, no new one can get an ID signature for you until then, whether or not
-> you delete your face. Your own check is refused the same way if it matches someone already
-> counted. Beside them, Forest keeps only the signatures it signed you, a one-way hash of what each
-> check saw, so it can hand them back if you lose them. It gives you an ID signature, or on the
-> strong way a strong signature, with every text field read from your ID beside it (your name, date
-> of birth, document number and the rest) and how it was confirmed, for you to keep. From the same
-> check it also gives you a face signature if you have none yet, and on the strong way an ID
-> signature if you have none yet. A profile that shows any says only that you were checked.
+> The price is held on your card through Stripe and taken only if the check gives you a new
+> signature. One payment covers up to three tries in the 22 hours after you pay, and a hold that is
+> not taken is released within 24 hours of paying. Didit, our provider, photographs your government
+> ID, reads it, and matches your face to its photo with a selfie and a short video. On the strong
+> way, your government's register, or the identity app you sign in with, also confirms your name and
+> birth date. Anyone whose ID says under 18 is refused, with nothing charged. An hour after you
+> pass, Didit deletes the photos, the video and what it read. It keeps a template of your face
+> (numbers, no photo) until five years after it first kept it, or until you delete it in the app,
+> which takes 28 days, and your name, birth date and ID's country for about a day. A check that does
+> not pass is deleted within a day. To count each person and each ID once, our verifier keeps
+> scrambled copies of your first name, first last name and birth date, and of your ID's numbers,
+> until five years after Didit first kept your face. They cannot be read back. Until then no other
+> seed can get an ID signature for you, even if you delete your face, so keep your 24 words safe.
+> You get a signature that only you keep, with what was read from your ID beside it, and a face
+> signature if you have none. Forest is run by the Open Forest Foundation, and its privacy notice
+> has the full detail.
 
 **The line the person ticks.** `agree`, one tick before any check:
 
@@ -653,11 +634,10 @@ starts at once; until its price is taken, the app cancels it with `POST /id/canc
 
 **Deleting a face.** `face.deletion`, which the app shows before `POST /delete`:
 
-> Deleting your face waits 28 days, and you can undo it until then. Then Didit erases your checks,
-> the template of your face and what it keeps with it (after an ID check, your name, birth date and
-> your ID's country). Your signatures stay, and the scrambled copies stay until five years after
-> Didit first kept your face, then are deleted. Until then a new seed still can't get an ID
-> signature for you, the same as if you had kept it.
+> Deleting your face waits 28 days, and you can undo it until then. Then Didit erases the template
+> of your face and anything else it still holds of your checks. Your signatures keep working. The
+> scrambled copies from an ID check stay until five years after Didit first kept your face, so until
+> then a new seed still cannot get an ID signature for you, the same as if you had kept your face.
 
 **Data law:** the Open Forest Foundation is the responsible party for every check, so two things sit
 outside this code: a processing agreement with Didit, and Didit's retention setting. The consent
@@ -745,6 +725,9 @@ against the code.
 - It trusts Didit's decisions and face comparisons, by workflow settings it cannot see.
 - The strong way is as strong as Didit's government step, and its name rule is simple.
 - Didit's sandbox mocks every government step, so no register or identity app has answered this code for real.
+- The face check's floor is Didit's estimate, off by a year or two at these ages: someone of 15 can pass it, and someone of 17 be sent to the ID check.
+- Someone of 16 or 17 can pass the face check and keep a face signature, and Didit their face's template; the ID check then refuses them, `under_18`.
+- A check refused `under_18` is deleted at Didit at the next sweep, as any refused one, but its Didit user, with the name and birth date it read, goes at the hourly pass, about a day later.
 - A refused session no app asks about stays at Didit, images and all, till the sweep asks Didit an hour, then six hours, after it opened, or its time ends.
 - Nothing limits how often anyone may call it: a flood can make it busy for everyone, and make Didit and Stripe answer for nothing (opening checks and payment pages, and `POST /id/cancel` with a payment never paid). A shield for that sits in front of the service, not in it.
 - A deletion Didit does not answer, or a question the sweep needs answered, leaves a session there, images and all, till a later sweep.

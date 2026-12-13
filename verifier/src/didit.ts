@@ -36,7 +36,8 @@
 //
 // Didit's API as read in November and December 2026 (docs.didit.me, through Didit's own
 // documentation search: creating, retrieving and deleting a session, the decision's
-// `decision_trace`, the liveness, face match and ID verification warnings, the ID verification
+// `decision_trace`, the liveness, face match and ID verification warnings, the liveness report's
+// `age_estimation`, which every workflow liveness report carries, the ID verification
 // report as its Data models page lists it, its methods (`verification_method`, `id_lookup`,
 // `wallet_verification`), expected details, the Face Search API, and vendor_data's uniqueness and
 // scope): version 3, `x-api-key` header, `POST /v3/session/` (with `vendor_data`; `callback`, the
@@ -178,6 +179,12 @@ export type Decision = {
   risks: string[]
   /** The first liveness step's selfie: a signed URL. Null when there is none. */
   faceImage: string | null
+  /**
+   * The age Didit estimates from the first liveness step's face (`age_estimation`), in years, which
+   * every liveness report carries; null when it gives none. Read for the face check's floor
+   * (FACE_AGE), and kept nowhere.
+   */
+  age: number | null
   /** What the first document step read. Null with no document step. */
   document: Document | null
   /** The names in the first document step's machine-readable zone, given and family. Null for a document without one. */
@@ -494,6 +501,7 @@ export function parseDecision(body: unknown): Decision {
     matches: liveness.flatMap((step) => matchesOf(step.matches)),
     risks: [...new Set(reports(trace.status_warnings).map((warning) => text(warning.risk)).filter(Boolean))],
     faceImage: text(liveness[0]?.reference_image) || null,
+    age: typeof liveness[0]?.age_estimation === 'number' && Number.isFinite(liveness[0].age_estimation) ? liveness[0].age_estimation : null,
     document: first ? fieldsOf(first) : null,
     mrz: given || family ? { given, family } : null,
   }

@@ -41,7 +41,7 @@ import { ID_FACTS, PHOTO, RECIPE, faceList, idList, saltsOf } from '../src/facts
 import { referenceHash } from '../src/gift.ts'
 import { INFO, SECRET_FILE, parseSecret, secretFrom } from '../src/secret.ts'
 import type { Hold } from '../src/stripe.ts'
-import { ASK_AFTER_MS, DELETE_AFTER_MS, DELETED_KEPT_MS, FACE_KEPT_MS, HOLD_FOR_MS, HOLDS_EVERY_MS, ID_CHECK_FOR_MS, OPEN_FOR_MS, PAYMENT_KEPT_MS, PAYS_FOR_MS, SAME_FACE, SIGNED_FOR_MS, SWEEP_EVERY_MS, USER_KEPT_MS, USERS_EVERY_MS, faceUntil, keepDays, lockPayment } from '../src/server.ts'
+import { ADULT_AGE, ASK_AFTER_MS, DELETE_AFTER_MS, DELETED_KEPT_MS, FACE_KEPT_MS, HOLD_FOR_MS, HOLDS_EVERY_MS, FACE_AGE, ID_CHECK_FOR_MS, OPEN_FOR_MS, PAYMENT_KEPT_MS, PAYS_FOR_MS, SAME_FACE, SIGNED_FOR_MS, SWEEP_EVERY_MS, USER_KEPT_MS, USERS_EVERY_MS, faceUntil, keepDays, lockPayment } from '../src/server.ts'
 import { AGREE, CANCEL_RIGHT, CONSENT, DELETION, FACE_CONSENT, readConfig, startVerifier, type Verifier } from '../src/service.ts'
 import { fromBytes32 } from '../src/number.ts'
 import { FACE_TRIES, ID_TRIES, Store } from '../src/store.ts'
@@ -297,18 +297,17 @@ test('GET /: the name; for each key, face, ID and strong, its verifier key and t
     assert.equal(ID_TRIES, 3)
     // The ID check's consent screen stays where today's app reads it; each check has its own.
     assert.notEqual(FACE_CONSENT, CONSENT)
-    // What the ID check's consent says of the scrambled copies, word for word.
-    const passage = "To count each person and each ID once, Forest's verifier keeps beside your signature a scrambled copy of your first name, first last name and birth date, and one of each of your ID's numbers with its country, and for a national number its ID's type. They can't be read back: they can only tell whether a given name and birth date, or a given ID number, match, and whether your ID of a given country and type showed a national number."
-    assert.ok(CONSENT.includes(passage))
-    // In the new standard's words: a signature, never a stamp; and it claims nothing of a changed name.
+    // The three texts, word for word as the legal chat wrote them with Carlos (Dec 13).
+    assert.equal(FACE_CONSENT, "Forest checks your face to count each person once. The check is free, once, with up to three selfies. Didit, our provider, takes your selfie and a short video, checks that you are a live person, compares your face with the faces it keeps, and estimates your age: a face that looks under 16 is refused, and you can use your ID instead. An hour after you pass, Didit deletes the photos and the video. It keeps a template of your face (numbers, no photo) until five years after it first kept it, or until you delete it in the app, which takes 28 days. A check that does not pass is deleted within a day. Our verifier makes 128 numbers from your selfie and signs them into a signature that only you keep. It keeps your number and that signature, with a one-way hash of what the check saw, so it can hand the signature back if you lose it, and it keeps no face. Forest is run by the Open Forest Foundation, and its privacy notice has the full detail.")
+    assert.equal(CONSENT, "The price is held on your card through Stripe and taken only if the check gives you a new signature. One payment covers up to three tries in the 22 hours after you pay, and a hold that is not taken is released within 24 hours of paying. Didit, our provider, photographs your government ID, reads it, and matches your face to its photo with a selfie and a short video. On the strong way, your government's register, or the identity app you sign in with, also confirms your name and birth date. Anyone whose ID says under 18 is refused, with nothing charged. An hour after you pass, Didit deletes the photos, the video and what it read. It keeps a template of your face (numbers, no photo) until five years after it first kept it, or until you delete it in the app, which takes 28 days, and your name, birth date and ID's country for about a day. A check that does not pass is deleted within a day. To count each person and each ID once, our verifier keeps scrambled copies of your first name, first last name and birth date, and of your ID's numbers, until five years after Didit first kept your face. They cannot be read back. Until then no other seed can get an ID signature for you, even if you delete your face, so keep your 24 words safe. You get a signature that only you keep, with what was read from your ID beside it, and a face signature if you have none. Forest is run by the Open Forest Foundation, and its privacy notice has the full detail.")
+    assert.equal(DELETION, "Deleting your face waits 28 days, and you can undo it until then. Then Didit erases the template of your face and anything else it still holds of your checks. Your signatures keep working. The scrambled copies from an ID check stay until five years after Didit first kept your face, so until then a new seed still cannot get an ID signature for you, the same as if you had kept your face.")
     for (const text of [CONSENT, FACE_CONSENT, DELETION]) {
+      // In the new standard's words: a signature, never a stamp; and it claims nothing of a changed name.
       assert.equal(/stamp/i.test(text), false)
       assert.equal(/name change|changed name|new name|changes? (of )?(your )?name/i.test(text), false)
-      // The seed is what a person loses, never a passkey; and no age check, though Forest is for people 18 and older.
-      assert.equal(/passkey|estimate|under 21|too young/i.test(text), false)
+      // The seed is what a person loses, never a passkey; 18 or older is said once, in the line the person ticks.
+      assert.equal(/passkey|under 21|too young|18 (and|or) older/i.test(text), false)
     }
-    for (const text of [CONSENT, FACE_CONSENT]) assert.ok(text.includes('Forest is for people 18 and older.'))
-    assert.equal(DELETION, "Deleting your face waits 28 days, and you can undo it until then. Then Didit erases your checks, the template of your face and what it keeps with it (after an ID check, your name, birth date and your ID's country). Your signatures stay, and the scrambled copies stay until five years after Didit first kept your face, then are deleted. Until then a new seed still can't get an ID signature for you, the same as if you had kept it.")
     assert.equal(AGREE, 'I am 18 or older and I agree')
     assert.equal(JSON.parse(text).recipe, RECIPE)
     assert.deepEqual(JSON.parse(text).id.facts.slice(0, 4), ['model', 'embedding', 'address', 'date_of_birth'])
@@ -3491,5 +3490,52 @@ test('the stand-in for tests: test/fake-didit.ts and the stand-in embedding, the
     await verifier.close()
     await seen.close()
     fake.kill()
+  }
+})
+
+test('the face check refuses a face Didit estimates under 16, using a try, and keeps the estimate nowhere; one with no estimate passes', async () => {
+  const h = await start()
+  try {
+    assert.equal(FACE_AGE, 16)
+    const n = await aNumber()
+    const young = await h.session(passed('kit', { age: 15.6 }), n)
+    assert.deepEqual(await faceSignature(h, young, n), { status: 403, body: { error: 'face_young' } })
+    assert.equal((await signatureBack(h, n)).body.faceTriesLeft, FACE_TRIES - 1, 'its try, so it is not retried until the estimate moves')
+    assert.deepEqual(await faceSignature(h, young, n), { status: 403, body: { error: 'face_young' } }, 'kept as refused')
+    await h.verifier.sweep()
+    assert.ok(h.faces.deleted.includes(young), 'deleted at Didit at once, as any refused one')
+    assert.ok(h.logs.every((line) => !line.includes('15.6')), 'the estimate in no log')
+    assert.equal((await faceCheck(h, passed('kit', { age: 16 }), await aNumber())).status, 200, '16 passes')
+    assert.equal((await faceCheck(h, passed('lou', { age: null }), await aNumber())).status, 200, 'no estimate: not refused')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('the ID check refuses a birth date under 18 on either way, ends the payment and keeps nothing of the person', async () => {
+  const h = await start()
+  try {
+    assert.equal(ADULT_AGE, 18)
+    const today = new Date(h.now()).toISOString().slice(0, 10)
+    const yearsAgo = (years: number, days = 0) => {
+      const d = new Date(`${Number(today.slice(0, 4)) - years}${today.slice(4)}T00:00:00Z`)
+      d.setUTCDate(d.getUTCDate() + days)
+      return d.toISOString().slice(0, 10)
+    }
+    const n = await aNumber()
+    const payment = await h.paid(n)
+    const minor = await h.idSession(passedId('ned', doc('Ned', { date_of_birth: yearsAgo(18, 1) })), n, payment)
+    assert.deepEqual(await idSignature(h, minor, n), { status: 403, body: { error: 'under_18' } }, '18 tomorrow')
+    assert.equal(h.payments.state(payment), 'cancelled', 'its hold cancelled at once, on its first try')
+    assert.deepEqual((await h.post('/id/session', h.opening(payment))).body, { error: 'payment_used' })
+    assert.deepEqual((await signatureBack(h, n)).body.id, [], 'nothing kept')
+    await h.verifier.sweep()
+    assert.ok(h.ids.deleted.includes(minor), 'deleted at Didit at the next sweep')
+    // No copy of the person was kept: the same document passes for another number on its 18th birthday.
+    const m = await aNumber()
+    const adult = await h.idSession(passedId('ned', doc('Ned', { date_of_birth: yearsAgo(18) })), m)
+    assert.equal((await idSignature(h, adult, m)).status, 200, '18 today')
+  } finally {
+    await h.verifier.close()
   }
 })

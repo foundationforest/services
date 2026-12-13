@@ -1,7 +1,7 @@
 # host
 
 A host: it keeps people's folders, the files their entries name, and the conversations and knocks
-left at it, and serves them to anyone who asks. The Forest Foundation runs this one
+left at it, and serves them to anyone who asks. The Open Forest Foundation runs this one
 ([How we run it](#how-we-run-it)). Anyone can run a host; the main way is this code, or their
 own that passes the standard's
 [host check](https://github.com/foundationforest/standards/blob/main/conversations/README.md#the-host-check),
@@ -297,10 +297,10 @@ that and the room a full list of hosts takes (`leavingRoom`). A delete over a li
 - **Gifts** come from the verifier at `https://verifier.forest.foundation`: 10 credits with the first
   face signature, 100 with each new ID or strong one ([its gifts](../verifier/README.md#the-gifts)).
   `SPONSORS` lists its sponsor key, `HZkohgiHhxsZ4r1AxZMha5H2qctstya7vFjRjApeEPCV`.
-- **Packs:** two, in Stripe's test mode since Dec 12, so no real money moves yet: 500 credits for
-  $5 and 2,500 for $20. `STRIPE_PACKS` lists them ([Settings](#settings)), and `STRIPE_SECRET_KEY` is
-  read from the verifier's own setting, so both sell through one Stripe account. The directory shows
-  each one's price as Stripe gives it, asked at the start and each minute until it answers.
+- **Packs:** two: 500 credits for $5 and 2,500 for $20. `STRIPE_PACKS` lists them
+  ([Settings](#settings)), and `STRIPE_SECRET_KEY` is read from the verifier's own setting, so both
+  sell through one Stripe account. The directory shows each one's price as Stripe gives it, asked at
+  the start and each minute until it answers.
 - **A chargeback** takes the payment back from us; the credits it added stay where they went, and we
   chase nothing.
 

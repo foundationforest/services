@@ -36,6 +36,7 @@ function decisionBody(over: Record<string, unknown> = {}) {
         method: 'PASSIVE',
         score: 0.98,
         reference_image: 'https://example.com/face.jpg',
+        age_estimation: 24.3,
         matches: [],
         warnings: [],
       },
@@ -125,10 +126,16 @@ test('a decision is read from GET /v3/session/{id}/decision/ and cut down', asyn
     matches: [],
     risks: [],
     faceImage: 'https://example.com/face.jpg',
+    age: 24.3,
     document: null,
     mrz: null,
   })
   assert.equal(judge(decision, WORKFLOW), null, 'an uppercase APPROVED counts')
+  // The estimate is a number, or none.
+  for (const age_estimation of [null, '24.3', Number.NaN, undefined]) {
+    const step = { ...decisionBody().liveness_checks[0], age_estimation }
+    assert.equal(parseDecision(decisionBody({ liveness_checks: [step] })).age, null, String(age_estimation))
+  }
 })
 
 test("an ID check's decision: every text field read on the document, by Didit's names, and the face match; nothing else", () => {
@@ -238,6 +245,7 @@ test("an ID check's decision: every text field read on the document, by Didit's 
     // Approved: no warning set its status, whatever the steps' own warnings say.
     risks: [],
     faceImage: 'https://example.com/selfie.jpg',
+    age: null,
     // The first document step's text, as Didit read it; a field with no text (null, empty, a number, a list) is absent.
     document: {
       address: 'Calle Mayor 1, 28001 Madrid',
@@ -485,7 +493,7 @@ test('a session Didit does not know is no decision; anything else unexpected thr
   })
 })
 
-test('no age check: an age Didit estimates or reads is no reason of the verifier\'s, and an approved ID of a 17-year-old passes like any other', () => {
+test('Didit\'s own age warnings are no reason of the verifier\'s: an approved ID of a 17-year-old passes Didit\'s judging, and the verifier\'s own floors refuse it later (server.ts)', () => {
   assert.equal(CODES.includes('too_young' as never), false, 'no code for it')
   const all = REASONS.flatMap(([, risks]) => [...risks]) as string[]
   for (const risk of ['AGE_BELOW_MINIMUM', 'MINIMUM_AGE_NOT_MET', 'AGE_NOT_DETECTED']) {

@@ -41,6 +41,7 @@ export const passed = (person: string, over: Partial<Decision> = {}): Decision =
   matches: [],
   risks: [],
   faceImage: selfie(person),
+  age: null,
   document: null,
   mrz: null,
   ...over,
