@@ -1,8 +1,9 @@
 // A small world for the place file's tests, kept here, in GeoNames' own formats, served on loopback
 // as GeoNames serves them: its four files, cities500 zipped. Towns and city sections on every
 // continent, other names in several languages and scripts, namesakes of one band, a place no longer
-// there, places across 180 degrees, nine villages at one point, and a capital whose state bears its
-// own name. Nothing here reaches GeoNames.
+// there, places across 180 degrees, nine villages at one point, a capital whose state bears its own
+// name, and sections with their city across 180 degrees and near a pole. Nothing here reaches
+// GeoNames.
 
 import { mkdtempSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
@@ -57,6 +58,12 @@ export const CITIES = tsv([
   city(23, 'Levuka', -17.68, 178.83, 'PPL', 'FJ', '', '', 1100),
   // Nine villages at one point, of one size.
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => city(30 + n, `Pinar ${n}`, -29.9, 28.4, 'PPL', 'LS', '', '', 600)),
+  // A section and its city 11.12 km apart across 180 degrees, and two 19.69 km apart at 80
+  // degrees north, where a degree of longitude is 19.3 km: each city is within 30 km of its section.
+  city(40, 'Puerto Este', 0, 179.95, 'PPLX', 'KI', '', '', 900),
+  city(41, 'Ciudad Oeste', 0, -179.95, 'PPL', 'KI', '', '', 20000),
+  city(42, 'Barrio Norte', 80, 10.99, 'PPLX', 'SJ', '', '', 800),
+  city(43, 'Villa Polar', 80, 12.01, 'PPL', 'SJ', '', '', 2000),
 ])
 export const ADMIN1 = tsv([
   ['MX.19', 'Nuevo León', 'Nuevo Leon', 3522542],
@@ -100,6 +107,8 @@ export const COUNTRIES = '# GeoNames country info\n#ISO\tISO3\tISO-Numeric\tfips
   ['TH', 'THA', 764, 'TH', 'Thailand'],
   ['GR', 'GRC', 300, 'GR', 'Greece'],
   ['AT', 'AUT', 40, 'AU', 'Austria'],
+  ['KI', 'KIR', 296, 'KR', 'Kiribati'],
+  ['SJ', 'SJM', 744, 'SV', 'Svalbard and Jan Mayen'],
 ])
 
 /**

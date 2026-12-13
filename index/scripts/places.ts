@@ -75,25 +75,36 @@ type Town = { name: string; lat: number; lon: number; section: boolean; cc: stri
 /**
  * Each city section's city: the place with the most people within NEAR_KM of it, in its country,
  * that is not a section itself, as GeoNames gives a section no city. Found through a grid of
- * one-degree squares, each section looking in its own and the eight round it.
+ * one-degree squares, each section looking in every square NEAR_KM can reach from it: the columns
+ * wrap at 180 degrees, and widen toward the poles, where a degree of longitude shrinks; with a pole
+ * within reach, every column.
  */
 export function citiesOf(towns: Town[]): Map<Town, string> {
-  const square = (lat: number, lon: number) => `${Math.floor(lat)},${Math.floor(lon)}`
+  // A column from -180 to 179: a longitude of 180 is in the same one as -180.
+  const column = (lon: number) => ((((Math.floor(lon) + 180) % 360) + 360) % 360) - 180
+  const square = (row: number, col: number) => `${row},${col}`
   const grid = new Map<string, Town[]>()
   for (const t of towns) {
     if (t.section) continue
-    const key = square(t.lat, t.lon)
+    const key = square(Math.floor(t.lat), column(t.lon))
     const list = grid.get(key)
     if (list) list.push(t)
     else grid.set(key, [t])
   }
+  // NEAR_KM as an angle at the centre of the earth, in radians and in degrees: that far north and
+  // south, and at latitude `lat` at most asin(sin(reach) / cos(lat)) east and west.
+  const reach = NEAR_KM / 6371.0088
+  const degrees = (reach * 180) / Math.PI
   const cities = new Map<Town, string>()
   for (const s of towns) {
     if (!s.section) continue
+    const pole = Math.abs(s.lat) + degrees >= 90
+    const wide = pole ? 180 : (Math.asin(Math.sin(reach) / Math.cos((s.lat * Math.PI) / 180)) * 180) / Math.PI
+    const from = pole ? -180 : Math.floor(s.lon - wide), to = pole ? 179 : Math.floor(s.lon + wide)
     let best: Town | undefined
-    for (let i = -1; i <= 1; i++)
-      for (let j = -1; j <= 1; j++)
-        for (const t of grid.get(square(s.lat + i, s.lon + j)) ?? [])
+    for (let row = Math.floor(s.lat - degrees); row <= Math.floor(s.lat + degrees); row++)
+      for (let col = from; col <= to; col++)
+        for (const t of grid.get(square(row, column(col))) ?? [])
           if (t.cc === s.cc && kmBetween(s, t) <= NEAR_KM && (!best || t.people > best.people || (t.people === best.people && t.name < best.name))) best = t
     if (best) cities.set(s, best.name)
   }

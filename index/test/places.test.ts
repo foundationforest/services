@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 
-import { unzip } from '../scripts/places.ts'
+import { citiesOf, unzip } from '../scripts/places.ts'
 import { alone, BANDS, captionOf, closest, type Counts, openPlaces, type Place, type Places } from '../src/places.ts'
 import { buildFixture, serveSources, type Sources, tmp, zip } from './geonames.ts'
 
@@ -43,8 +43,8 @@ after(async () => {
 })
 
 test('it keeps every town and city section but those no longer there, each once', () => {
-  assert.deepEqual(counts, { towns: 36, countries: 13, names: 25, gone: 1 })
-  assert.equal(kept.length, 36)
+  assert.deepEqual(counts, { towns: 40, countries: 15, names: 25, gone: 1 })
+  assert.equal(kept.length, 40)
   assert.equal(kept.filter((r) => r.name === 'Ciudad Perdida').length, 0, 'an abandoned place is left out')
 })
 
@@ -75,6 +75,29 @@ test('what follows a name to stand alone: a section its city, a town its state, 
   assert.deepEqual(within('Barrio Solo', 'Fiji'), ['Northern', 'Fiji'], 'a section with no place within 30 km has its state')
   assert.deepEqual(within('Monterrey', 'Nuevo León'), ['Nuevo León', 'Mexico'])
   assert.deepEqual(within('Levuka', 'Fiji'), ['Fiji'], 'a town with no state has its country')
+})
+
+test('a section across 180 degrees from its city has it: the grid wraps there, and nearest finds across it too', () => {
+  assert.deepEqual(one('Puerto Este', 'Kiribati').within.split('\n'), ['Ciudad Oeste', 'Kiribati'], '11.12 km away, across 180 degrees')
+  assert.equal(first('puerto este').caption, 'Puerto Este, Ciudad Oeste')
+  assert.deepEqual(places.nearest({ lat: 0, lon: 179.95 }).slice(0, 2).map((p) => p.name), ['Puerto Este', 'Ciudad Oeste'])
+  assert.equal(places.caption({ lat: 0, lon: 179.95, radiusKm: 10 }), 'Ciudad Oeste, Kiribati', 'the section is too small for 10 km; its city, across 180 degrees, is not')
+})
+
+test('a section near a pole looks as far east and west as 30 km reaches there, and nearest finds there too', () => {
+  assert.deepEqual(one('Barrio Norte', 'Svalbard').within.split('\n'), ['Villa Polar', 'Svalbard and Jan Mayen'], '19.69 km away, more than a degree of longitude east')
+  assert.deepEqual(places.nearest({ lat: 80, lon: 10.99 }).slice(0, 2).map((p) => p.name), ['Barrio Norte', 'Villa Polar'])
+})
+
+test("a section's city at the grid's edges: at 180 degrees itself, over a pole, never past 30 km or in another country", () => {
+  const town = (name: string, lat: number, lon: number, section = false, cc = 'KI') => ({ name, lat, lon, section, cc, people: section ? 900 : 20_000 })
+  const cityOf = (s: ReturnType<typeof town>, t: ReturnType<typeof town>) => citiesOf([s, t]).get(s) ?? null
+  assert.equal(cityOf(town('Este', 0, 179.95, true), town('Oeste', 0, -179.95)), 'Oeste', '11.12 km, across 180 degrees')
+  assert.equal(cityOf(town('Este', 10, 180, true), town('Oeste', 10, -179.9)), 'Oeste', '10.95 km, from 180 degrees itself')
+  assert.equal(cityOf(town('Norte', 80, 10.99, true), town('Polar', 80, 12.01)), 'Polar', '19.69 km, more than a degree east at 80 degrees')
+  assert.equal(cityOf(town('Norte', 89.9, 0, true), town('Polar', 89.9, 180)), 'Polar', '22.24 km, over the pole')
+  assert.equal(cityOf(town('Norte', 80, 10.99, true), town('Polar', 80, 12.6)), null, '31.09 km: past 30')
+  assert.equal(cityOf(town('Este', 0, 179.95, true), town('Oeste', 0, -179.95, false, 'FJ')), null, 'in another country')
 })
 
 test('a place is sized by its band, from how many live there', () => {
