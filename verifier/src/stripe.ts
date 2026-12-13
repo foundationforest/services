@@ -65,6 +65,12 @@ export type Checkout = { payment: string; url: string } | { payment: string; cli
 /** A Price, as Stripe gives it: its amount, in the currency's smallest unit (500 for $5), and its currency, lower case (`usd`). */
 export type Price = { amount: number; currency: string }
 
+/** A payment's hold, as `held` found it: when its PaymentIntent was made (ms), which one, and whether it is taken. */
+export type Hold = { at: number; intent: string; taken: boolean }
+
+/** The payment methods the page offers: each holds the money and is taken later without failing for being held, card (with Apple Pay and Google Pay) and Link. */
+export const PAYMENT_METHODS = ['card', 'link'] as const
+
 export interface Payments {
   /** Whether its key is a test key, `sk_test_…` or `rk_test_…`: its payments take only Stripe's test cards, and charge nobody. */
   readonly test: boolean
@@ -79,13 +85,16 @@ export interface Payments {
    */
   checkout(returnUrl: string | undefined): Promise<Checkout>
   /**
-   * When this payment's money was held, in milliseconds: when its PaymentIntent was made, if the
-   * verifier made it and it holds the money or took it in full; null for anything else, or one Stripe
-   * does not have. Throws if Stripe can't answer.
+   * The payment's hold, if the verifier made it and it holds the money or took it in full: when its
+   * PaymentIntent was made, in milliseconds, which one, and whether it is taken; null for anything
+   * else, a hold cancelled among them, or one Stripe does not have. Throws if Stripe can't answer.
    */
-  held(payment: string): Promise<number | null>
-  /** Takes the held money: true once it is taken, now or before; false when the hold was cancelled. Throws if Stripe can't answer. */
-  capture(payment: string): Promise<boolean>
+  held(payment: string): Promise<Hold | null>
+  /**
+   * Takes the held money, by what `held` found, asking Stripe nothing more first: true once it is
+   * taken, now or before; false when the hold was cancelled meanwhile. Throws if Stripe can't answer.
+   */
+  capture(hold: Hold): Promise<boolean>
   /**
    * Cancels the hold: `cancelled` once it is, now or before; `taken` when its price was taken, as for
    * a signature, and then it stays taken; `none` when nothing is held, as for a payment not yet paid or one
@@ -191,6 +200,10 @@ export class StripeClient implements Payments {
         'metadata[check]': MARK,
         'payment_intent_data[capture_method]': 'manual',
         'payment_intent_data[metadata][check]': MARK,
+        // Named here, whatever the dashboard switches on (`allowed_payment_method_types`, as this API
+        // version takes no `payment_method_types`): each holds the money and is taken later, with no
+        // other page. Card covers Apple Pay and Google Pay.
+        ...Object.fromEntries(PAYMENT_METHODS.map((method, i) => [`allowed_payment_method_types[${i}]`, method])),
       }).toString(),
     })
     if (!res.ok) throw refused(res.status, await errorOf(res), 'a new payment')
@@ -203,20 +216,18 @@ export class StripeClient implements Payments {
   }
 
   /** A held payment, or one taken in full, as one made before the ID check held its money was. */
-  async held(payment: string): Promise<number | null> {
+  async held(payment: string): Promise<Hold | null> {
     const found = await this.#session(payment)
     if (!found) return null
     const { session, intent } = found
     if (session.status !== 'complete' || !intent) return null
-    return intent.status === 'requires_capture' || session.payment_status === 'paid' ? intent.created : null
+    if (intent.status === 'requires_capture') return { at: intent.created, intent: intent.id, taken: false }
+    return session.payment_status === 'paid' ? { at: intent.created, intent: intent.id, taken: true } : null
   }
 
-  async capture(payment: string): Promise<boolean> {
-    const intent = (await this.#session(payment))?.intent
-    if (!intent || intent.status === 'canceled') return false
-    if (intent.status === 'succeeded') return true
-    if (intent.status !== 'requires_capture') return false
-    return (await this.#settle(intent.id, 'capture')) !== 'canceled'
+  async capture(hold: Hold): Promise<boolean> {
+    if (hold.taken) return true
+    return (await this.#settle(hold.intent, 'capture')) !== 'canceled'
   }
 
   async cancel(payment: string): Promise<'cancelled' | 'taken' | 'none'> {

@@ -74,6 +74,9 @@ export type Config = {
 /** The name this verifier has unless told otherwise: every person's number at it hangs off it. */
 export const VERIFIER_NAME = 'verifier.forest.foundation'
 
+/** How long closing waits for checks between keeping their signature and taking their hold: past Stripe's 20 s for one answer. */
+export const CLOSE_WAIT_MS = 25_000
+
 /** Whether a URL is on this machine: the only place a stand-in Didit may be. */
 function onThisMachine(url: string): boolean {
   try {
@@ -264,29 +267,28 @@ export async function startVerifier(
   }
   void askPrice()
 
-  const server = createServer(
-    handler({
-      verifierName: config.verifierName,
-      checks: {
-        face: { check: faceCheck, workflowId: config.diditFaceWorkflowId },
-        id: { check: idCheck, workflowId: config.diditIdWorkflowId },
-        strong: { check: strongCheck, workflowId: config.diditStrongWorkflowId },
-      },
-      store,
-      embedder,
-      verifierKeys,
-      hashKeys,
-      paymentKey,
-      ways: WAYS,
-      about: () => about,
-      price: () => price,
-      gift,
-      appOrigins: config.appOrigins,
-      payments,
-      log: overrides.log,
-      now: overrides.now,
-    }),
-  )
+  const handle = handler({
+    verifierName: config.verifierName,
+    checks: {
+      face: { check: faceCheck, workflowId: config.diditFaceWorkflowId },
+      id: { check: idCheck, workflowId: config.diditIdWorkflowId },
+      strong: { check: strongCheck, workflowId: config.diditStrongWorkflowId },
+    },
+    store,
+    embedder,
+    verifierKeys,
+    hashKeys,
+    paymentKey,
+    ways: WAYS,
+    about: () => about,
+    price: () => price,
+    gift,
+    appOrigins: config.appOrigins,
+    payments,
+    log: overrides.log,
+    now: overrides.now,
+  })
+  const server = createServer(handle)
   // One sweep at a time: a slow Didit never has two deleting the same sessions. The hourly pass over
   // Didit's users runs at the first sweep and an hour after each list Didit answered, and the holds'
   // search the same, after each one Stripe answered.
@@ -323,10 +325,12 @@ export async function startVerifier(
     async close() {
       clearInterval(sweeper)
       await sweeping
-      await new Promise<void>((resolve) => {
-        server.close(() => resolve())
-        server.closeAllConnections()
-      })
+      // No new request; a check between keeping its signature and taking its hold finishes first, for
+      // up to CLOSE_WAIT_MS, so a deploy leaves no kept signature untaken.
+      const closed = new Promise<void>((resolve) => server.close(() => resolve()))
+      await Promise.race([handle.idle(), new Promise((resolve) => setTimeout(resolve, CLOSE_WAIT_MS).unref())])
+      server.closeAllConnections()
+      await closed
       store.close()
     },
   }
