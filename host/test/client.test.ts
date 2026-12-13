@@ -50,7 +50,7 @@ async function service(origin: string) {
   const directory = {
     'issuer-request-uri': `${origin}/credits/buy`,
     'token-keys': [{ 'token-type': 2, 'token-key': b64u.encode(key), 'not-before': T / 1000 - 60 }],
-    'forest-credit': { unit: 'writes at this host', piece: '0.05', packs: [{ credits: 500, price: { amount: 500, currency: 'usd' } }, { credits: 2500, price: null }] },
+    'forest-credit': { unit: 'writes at this host', piece: '0.05', rates: { entry: '0.0036', item: '0.0036', file: '0.00037' }, packs: [{ credits: 500, price: { amount: 500, currency: 'usd' } }, { credits: 2500, price: null }] },
   }
   // What a host does with a paid buy: sign every request in it, blind, and answer.
   const answered = async (bytes: Uint8Array) => (await new genericBatched.Issuer(issuer).issue(genericBatched.BatchedTokenRequest.deserialize(bytes))).serialize()
@@ -62,7 +62,7 @@ const other = await service('https://host-b.example')
 test('a host is what its Privacy Pass directory says, and its forest-credit entry', () => {
   const s = stand.info
   assert.deepEqual(s.key, stand.key)
-  assert.deepEqual([s.unit, s.piece, s.packs], ['writes at this host', 50_000, stand.directory['forest-credit'].packs])
+  assert.deepEqual([s.unit, s.piece, s.rates, s.packs], ['writes at this host', 50_000, { entry: 3600, item: 3600, file: 370 }, stand.directory['forest-credit'].packs])
   const d = stand.directory
   const later = { 'token-type': 2, 'token-key': b64u.encode(other.key), 'not-before': T / 1000 + 3600 }
   assert.deepEqual(serviceOf(stand.origin, { ...d, 'token-keys': [...d['token-keys'], later] }, T).key, stand.key, 'a key counts from its not-before')
@@ -73,6 +73,9 @@ test('a host is what its Privacy Pass directory says, and its forest-credit entr
     ['no unit', { ...d, 'forest-credit': { ...credit, unit: '' } }],
     ['a piece worth 0', { ...d, 'forest-credit': { ...credit, piece: '0' } }],
     ['a piece as a number', { ...d, 'forest-credit': { ...credit, piece: 0.05 } }],
+    ['no rates', { ...d, 'forest-credit': { ...credit, rates: undefined } }],
+    ['no file rate', { ...d, 'forest-credit': { ...credit, rates: { entry: '0.0036', item: '0.0036' } } }],
+    ['a rate as a number', { ...d, 'forest-credit': { ...credit, rates: { ...credit.rates, entry: 0.0036 } } }],
     ['no packs', { ...d, 'forest-credit': { ...credit, packs: undefined } }],
     ['a pack of no credits', { ...d, 'forest-credit': { ...credit, packs: [{ credits: 0, price: null }] } }],
     ['a pack priced in nothing', { ...d, 'forest-credit': { ...credit, packs: [{ credits: 5, price: { amount: 5 } }] } }],

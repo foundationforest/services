@@ -119,7 +119,9 @@ sequenceDiagram
     A->>V: POST /id/signature, the session, N, the payment and a gift
     V->>D: the decision, with its faces like the selfie, and the selfie
     Note over V: its rules, then the scrambled copies, one check at a time
-    V->>S: take the price for a new signature, else cancel the hold
+    V->>S: for a new signature, is the hold still there?
+    Note over V: the signature kept
+    V->>S: take that hold for a new signature, else cancel it
     V-->>A: the signatures, and a ticket
     A->>H: the ticket, for credits
     Note over V,D: an hour later, the sweep deletes the session at Didit
@@ -189,7 +191,7 @@ code with no status is a `403`.
 |---|---|---|
 | 1 | The session gave no signature to another number, nor gave N one over an hour ago; an ID session's payment opened it and is not used up | `409 session_used`; `402 not_paid`, `409 payment_used` |
 | 2 | No refusal is kept for it | Its code, without asking Didit; one kept for another number, `409 session_used` |
-| 3 | Didit knows it, on this check's workflow, and, if approved, it ran each step its check needs: liveness, and for an ID check the document and the face match | `unknown_session`, `wrong_workflow` |
+| 3 | This verifier opened it as this check, or it gave a signature, so a made-up session id never reaches Didit; and Didit knows it, on this check's workflow, and, if approved, it ran each step its check needs: liveness, and for an ID check the document and the face match | `unknown_session`, `wrong_workflow` |
 | 4 | Its `vendor_data` is N's | `409 session_used` |
 | 5 | Didit's status is Approved; on the strong way, the government step passed | Declined or In Review: Didit's refusal, below. Expired or Abandoned: `expired`, so the app opens a new one. Else `not_approved`: it asks again once the person is done. On the strong way, `government_mismatch` |
 | 6 | The document's country is the one picked | `wrong_country` |
@@ -198,7 +200,7 @@ code with no status is a `403`.
 | 9 | [The face model](#the-face-model) finds a face in the selfie | `face_unclear` |
 | 10 | [The same face](#the-same-face) | `different_face` |
 | 11 | One check at a time, [the scrambled copies](#counting-each-person-once) match no other number | `known_person`, `known_document`, `known_name` |
-| 12 | A new signature takes its hold | `409 payment_used`: it was cancelled |
+| 12 | A new signature: its hold is still there, holding the money or taken in full before. Then the signature is kept, and only then the hold taken | `409 payment_used`: it was cancelled, and nothing is kept |
 
 **Didit's refusal** is the first of these that a warning on Didit's decision says; `src/didit.ts`
 sorts Didit's warnings into them:
@@ -366,8 +368,14 @@ It asks Stripe the price at start and every sweep, so the face check never waits
   whether the payment is the verifier's (`metadata.check: id`), holds the money, and since when: if
   not, or held 22 hours ago or more, `402 not_paid`. Each session takes a try; one Didit does not
   open gives it back.
-- **A new signature takes the hold** and uses the payment up; a session asked again within its hour
-  uses nothing.
+- **The price is taken only after the signature is kept, so it is never taken for nothing.** A new
+  signature asks Stripe once whether the hold is still there: its PaymentIntent holds the money, or
+  took it in full before. Then it is kept, which uses the payment up, and the hold is taken, asked
+  once, by the PaymentIntent that look found. A session asked again within its hour uses nothing.
+- **A hold found cancelled** before the keep is `409 payment_used`, nothing kept, the payment used
+  up. One cancelled between the look and the taking leaves the signature kept and given, and that
+  check free. A taking Stripe does not answer is logged, and the hourly search cancels the hold
+  unless Stripe took it after all.
 - **The hold is cancelled,** and the payment used up, by a refusal that ends it, a signature that is
   not new, `POST /id/cancel`, or the hourly search: every hour Stripe is asked for the verifier's
   holds made 46 hours ago or more (`status:'requires_capture' AND metadata['check']:'id' AND
@@ -412,7 +420,7 @@ Every minute; what Didit or Stripe does not answer is tried at the next.
 
 | When | At Didit |
 |---|---|
-| A session refused | Deleted at once, face and all, whether an app asked or not |
+| A session refused | Deleted at once, face and all, once an app asks its signature or the sweep asks Didit what it came to: an hour after it opened, then six. One refused after the six-hour ask goes when its time ends. How many times each was asked is kept in memory, so after a restart each open session is asked once more |
 | A day after a session opened, unfinished | Deleted, face and all |
 | An hour after a session's first signing | Deleted, keeping one face template (`retain_face_embeddings`, `face_retention_days` the days left till that face's day, rounded up, one at least) if Didit held no face of N's when it was signed, a first or one ended before, and none ended within the hour: numbers, no image, for face searches alone. Its id (`biometric_template_uuid`) and the day Didit says it purges it (`biometric_template_expires_at`) go in `faces`. When Didit keeps none, or the session is gone already, N holds no face, as after a deletion |
 | The hourly pass: at the first sweep, then at the first an hour after the last list Didit answered | Each Didit user whose newest session opened 25 hours ago or more (`GET /v3/users/`, `last_session_at`), read again just before it goes (`GET /v3/users/{vendor_data}/`), deleted, with every session of it (`POST /v3/users/delete/`). It waits while that read says a newer session, or while N has a session that gave a signature and is not yet deleted, as the file says then. While Didit holds N's face, the templates on the user are listed (`GET /v3/biometric-templates/`), every one but N's purged, and only then the user deleted, N's kept under no user for the days left, rounded up, and the day Didit says it purges it put in `faces`. A purge Didit does not answer leaves the user till the next hour; a template Didit keeps beside N's unasked goes in `strays`, purged at the next sweep. Else Didit's default purges the user's templates with it |
@@ -430,7 +438,8 @@ them newest first.
 
 **Logged:** its port, that it made its secret, an error's kind, what Didit said it did with a face it
 was to keep and kept no template of (its `face_retention_outcome`, or `gone` for a session it no
-longer had), and why Stripe or Didit failed (a `502`, a cancel, the hourly search, the price, a
+longer had), a hold found cancelled when its kept signature took it, and why Stripe or Didit failed
+(a `502`, a cancel, a taking after the keep, the hourly search, the price, a
 sweep's steps, the hourly pass's list, and how many users it could not delete and how many templates
 in `strays` it could not purge, never which): the error's kind, its HTTP status and codes (Stripe's `type`, `code`,
 `param`; Didit's `code`), each code only when shaped as one (lower case, digits, `_`, `.`, brackets,
@@ -549,9 +558,10 @@ write to support@forest.foundation or open a pull request on `APP_ORIGINS`'s lin
   the price after Stripe's fee. More would help fake documents.
 - **By the Pay button.** Stripe's page says "You are charged only if the check passes.", its
   `custom_text[submit][message]`.
-- **Methods:** what the key's settings allow among those that can hold money. On the page: Stripe's
-  `card`, Apple Pay, Google Pay and Link, with app.forest.foundation and verifier.forest.foundation
-  registered by hand as payment method domains.
+- **Methods:** `card`, with Apple Pay and Google Pay, and Link, named in the code
+  (`PAYMENT_METHODS`, sent as `allowed_payment_method_types`) whatever the key's settings switch on:
+  each holds the money and is taken later, with no other page. app.forest.foundation and
+  verifier.forest.foundation are registered by hand as payment method domains.
 - **A hold** left alone lasts about 7 days at Stripe.
 - **API version:** `Stripe-Version: 2026-10-28.endive` on every request.
 - **Stripe sees,** beside what [What it keeps](#what-it-keeps) lists, the page the person returns
@@ -724,9 +734,14 @@ against the code.
 - It trusts Didit's decisions and face comparisons, by workflow settings it cannot see.
 - The strong way is as strong as Didit's government step, and its name rule is simple.
 - Didit's sandbox mocks every government step, so no register or identity app has answered this code for real.
+- A refused session no app asks about stays at Didit, images and all, till the sweep asks Didit an hour, then six hours, after it opened, or its time ends.
+- Nothing limits how often anyone may call it: a flood can make it busy for everyone, and make Didit and Stripe answer for nothing (opening checks and payment pages, and `POST /id/cancel` with a payment never paid). A shield for that sits in front of the service, not in it.
 - A deletion Didit does not answer, or a question the sweep needs answered, leaves a session there, images and all, till a later sweep.
 - A check opened or signed in the instant between the hourly pass's last read of a Didit user and its delete goes with that user: one opened is taken again, and one signed keeps no face.
 - A number whose face Didit keeps opens no face check, `face_kept`, so one whose first check was an ID check gets no face gift while its face is kept.
+- A taking Stripe does not answer, after the signature is kept, leaves the hold to the hourly search, which cancels it: that check is free, unless Stripe took it after all.
+- A payment method that refuses the taking after the hold gives a free check, at most once for each document and way a person has.
+- A deploy stops the verifier: it waits up to 25 seconds (`CLOSE_WAIT_MS`) for a check between keeping its signature and taking its hold, as long as Railway's draining time allows; one cut off is free.
 - A signature describes the document on the day of the check; a renewed one takes a new, paid ID check.
 - A new seed is a new number, with its own free face check.
 - The answer that signs an ID or strong signature says who the person is: keep it as a key is kept.

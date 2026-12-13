@@ -12,7 +12,7 @@ import type { Check, Decision, Document, Expected, FaceCheck, FaceMatch, Governm
 import { EMBEDDING_BYTES, FaceError, type Embedder } from '../src/face.ts'
 import { fromBytes32 } from '../src/number.ts'
 import { paymentHash, sessionHash } from '../src/store.ts'
-import type { Payments, Price } from '../src/stripe.ts'
+import type { Hold, Payments, Price } from '../src/stripe.ts'
 
 export const FACE_WORKFLOW = '7f9f3c52-1b1e-4c4b-9d0f-2a6e4b1c0d11'
 export const ID_WORKFLOW = '0b6e2f1a-3c4d-4e5f-8a9b-1c2d3e4f5a6b'
@@ -475,12 +475,17 @@ export class FakePayments implements Payments {
     this.asked++
     if (this.down) throw this.fail
     const hold = this.#holds.get(payment)
-    return hold && hold.state !== 'cancelled' ? hold.at : null
+    return hold && hold.state !== 'cancelled' ? { at: hold.at, intent: payment, taken: hold.state === 'taken' } : null
   }
 
-  async capture(payment: string) {
+  /** How many times Stripe was asked to take a hold. */
+  captured = 0
+
+  async capture(found: Hold) {
+    this.captured++
     if (this.down) throw this.fail
-    const hold = this.#holds.get(payment)
+    if (found.taken) return true
+    const hold = this.#holds.get(found.intent)
     if (!hold || hold.state === 'cancelled') return false
     hold.state = 'taken'
     return true

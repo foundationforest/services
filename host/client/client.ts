@@ -74,10 +74,20 @@ export type Service = {
   key: Uint8Array
   /** What one credit buys, in the host's own words. */
   unit: string
-  /** What a piece is worth, in millionths of a credit. */
+  /** What a piece is worth, in millionths of a credit. A knock costs one piece. */
   piece: number
+  /** What each write costs, in millionths of a credit per 1,000 bytes: an entry's, an item's and a file's (`priceOf`). */
+  rates: Rates
   /** The packs a payment buys: none when it sells none. */
   packs: Pack[]
+}
+
+/** Millionths of a credit per 1,000 bytes, for each kind of write a host charges by its size. */
+export type Rates = { entry: number; item: number; file: number }
+
+/** What `bytes` cost at `perKB` millionths of a credit per 1,000 bytes: rounded up to a millionth, no minimum. */
+export function priceOf(bytes: number, perKB: number): number {
+  return Math.floor((bytes * perKB + 999) / 1000)
 }
 
 /** A piece, as the app keeps it: the host's origin, and the piece's bytes in base64url. */
@@ -105,7 +115,7 @@ export function originOf(origin: string): { origin: string; host: string } {
   return { origin, host: url.host }
 }
 
-/** Credits as decimal text, at most six decimals, in millionths: `0.05` is 50,000. Null for anything else. */
+/** Credits as decimal text, at most six decimals, in millionths: `0.05` is 50,000; `0` is 0. Null for anything else. */
 export function millionthsOf(text: unknown): number | null {
   const m = typeof text === 'string' ? /^(0|[1-9][0-9]{0,8})(?:\.([0-9]{1,6}))?$/.exec(text) : null
   return m ? Number(m[1]) * MILLION + Number((m[2] ?? '').padEnd(6, '0')) : null
@@ -137,6 +147,9 @@ export function serviceOf(origin: string, directory: unknown, now: number = Date
   if (typeof forest.unit !== 'string' || !forest.unit) throw new Error('a host says what one credit buys')
   const piece = millionthsOf(forest.piece)
   if (!piece) throw new Error('a piece is worth credits, decimal text above 0')
+  const given = isObject(forest.rates) ? forest.rates : {}
+  const rates = Object.fromEntries((['entry', 'item', 'file'] as const).map((kind) => [kind, millionthsOf(given[kind])])) as { [K in keyof Rates]: number | null }
+  if (Object.values(rates).some((rate) => rate === null)) throw new Error('rates give an entry’s, an item’s and a file’s, credits per 1,000 bytes as decimal text')
   if (!Array.isArray(forest.packs)) throw new Error('packs is a list')
   const packs = forest.packs.map((p): Pack => {
     if (!isObject(p) || !Number.isSafeInteger(p.credits) || (p.credits as number) < 1) throw new Error('a pack is of one credit or more')
@@ -144,7 +157,7 @@ export function serviceOf(origin: string, directory: unknown, now: number = Date
     if (price !== null && !(isObject(price) && Number.isSafeInteger(price.amount) && (price.amount as number) >= 0 && typeof price.currency === 'string')) throw new Error('a pack’s price is { amount, currency }, or null')
     return { credits: p.credits as number, price: price === null ? null : { amount: price.amount as number, currency: price.currency as string } }
   })
-  return { origin, key: b64u.decode((current['token-key'] as string).replace(/=+$/, '')), unit: forest.unit, piece, packs }
+  return { origin, key: b64u.decode((current['token-key'] as string).replace(/=+$/, '')), unit: forest.unit, piece, rates: rates as Rates, packs }
 }
 
 /** The one challenge every piece of this host answers: type 2, its host, no redemption context, no origin info, so pieces can be bought ahead and kept. */
