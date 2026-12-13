@@ -249,6 +249,7 @@ All in `src/choices.ts`.
 | Requests in flight that check a signature: entries, lists and removes of knocks, buys, balance reads, push registrations | `maxChecking` | 8 |
 | Bytes of writes' bodies held in memory at once: uploads, and requests of entries, items, knocks or flags, each at the size it is read to | `maxHeld` | 1,000,000,000, but one write alone always |
 | What a busy answer asks a client to wait, its `Retry-After` | `busySeconds` | 1 second |
+| Profile entries kept read in memory, counted as they came | `profilesKept` | 100,000,000 bytes, the least lately read going first: about 450 MB of memory, as one read takes 4 to 5 times its bytes. A knock, or a list or remove request of knocks, reads its folder's: the largest in about 30 ms, then about 0.05 ms while it is the one held. A flag never reads it |
 | What it logs of a failure | | A line each: the status a failed request answered, 500, or 502 when Stripe failed, and its route, a file's without its hash; or `500 sweep`, a file's bytes that would not delete. Then the error's kind, and the status and codes Stripe or the bucket answered: never a message ([Promises](#promises)) |
 
 The caps are sized for one Railway service of 8 vCPU and 8 GB. Node checks signatures on one core,
@@ -386,6 +387,8 @@ beside the standard's test host, and this README's tables against the code.
 - **Nothing limits how often anyone may call it:** a flood can make it busy for everyone, as its caps
   answer 503 past them, and make Stripe answer for nothing (`POST /credits/payment`, and
   `POST /credits/redeem` with a payment). A shield for that sits in front of the service, not in it.
+- **A stranger can empty the profile entries kept in memory** (`profilesKept`) for free, by asking
+  about many folders: that only makes the host as slow as it is with none kept.
 - **What the host can tell:** which folder buys pieces, and where pieces are spent. Amounts and
   timing can tie a buy to its spends, so our app keeps a small stock, bought at random times, never
   right before a spend.

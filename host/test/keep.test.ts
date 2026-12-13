@@ -464,6 +464,58 @@ describe('what the host keeps', () => {
     }
   })
 
+  test('a folder’s profile entry is read once while it is the one held: a newer one, or one rolled back, is read again', async () => {
+    const host = new Host({ dataDir: scratch(), origin: ORIGIN })
+    await host.listen()
+    try {
+      const f = await folderOf(crypto.getRandomValues(new Uint8Array(32)), 'keep/profiles')
+      const t = Date.now()
+      const p = await first(f, [ORIGIN], t)
+      assert.ok((await post(host.url, '/v1/entries', p.bytes))[0]!.ok)
+      const read = host.store.profile(f.id)!
+      assert.equal(host.store.profile(f.id), read, 'kept, not read again')
+      assert.equal(read.entry.id, p.id)
+      // A newer one taken: that one is read.
+      const newer = await profile(f, { ...f.body!, label: 'keep/profiles again' }, t + 1)
+      assert.ok((await post(host.url, '/v1/entries', newer.bytes))[0]!.ok)
+      assert.equal(host.store.profile(f.id)!.entry.id, newer.id)
+      // One taken inside a write that is rolled back: read while it lasts, then the one held again.
+      const rolled = await profile(f, { ...f.body!, label: 'keep/profiles rolled back' }, t + 2)
+      assert.throws(() =>
+        host.store.tx(() => {
+          host.accept(rolled.bytes)
+          assert.equal(host.store.profile(f.id)!.entry.id, rolled.id)
+          throw new Error('rolled back')
+        }),
+      /rolled back/)
+      assert.equal(host.store.profile(f.id)!.entry.id, newer.id)
+    } finally {
+      await host.close()
+    }
+  })
+
+  test('profile entries kept in memory stay under profilesKept: past it, the least lately read goes first', async () => {
+    const t = Date.now()
+    const folders = await Promise.all(['a', 'b', 'c'].map((l) => folderOf(crypto.getRandomValues(new Uint8Array(32)), `keep/cap-${l}`)))
+    const entries = await Promise.all(folders.map((f) => first(f, [ORIGIN], t)))
+    // Room for two of them, not three.
+    const room = entries[0]!.bytes.length + entries[1]!.bytes.length + Math.min(...entries.map((e) => e.bytes.length)) - 1
+    const host = new Host({ dataDir: scratch(), origin: ORIGIN, choices: { ...CHOICES, profilesKept: room } })
+    await host.listen()
+    try {
+      for (const e of entries) assert.ok((await post(host.url, '/v1/entries', e.bytes))[0]!.ok)
+      const [a, b, c] = folders.map((f) => f.id)
+      const readA = host.store.profile(a!)!
+      const readB = host.store.profile(b!)!
+      assert.equal(host.store.profile(a!), readA, 'a read again: now b is the least lately read')
+      host.store.profile(c!)
+      assert.equal(host.store.profile(a!), readA, 'a stays')
+      assert.notEqual(host.store.profile(b!), readB, 'b went, and is read again')
+    } finally {
+      await host.close()
+    }
+  })
+
   test('a copy of the database taken in the middle of a write opens, as it was before the write', () => {
     const dir = scratch()
     const file = join(dir, 'host.sqlite')

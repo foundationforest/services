@@ -141,15 +141,25 @@ export type HeldKnock = { knock: string; time: number; taken: number; seq: numbe
 /** The profile entry a folder holds here, read back, and its size on the wire. */
 export type HeldProfile = { entry: Entry; size: number }
 
+/** A profile entry as read, with what says it is still the one held: its number and id. */
+type KeptProfile = { seq: number; id: string; held: HeldProfile }
+
+
 /** What a query gives back, by column. */
 type Got = Record<string, SQLInputValue>
 
 export class Store {
   readonly db: DatabaseSync
   private readonly statements = new Map<string, StatementSync>()
+  private readonly profilesKept: number
   private depth = 0
+  /** Profile entries read, by folder, least lately read first (`profile`). */
+  readonly #profiles = new Map<string, KeptProfile>()
+  #profilesBytes = 0
 
-  constructor(file: string) {
+  /** `profilesKept`: bytes of profile entries, as they came, kept read in memory (choices.ts). */
+  constructor(file: string, profilesKept = 0) {
+    this.profilesKept = profilesKept
     this.db = new DatabaseSync(file)
     // Per connection: these last only as long as it does.
     this.db.exec('PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON;')
@@ -205,10 +215,40 @@ export class Store {
 
   /** The folder's profile entry here, read back from its bytes: what every other request is checked against. */
   profile(folder: string): HeldProfile | undefined {
-    const found = this.q("SELECT bytes FROM entries WHERE folder = ? AND path = 'profile'").get(folder) as Got | undefined
+    const found = this.q("SELECT seq, id FROM entries WHERE folder = ? AND path = 'profile'").get(folder) as Got | undefined
     if (!found) return undefined
-    const bytes = found.bytes as Uint8Array
-    return { entry: readEntry(bytes), size: bytes.length }
+    const seq = found.seq as number
+    const id = found.id as string
+    // Read once and kept while it is the one held: a knock, or a list or remove request of knocks,
+    // asks for it each time, and reading the largest takes about 30 ms. Its number and id both match,
+    // so neither a newer one nor a write rolled back is mistaken for it.
+    const kept = this.#profiles.get(folder)
+    if (kept && kept.seq === seq && kept.id === id) {
+      this.#profiles.delete(folder)
+      this.#profiles.set(folder, kept)
+      return kept.held
+    }
+    const bytes = (this.q('SELECT bytes FROM entries WHERE seq = ?').get(seq) as Got).bytes as Uint8Array
+    const held = { entry: readEntry(bytes), size: bytes.length }
+    this.keepProfile(folder, { seq, id, held })
+    return held
+  }
+
+  /** Keeps a profile entry read, dropping the least lately read past `profilesKept` bytes. */
+  private keepProfile(folder: string, read: KeptProfile): void {
+    const old = this.#profiles.get(folder)
+    if (old) {
+      this.#profiles.delete(folder)
+      this.#profilesBytes -= old.held.size
+    }
+    if (read.held.size > this.profilesKept) return
+    this.#profiles.set(folder, read)
+    this.#profilesBytes += read.held.size
+    for (const [f, r] of this.#profiles) {
+      if (this.#profilesBytes <= this.profilesKept) break
+      this.#profiles.delete(f)
+      this.#profilesBytes -= r.held.size
+    }
   }
 
   /** The entry held at a path, as it came. */

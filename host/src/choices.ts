@@ -89,6 +89,13 @@ export const CHOICES = {
    * size, so none waits for good.
    */
   maxHeld: 1_000_000_000,
+  /**
+   * Bytes of profile entries, counted as they came, kept read in memory (store.ts), the least lately
+   * read going first: a knock or a list or remove request reads its folder's, about 30 ms for the
+   * largest, and about 0.05 ms once kept. Read, one takes 4 to 5 times its bytes in memory, so this
+   * is about 450 MB of the 8 GB, beside `maxHeld`.
+   */
+  profilesKept: 100_000_000,
   /** Seconds a busy answer asks a client to wait, its Retry-After: about one full request's check. */
   busySeconds: 1,
 }

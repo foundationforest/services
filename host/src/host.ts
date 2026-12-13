@@ -108,9 +108,9 @@ export class Host {
 
   constructor(options: HostOptions) {
     mkdirSync(options.dataDir, { recursive: true })
-    this.store = new Store(join(options.dataDir, 'host.sqlite'))
-    this.files = filesAt(options.files ?? { kind: 'disk', dir: join(options.dataDir, 'files') })
     this.choices = options.choices ?? CHOICES
+    this.store = new Store(join(options.dataDir, 'host.sqlite'), this.choices.profilesKept)
+    this.files = filesAt(options.files ?? { kind: 'disk', dir: join(options.dataDir, 'files') })
     this.now = options.now ?? Date.now
     if (options.money && options.hooks) throw new Error('a host charges by money.ts’s hooks, or by its own: not both')
     if (options.money) this.money = new Money({ store: this.store, origin: () => this.origin, choices: this.choices, options: options.money, now: this.now, dataDir: options.dataDir })
