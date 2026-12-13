@@ -24,9 +24,7 @@ import { type Payment, type Writer, folderIdOf, giveNotes, listKey, normalizeOri
 import { readItem, readKnock } from '@foundationforest/conversations'
 import { CHECK_LABELS, type CheckOptions, type HostCheck, checkHost } from '@foundationforest/conversations/check'
 import { base58, base64urlnopad as b64u } from '@scure/base'
-import { HostSaid, MILLION, type Piece, balanceAt, bought, giftReference, newSalt, pieceList, redeemGift, serviceAt, spendInto, ticketMessage } from '../client/client.ts'
-import { CHOICES } from '../src/choices.ts'
-import { priceOf } from '../src/money.ts'
+import { HostSaid, MILLION, type Piece, type Service, balanceAt, bought, giftReference, newSalt, pieceList, priceOf, redeemGift, serviceAt, spendInto, ticketMessage } from '../client/client.ts'
 
 /** The bank folder's label, beside the check's own. */
 export const BANK_LABEL = 'check/bank'
@@ -48,8 +46,8 @@ function readAll<T>(units: Uint8Array[], read: (bytes: Uint8Array) => T): T[] | 
   }
 }
 
-/** The check's payment, from a stock of pieces: one for each knock; for items, enough spent into each conversation's balance first. */
-export function payFrom(stock: Piece[]): Payment {
+/** The check's payment, from a stock of pieces: one for each knock; for items, enough spent into each conversation's balance first, at the rates the host's directory gives. */
+export function payFrom(stock: Piece[], service: Service): Payment {
   return async (host, body) => {
     let units: Uint8Array[]
     try {
@@ -61,8 +59,9 @@ export function payFrom(stock: Piece[]): Payment {
     if (knocks?.length) return `piece ${pieceList(knocks.map(() => stock.pop()!)).join(' ')}`
     const items = readAll(units, readItem)
     const owed = new Map<string, number>()
-    for (const [i, item] of (items ?? []).entries()) owed.set(item.fields.address, (owed.get(item.fields.address) ?? 0) + priceOf(units[i]!.length, CHOICES.dataPerKB))
-    for (const [address, price] of owed) await spendInto(host, { conversation: address }, stock.splice(-Math.ceil(price / CHOICES.piece)))
+    for (const [i, item] of (items ?? []).entries()) owed.set(item.fields.address, (owed.get(item.fields.address) ?? 0) + priceOf(units[i]!.length, service.rates.item))
+    // A rate of 0 owes nothing: no piece is spent (`splice(-0)` would take them all).
+    for (const [address, price] of owed) if (price > 0) await spendInto(host, { conversation: address }, stock.splice(-Math.ceil(price / service.piece)))
     return undefined
   }
 }
@@ -122,7 +121,7 @@ export async function checkPaid(origin: string, seed: Uint8Array, sponsor?: Spon
   const stock: Piece[] = []
   for (let left = RUN_PIECES; left > 0; left -= 100) stock.push(...(await bought(service, bank.writer, Math.min(left, 100))))
   for (const label of CHECK_LABELS) await spendInto(origin, { folder: folderIdOf((await mainKey(seed, label)).publicKey) }, stock.splice(-FOLDER_PIECES))
-  return check(origin, { seed, payment: payFrom(stock) })
+  return check(origin, { seed, payment: payFrom(stock, service) })
 }
 
 /** 32 bytes from 64 hex characters in the environment, or null when not set. */
