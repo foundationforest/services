@@ -39,9 +39,9 @@ One SQLite file of its own, fourteen tables, each column here in backticks; hash
 | `gifts` | Each N (`number`) given its face gift, with the gift's reference, hashed (`reference`), and when its session was first signed (`at`) | N as long as it runs; the rest an hour |
 | `id_gifts` | Each ID check's gift: its session's id, hashed (`session`), its reference, hashed (`reference`), and when (`at`) | An hour |
 | `to_delete` | Each session that gave a signature: its id in clear (`session_id`), which check (`kind`), when first signed (`signed_at`), and whether Didit is to keep its face (`keep_face`) | Till Didit deletes it, an hour after its first signing |
-| `opened` | Each session it opened that gave no signature: its id in clear (`session_id`), which check (`kind`), when (`opened_at`), its `try`: for an ID session which of its payment's, with the payment hashed (`payment`) till it is used up, and the `country` and `document_type` asked; for a face session whether it counted | Till it gives a signature, else a day |
+| `opened` | Each session it opened that gave no signature: its id in clear (`session_id`), which check (`kind`), when (`opened_at`), its `try`: for an ID session which of its payment's, with the payment hashed (`payment`) till it is used up, and the `country` and `document_type` asked; for a face session whether it counted | Till it gives a signature, else a day; an ID session not refused, till its payment is used up or was held 23 hours ago, if that comes first |
 | `refused` | Each session refused: its id in clear (`session_id`), the `code` the app is told, its `vendor_data` and id hashed together (`owner`), and whether Didit deleted it (`gone`) | A day after it opened |
-| `payments` | Each payment that opened a session, hashed (`hash`): how many sessions it opened (`tries`), whether it is used up (`used`), and when it opened its first (`at`) | 30 days after its first session |
+| `payments` | Each payment that opened a session, hashed (`hash`): how many sessions it opened (`tries`), whether it is used up (`used`), and when Stripe says its money was held (`at`) | 30 days after it was held |
 | `country_tries` | For a payment, hashed (`payment`), and a country [`ways.json`](#the-ways) limits (`country`), its strong sessions of that country (`tries`) | With its payment |
 | `copies` | After an ID check, each scrambled copy (`value`) and its `kind`, `name`, `number` or `personal` ([below](#counting-each-person-once)); for a `number` copy, which of this verifier's keys signed for its document, ID or strong (`key`); beside N's hash (`owner`) | Five years after Didit first kept N's face |
 | `faces` | N's hash (`owner`), once Didit keeps its face: the day its five years end (`until`); whether it ended before, deleted by its person or not kept by Didit (`deleted`); the id Didit gave the template (`template`), so the sweep purges it by its id and a match on it is known as N's; and the day Didit said it purges it (`expires`). N's face is held till the earlier of the two days | Till its five years end; `template` and `expires` till then, unless the face ends before |
@@ -189,7 +189,7 @@ code with no status is a `403`.
 
 | # | It must hold | Else |
 |---|---|---|
-| 1 | The session gave no signature to another number, nor gave N one over an hour ago; an ID session's payment opened it and is not used up | `409 session_used`; `402 not_paid`, `409 payment_used` |
+| 1 | An ID session that gave no signature and holds no refusal: its payment was held under 23 hours ago (checked first, and again in the queue). The session gave no signature to another number, nor gave N one over an hour ago; an ID session's payment opened it and is not used up | `409 check_ended`; `409 session_used`; `402 not_paid`, `409 payment_used` |
 | 2 | No refusal is kept for it | Its code, without asking Didit; one kept for another number, `409 session_used` |
 | 3 | This verifier opened it as this check, or it gave a signature, so a made-up session id never reaches Didit; and Didit knows it, on this check's workflow, and, if approved, it ran each step its check needs: liveness, and for an ID check the document and the face match | `unknown_session`, `wrong_workflow` |
 | 4 | Its `vendor_data` is N's | `409 session_used` |
@@ -367,21 +367,30 @@ It asks Stripe the price at start and every sweep, so the face check never waits
 - **Paying only holds the price** (`capture_method=manual`). Each `POST /id/session` asks Stripe
   whether the payment is the verifier's (`metadata.check: id`), holds the money, and since when: if
   not, or held 22 hours ago or more, `402 not_paid`. Each session takes a try; one Didit does not
-  open gives it back.
+  open gives it back. The answer says how many tries the payment has left (`triesLeft`).
+- **An ID check ends 23 hours after its payment was held, at the latest** (`ID_CHECK_FOR_MS`),
+  whenever its session opened: after that `POST /id/signature` answers `409 check_ended`, checked
+  when it is asked, again in the queue, and again by the time Stripe gives after the look, and the
+  sweep deletes the session at Didit. A session signed before still gives the same signatures
+  within its hour, and a refused one keeps its code. So does an ID session whose payment is used
+  up, which can give no signature: no ID session outlives its hold.
 - **The price is taken only after the signature is kept, so it is never taken for nothing.** A new
   signature asks Stripe once whether the hold is still there: its PaymentIntent holds the money, or
   took it in full before. Then it is kept, which uses the payment up, and the hold is taken, asked
   once, by the PaymentIntent that look found. A session asked again within its hour uses nothing.
 - **A hold found cancelled** before the keep is `409 payment_used`, nothing kept, the payment used
   up. One cancelled between the look and the taking leaves the signature kept and given, and that
-  check free. A taking Stripe does not answer is logged, and the hourly search cancels the hold
-  unless Stripe took it after all.
+  check free. A taking Stripe does not answer is logged, and the search for old holds cancels the
+  hold unless Stripe took it after all.
 - **The hold is cancelled,** and the payment used up, by a refusal that ends it, a signature that is
-  not new, `POST /id/cancel`, or the hourly search: every hour Stripe is asked for the verifier's
-  holds made 46 hours ago or more (`status:'requires_capture' AND metadata['check']:'id' AND
-  created<…`), each one's status is checked, as a search can lag, and it is cancelled. A payment's
-  last session ends a day after it opens, so before that search, and no hold outlives two days. A
-  cancel Stripe does not answer is logged and left to that search. No webhook.
+  not new, `POST /id/cancel`, or the search for old holds: every 15 minutes Stripe is asked for the
+  verifier's holds made 23 hours 30 minutes ago or more (`HOLD_FOR_MS`,
+  `status:'requires_capture' AND metadata['check']:'id' AND created<…`), each one's status is
+  checked, as a search can lag, and it is cancelled. That is half an hour after its check ended, so
+  a hold is never cancelled while its check can still pass, nor between the look and the taking,
+  which waits 20 seconds at most for Stripe; the search does not hold the queue. So a hold is
+  released within 24 hours of paying. A cancel Stripe does not answer is logged and left to that
+  search. No webhook.
 
 `POST /id/cancel` answers by what became of the money: `200 {"cancelled": true}` for a hold
 cancelled, now or before, as after a signature that was not new; `409 payment_used` once the price
@@ -422,6 +431,7 @@ Every minute; what Didit or Stripe does not answer is tried at the next.
 |---|---|
 | A session refused | Deleted at once, face and all, once an app asks its signature or the sweep asks Didit what it came to: an hour after it opened, then six. One refused after the six-hour ask goes when its time ends. How many times each was asked is kept in memory, so after a restart each open session is asked once more |
 | A day after a session opened, unfinished | Deleted, face and all |
+| An ID session not refused, 23 hours after its payment was held, or once its payment is used up, unfinished | Deleted, face and all: it can give no signature |
 | An hour after a session's first signing | Deleted, keeping one face template (`retain_face_embeddings`, `face_retention_days` the days left till that face's day, rounded up, one at least) if Didit held no face of N's when it was signed, a first or one ended before, and none ended within the hour: numbers, no image, for face searches alone. Its id (`biometric_template_uuid`) and the day Didit says it purges it (`biometric_template_expires_at`) go in `faces`. When Didit keeps none, or the session is gone already, N holds no face, as after a deletion |
 | The hourly pass: at the first sweep, then at the first an hour after the last list Didit answered | Each Didit user whose newest session opened 25 hours ago or more (`GET /v3/users/`, `last_session_at`), read again just before it goes (`GET /v3/users/{vendor_data}/`), deleted, with every session of it (`POST /v3/users/delete/`). It waits while that read says a newer session, or while N has a session that gave a signature and is not yet deleted, as the file says then. While Didit holds N's face, the templates on the user are listed (`GET /v3/biometric-templates/`), every one but N's purged, and only then the user deleted, N's kept under no user for the days left, rounded up, and the day Didit says it purges it put in `faces`. A purge Didit does not answer leaves the user till the next hour; a template Didit keeps beside N's unasked goes in `strays`, purged at the next sweep. Else Didit's default purges the user's templates with it |
 | A face delete's day | N's template purged by its id (`POST /v3/biometric-templates/delete/`), then N's Didit user deleted, with every session of it and any template on it |
@@ -439,7 +449,7 @@ them newest first.
 **Logged:** its port, that it made its secret, an error's kind, what Didit said it did with a face it
 was to keep and kept no template of (its `face_retention_outcome`, or `gone` for a session it no
 longer had), a hold found cancelled when its kept signature took it, and why Stripe or Didit failed
-(a `502`, a cancel, a taking after the keep, the hourly search, the price, a
+(a `502`, a cancel, a taking after the keep, the search for old holds, the price, a
 sweep's steps, the hourly pass's list, and how many users it could not delete and how many templates
 in `strays` it could not purge, never which): the error's kind, its HTTP status and codes (Stripe's `type`, `code`,
 `param`; Didit's `code`), each code only when shaped as one (lower case, digits, `_`, `.`, brackets,
@@ -476,7 +486,7 @@ with a Didit on this machine only, gives every photo one embedding, model `stand
 | `POST /face/signature` | `{"sessionId", "number"}`, may add `"gift"` | `200 {"signature"}` |
 | `POST /id/payment` | `{"number"}`, may add `"returnUrl"` | `201 {"payment", "clientSecret"}`, or with `returnUrl`, `{"payment", "url"}` |
 | `GET /id/pay` | `#<clientSecret>` after it | `200`, the payment page |
-| `POST /id/session` | `{"payment", "way", "country"}`, may add `"documentType"`, `"returnUrl"` | `201 {"sessionId", "url"}` |
+| `POST /id/session` | `{"payment", "way", "country"}`, may add `"documentType"`, `"returnUrl"` | `201 {"sessionId", "url", "triesLeft"}`: `triesLeft`, how many more sessions the payment may open |
 | `POST /id/signature` | `{"sessionId", "number", "payment"}`, may add `"gift"` | `200 {"face", "id", "strong"}`, `null` for none |
 | `POST /id/cancel` | `{"payment"}` | `200 {"cancelled": true}` |
 | `POST /signature` | `{"number"}` | `200 {"face", "id", "strong", "faceTriesLeft", "deletion"}` |
@@ -494,8 +504,8 @@ is open. Every code is in `src/codes.ts`. Errors are `{"error": "<code>"}`:
 - **`403`** ([Before it signs](#before-it-signs)): `known_person`, `known_document`, `known_name`,
   `different_face`, `known_face`, `wrong_country`, `face_mismatch`, `id_unclear`, `face_unclear`,
   `government_mismatch`, `other`, `unknown_session`, `wrong_workflow`, `expired`, `not_approved`.
-- **`409`:** `session_used`, `payment_used`, `strong_tries_used`, `face_tries_used`, `face_kept`,
-  `nothing_to_delete`, `nothing_to_undo`.
+- **`409`:** `session_used`, `payment_used`, `check_ended`, `strong_tries_used`, `face_tries_used`,
+  `face_kept`, `nothing_to_delete`, `nothing_to_undo`.
 - **Others:** `404 not_found`, `405 post_only`, `405 get_only`, `413 too_large`,
   `502 face_check_unavailable` (Didit), `502 payment_unavailable` (Stripe), `503 not_for_sale`,
   `500 internal`.
@@ -598,37 +608,38 @@ write to support@forest.foundation or open a pull request on `APP_ORIGINS`'s lin
 **The ID check's consent screen.** `consent`, for either way:
 
 > The check's price is held through Stripe for the Open Forest Foundation and covers up to three
-> tries in a day, on either way: it is taken only if the check gives you a new signature, and its
-> hold is otherwise cancelled within two days. Stripe keeps your payment details and email; Forest
-> keeps of the payment only a one-way hash and how it was used, for 30 days, never beside your
-> signature. Forest, run by the Open Forest Foundation, checks your face and a government ID with
-> Didit, its provider, to make sure each person is counted once; on the strong way, Didit also asks
-> your government's register, or the identity app you sign in with, to confirm your name and birth
-> date. Forest is for people 18 and older. Didit keeps photos of your ID, what it reads on it, your
-> selfie and a short video while it checks. If you already hold a face signature, Didit compares
-> your selfie with the face it keeps of yours, and keeps nothing of that search. An hour after your
-> signature is signed, Forest deletes the check at Didit, which still keeps a template of your face
-> (numbers, no photo), with your name, birth date and your ID's country, until you delete your face
-> or five years pass; it keeps no second template when it already holds one of yours. A check that
-> does not pass is deleted at Didit once Forest has its answer, a day after it began at the latest,
-> and one left unfinished a day after it began. To count each person and each ID once, Forest's
-> verifier keeps beside your signature a scrambled copy of your first name, first last name and
-> birth date, and one of each of your ID's numbers with its country, and for a national number its
-> ID's type. They can't be read back: they can only tell whether a given name and birth date, or a
-> given ID number, match, and whether your ID of a given country and type showed a national number.
-> Until five years after Didit first kept your face, an ID check on another seed that shows your
-> ID's number is refused, and one that shows your name and birth date is checked against your face:
-> the same face is refused, a different face passes. If you have deleted your face, such a match is
-> refused, unless both IDs are of one country and type and show different national numbers. Five
-> years after Didit first kept your face, the copies are deleted. So if you lose this seed, no new
-> one can get an ID signature for you until then, whether or not you delete your face. Your own
-> check is refused the same way if it matches someone already counted. Beside them, Forest keeps
-> only the signatures it signed you, a one-way hash of what each check saw, so it can hand them back
-> if you lose them. It gives you an ID signature, or on the strong way a strong signature, with
-> every text field read from your ID beside it (your name, date of birth, document number and the
-> rest) and how it was confirmed, for you to keep. From the same check it also gives you a face
-> signature if you have none yet, and on the strong way an ID signature if you have none yet. A
-> profile that shows any says only that you were checked.
+> tries in a day, on either way, each ending 23 hours after you pay at the latest: it is taken only
+> if the check gives you a new signature, and its hold is otherwise cancelled within 24 hours of
+> paying. Stripe keeps your payment details and email; Forest keeps of the payment only a one-way
+> hash and how it was used, for 30 days, never beside your signature. Forest, run by the Open Forest
+> Foundation, checks your face and a government ID with Didit, its provider, to make sure each
+> person is counted once; on the strong way, Didit also asks your government's register, or the
+> identity app you sign in with, to confirm your name and birth date. Forest is for people 18 and
+> older. Didit keeps photos of your ID, what it reads on it, your selfie and a short video while it
+> checks. If you already hold a face signature, Didit compares your selfie with the face it keeps of
+> yours, and keeps nothing of that search. An hour after your signature is signed, Forest deletes
+> the check at Didit, which still keeps a template of your face (numbers, no photo), with your name,
+> birth date and your ID's country, until you delete your face or five years pass; it keeps no
+> second template when it already holds one of yours. A check that does not pass is deleted at Didit
+> once Forest has its answer, a day after it began at the latest, and one left unfinished a day
+> after it began, or 23 hours after you paid if that comes first. To count each person and each ID
+> once, Forest's verifier keeps beside your signature a scrambled copy of your first name, first
+> last name and birth date, and one of each of your ID's numbers with its country, and for a
+> national number its ID's type. They can't be read back: they can only tell whether a given name
+> and birth date, or a given ID number, match, and whether your ID of a given country and type
+> showed a national number. Until five years after Didit first kept your face, an ID check on
+> another seed that shows your ID's number is refused, and one that shows your name and birth date
+> is checked against your face: the same face is refused, a different face passes. If you have
+> deleted your face, such a match is refused, unless both IDs are of one country and type and show
+> different national numbers. Five years after Didit first kept your face, the copies are deleted.
+> So if you lose this seed, no new one can get an ID signature for you until then, whether or not
+> you delete your face. Your own check is refused the same way if it matches someone already
+> counted. Beside them, Forest keeps only the signatures it signed you, a one-way hash of what each
+> check saw, so it can hand them back if you lose them. It gives you an ID signature, or on the
+> strong way a strong signature, with every text field read from your ID beside it (your name, date
+> of birth, document number and the rest) and how it was confirmed, for you to keep. From the same
+> check it also gives you a face signature if you have none yet, and on the strong way an ID
+> signature if you have none yet. A profile that shows any says only that you were checked.
 
 **The line the person ticks.** `agree`, one tick before any check:
 
@@ -739,7 +750,9 @@ against the code.
 - A deletion Didit does not answer, or a question the sweep needs answered, leaves a session there, images and all, till a later sweep.
 - A check opened or signed in the instant between the hourly pass's last read of a Didit user and its delete goes with that user: one opened is taken again, and one signed keeps no face.
 - A number whose face Didit keeps opens no face check, `face_kept`, so one whose first check was an ID check gets no face gift while its face is kept.
-- A taking Stripe does not answer, after the signature is kept, leaves the hold to the hourly search, which cancels it: that check is free, unless Stripe took it after all.
+- A taking Stripe does not answer, after the signature is kept, leaves the hold to the search for old holds, which cancels it: that check is free, unless Stripe took it after all.
+- With tries on two ways under one payment, a refused last try releases the hold while an earlier try is still open: that try can then give no signature.
+- A search for old holds Stripe does not answer leaves a hold to a later search, past its 24 hours if Stripe stays silent that long.
 - A payment method that refuses the taking after the hold gives a free check, at most once for each document and way a person has.
 - A deploy stops the verifier: it waits up to 25 seconds (`CLOSE_WAIT_MS`) for a check between keeping its signature and taking its hold, as long as Railway's draining time allows; one cut off is free.
 - A signature describes the document on the day of the check; a renewed one takes a new, paid ID check.

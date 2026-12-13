@@ -40,6 +40,7 @@ export const CODES = [
   // 409
   'session_used',
   'payment_used',
+  'check_ended',
   'strong_tries_used',
   'face_tries_used',
   'face_kept',

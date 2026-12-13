@@ -41,7 +41,7 @@ import { ID_FACTS, PHOTO, RECIPE, faceList, idList, saltsOf } from '../src/facts
 import { referenceHash } from '../src/gift.ts'
 import { INFO, SECRET_FILE, parseSecret, secretFrom } from '../src/secret.ts'
 import type { Hold } from '../src/stripe.ts'
-import { ASK_AFTER_MS, DELETE_AFTER_MS, DELETED_KEPT_MS, FACE_KEPT_MS, HOLD_FOR_MS, HOLDS_EVERY_MS, OPEN_FOR_MS, PAYMENT_KEPT_MS, PAYS_FOR_MS, SAME_FACE, SIGNED_FOR_MS, USER_KEPT_MS, USERS_EVERY_MS, faceUntil, keepDays, lockPayment } from '../src/server.ts'
+import { ASK_AFTER_MS, DELETE_AFTER_MS, DELETED_KEPT_MS, FACE_KEPT_MS, HOLD_FOR_MS, HOLDS_EVERY_MS, ID_CHECK_FOR_MS, OPEN_FOR_MS, PAYMENT_KEPT_MS, PAYS_FOR_MS, SAME_FACE, SIGNED_FOR_MS, SWEEP_EVERY_MS, USER_KEPT_MS, USERS_EVERY_MS, faceUntil, keepDays, lockPayment } from '../src/server.ts'
 import { AGREE, CANCEL_RIGHT, CONSENT, DELETION, FACE_CONSENT, readConfig, startVerifier, type Verifier } from '../src/service.ts'
 import { fromBytes32 } from '../src/number.ts'
 import { FACE_TRIES, ID_TRIES, Store } from '../src/store.ts'
@@ -2271,6 +2271,7 @@ test('the ID check is paid through Stripe: a Checkout page for a number, sending
     h.payments.pay(payment)
     const opened = await session(payment)
     assert.equal(opened.status, 201)
+    assert.equal(opened.body.triesLeft, ID_TRIES - 1, 'it says how many tries the payment has left')
     assert.deepEqual([h.ids.created, h.faces.created], [1, 0], 'on the ID check’s Didit, and only there')
     assert.equal(h.ids.vendorData.get(opened.body.sessionId), numberHash(derived(secret.bytes, 'vendor-data'), n), 'for the payment’s own number')
     assert.equal(h.payments.state(payment), 'held', 'paying only holds the price')
@@ -2282,7 +2283,9 @@ test('the ID check is paid through Stripe: a Checkout page for a number, sending
     h.ids.down = true
     assert.deepEqual(await session(payment), { status: 502, body: { error: 'face_check_unavailable' } })
     h.ids.down = false
-    assert.equal((await session(payment)).status, 201, `the try given back: ${ID_TRIES} sessions in all`)
+    const last = await session(payment)
+    assert.equal(last.status, 201, `the try given back: ${ID_TRIES} sessions in all`)
+    assert.equal(last.body.triesLeft, 0)
     const asking = h.payments.asked
     assert.deepEqual(await session(payment), { status: 409, body: { error: 'payment_used' } }, 'no more tries')
     assert.equal(h.payments.asked, asking, 'nor a question to Stripe')
@@ -2410,7 +2413,7 @@ test('one payment, one ID check’s signatures, from a session it opened: a try 
   }
 })
 
-test('the price is taken only after the signature is kept: Stripe failing to take it, once, the signature is still kept and given, and the hourly search releases the hold', async () => {
+test('the price is taken only after the signature is kept: Stripe failing to take it, once, the signature is still kept and given, and the search for old holds releases the hold', async () => {
   const h = await start()
   try {
     const n = await aNumber()
@@ -2428,7 +2431,7 @@ test('the price is taken only after the signature is kept: Stripe failing to tak
     assert.equal(signed.status, 200, JSON.stringify(signed.body))
     assert.equal(tries, 1, 'asked once, inside the queue every check shares')
     assert.equal(h.payments.asked, asked + 1, 'Stripe asked for the payment once: the look, carried into the taking')
-    assert.equal(h.logs.at(-1), 'verifier: a hold could not be taken at Stripe after its signature was kept, left for the hourly search (PaymentUnavailable 500 api_error)')
+    assert.equal(h.logs.at(-1), 'verifier: a hold could not be taken at Stripe after its signature was kept, left for the search for old holds (PaymentUnavailable 500 api_error)')
     assert.equal(own(signed.body.id).facts, own((await signatureBack(h, n)).body.id[0]).facts, 'kept')
     assert.equal(h.payments.state(payment), 'held', 'nothing taken')
     h.payments.capture = capture
@@ -2439,7 +2442,7 @@ test('the price is taken only after the signature is kept: Stripe failing to tak
     assert.equal(h.payments.state(payment), 'held')
     // The payment is used up: it opens no other check.
     assert.equal((await h.post('/id/session', h.opening(payment))).status, 409)
-    // The hourly search releases the hold once it is old enough.
+    // The search for old holds releases the hold once it is old enough.
     h.later(HOLD_FOR_MS + 1)
     await h.verifier.sweep()
     assert.equal(h.payments.state(payment), 'cancelled')
@@ -2604,12 +2607,12 @@ test('Stripe or Didit failing a request: a 502, and one log line saying why by i
     h.payments.down = false
     assert.equal((await idSignature(h, taking, m)).status, 200)
     assert.equal(h.payments.state(held), 'taken')
-    // Failing to cancel one: the refusal still answered, and the hold left for the hourly search.
+    // Failing to cancel one: the refusal still answered, and the hold left for the search for old holds.
     const o = await aNumber()
     const again = await h.idSession(refusedWith(['DUPLICATED_FACE'], { workflowId: ID_WORKFLOW }), o)
     h.payments.down = true
     assert.deepEqual(await idSignature(h, again, o), { status: 403, body: { error: 'known_face' } })
-    assert.equal(h.logs.at(-1), 'verifier: a hold could not be cancelled at Stripe, left for the hourly search (PaymentUnavailable 500 api_error)')
+    assert.equal(h.logs.at(-1), 'verifier: a hold could not be cancelled at Stripe, left for the search for old holds (PaymentUnavailable 500 api_error)')
     // Failing the search for old holds: logged, and tried again at the next sweep, not an hour later.
     h.later(HOLDS_EVERY_MS)
     const searched = h.payments.searched.length
@@ -2623,26 +2626,97 @@ test('Stripe or Didit failing a request: a 502, and one log line saying why by i
   }
 })
 
-test('a hold nothing took or cancelled is cancelled within two days of being held, after the day of the last session its payment could open', async () => {
+test('an ID check ends 23 hours after its payment was held: refused after, deleted at Didit, and its hold cancelled within 24 hours of paying, never before', async () => {
   const h = await start()
   try {
     const n = await aNumber()
     const payment = await h.paid(n)
     const heldAt = h.now()
-    // Its last session, opened at the end of its 22 hours, is Didit's for a day: signed at its end, it takes the hold.
+    // Its last session, opened at the end of its 22 hours, may give a signature till the 23rd hour ends.
     h.later(PAYS_FOR_MS - 1)
     const last = await h.idSession(passedId('ada', doc('Lovelace')), n, payment)
-    h.later(OPEN_FOR_MS - 1)
+    h.later(heldAt + ID_CHECK_FOR_MS - h.now())
+    assert.deepEqual(await idSignature(h, last, n), { status: 409, body: { error: 'check_ended' } }, '23 hours after paying')
+    assert.deepEqual((await signatureBack(h, n)).body.id, [], 'nothing kept')
+    assert.equal(h.payments.state(payment), 'held', 'nothing taken')
     await h.verifier.sweep()
-    assert.equal(h.payments.state(payment), 'held', 'not while its last session may still give a signature')
-    // Never asked for, it is cancelled by the hourly search, before two days are over.
-    for (let at = h.now(); h.payments.state(payment) === 'held' && at < heldAt + 2 * OPEN_FOR_MS; at += HOLDS_EVERY_MS) {
-      h.later(Math.min(HOLDS_EVERY_MS, heldAt + 2 * OPEN_FOR_MS - h.now()))
+    assert.ok(h.ids.deleted.includes(last), 'and its session deleted at Didit, though its day is not over')
+    assert.deepEqual(await idSignature(h, last, n), { status: 409, body: { error: 'check_ended' } }, 'the same once it is deleted')
+    // Not cancelled in the half hour after its check ended; then by the search every 15 minutes, within 24 hours.
+    h.later(heldAt + HOLD_FOR_MS - 1 - h.now())
+    await h.verifier.sweep()
+    assert.equal(h.payments.state(payment), 'held', 'not before HOLD_FOR_MS')
+    while (h.payments.state(payment) === 'held' && h.now() < heldAt + 24 * 3_600_000) {
+      h.later(SWEEP_EVERY_MS)
       await h.verifier.sweep()
     }
     assert.equal(h.payments.state(payment), 'cancelled')
-    assert.ok(h.now() <= heldAt + 2 * OPEN_FOR_MS && h.now() >= heldAt + HOLD_FOR_MS)
-    assert.equal(h.ids.deleted.includes(last), true, 'and its session deleted at Didit at its day')
+    assert.ok(h.now() >= heldAt + HOLD_FOR_MS && h.now() <= heldAt + HOLD_FOR_MS + HOLDS_EVERY_MS, 'within the quarter hour after HOLD_FOR_MS')
+    assert.ok(HOLD_FOR_MS + HOLDS_EVERY_MS < 24 * 3_600_000 && HOLD_FOR_MS > ID_CHECK_FOR_MS)
+
+    // A check signed just before its end takes the hold.
+    const m = await aNumber()
+    const paid = await h.paid(m)
+    const paidAt = h.now()
+    h.later(PAYS_FOR_MS - 1)
+    const late = await h.idSession(passedId('bea', doc('Bea')), m, paid)
+    h.later(paidAt + ID_CHECK_FOR_MS - 1 - h.now())
+    assert.equal((await idSignature(h, late, m)).status, 200)
+    assert.equal(h.payments.state(paid), 'taken')
+    // Asked again within its hour, after its check's end, it gives the same signature.
+    h.later(1)
+    assert.equal((await idSignature(h, late, m)).status, 200, 'a session signed before is not over')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('an ID check whose end passes during the look at Stripe takes nothing and keeps nothing; a refused one keeps its code after its end', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    const payment = await h.paid(n)
+    const heldAt = h.now()
+    const session = await h.idSession(passedId('cal', doc('Cal')), n, payment)
+    h.later(heldAt + ID_CHECK_FOR_MS - 1 - h.now())
+    // Stripe answers the look a moment after the check's end.
+    const held = h.payments.held.bind(h.payments)
+    h.payments.held = async (p: string) => {
+      const hold = await held(p)
+      h.later(1)
+      return hold
+    }
+    assert.deepEqual(await idSignature(h, session, n), { status: 409, body: { error: 'check_ended' } })
+    h.payments.held = held
+    assert.deepEqual((await signatureBack(h, n)).body.id, [], 'nothing kept')
+    assert.equal(h.payments.state(payment), 'held', 'nothing taken, left for the search')
+
+    // A refused session answers its own code after its check's end.
+    const m = await aNumber()
+    const paid = await h.paid(m)
+    const paidAt = h.now()
+    const refused = await h.idSession(passedId('dan', doc('Dan'), { status: 'Declined' }), m, paid)
+    const code = await idSignature(h, refused, m)
+    assert.equal(code.status, 403)
+    h.later(paidAt + ID_CHECK_FOR_MS - h.now())
+    await h.verifier.sweep()
+    assert.deepEqual(await idSignature(h, refused, m), code, 'its code kept, as before')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('an ID session whose payment is used up, which can give no signature, is deleted at Didit at the next sweep', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    const payment = await h.paid(n)
+    const open = await h.idSession(passedId('eve', doc('Eve'), { status: 'In Progress' }), n, payment)
+    const signed = await h.idSession(passedId('eve', doc('Eve')), n, payment)
+    assert.equal((await idSignature(h, signed, n)).status, 200)
+    await h.verifier.sweep()
+    assert.ok(h.ids.deleted.includes(open), 'the other try, though its day is not over')
+    assert.deepEqual(await idSignature(h, open, n), { status: 409, body: { error: 'payment_used' } }, 'answered as before')
   } finally {
     await h.verifier.close()
   }
