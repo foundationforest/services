@@ -65,6 +65,12 @@ export class Index {
   private server: Server | undefined
 
   constructor(o: IndexOptions) {
+    // The shapes and the choices first: one that cannot be had stops the start before the file opens,
+    // so the file never moves up to a layout it then cannot be used with.
+    this.pinned = o.shapes ?? Pinned.load()
+    this.choices = { ...CHOICES, ...o.choices }
+    const cells = this.choices.cellDegrees
+    if (!(cells > 0 && cells <= 360 && Math.abs(360 / cells - Math.round(360 / cells)) < 1e-9)) throw new Error(`cellDegrees is ${cells}: it must divide 360, so the grid closes round the world`)
     const dir = join(o.dataDir, 'index')
     mkdirSync(dir, { recursive: true })
     this.store = new Store(join(dir, 'index.sqlite'))
@@ -76,19 +82,18 @@ export class Index {
     this.log = o.log ?? ((line) => console.log(line))
     this.afterPage = o.afterPage
     this.afterCount = o.afterCount
-    this.pinned = o.shapes ?? Pinned.load()
-    this.choices = { ...CHOICES, ...o.choices }
     this.start()
   }
 
   /**
    * The hosts and the verifier list set against what the file was read and counted with, in one
-   * transaction: a host no longer listed goes, with what it served; a host read for other paths is
-   * read again from the start, as if never read to its end, and what it served at a path no longer
-   * kept goes; a verifier key whose
-   * line changed has its folders counted again; a change of hosts has every folder counted again,
-   * since whether a folder names a host this index reads may change; and when the shapes or the grid
-   * moved, every listing is worked out again (listings.ts), from the newest down.
+   * transaction: a host no longer listed goes, with what it served, and the paths it served are
+   * counted again; a host read for other paths is read again from the start, as if never read to its
+   * end, every entry it holds as if served at the start, and what it served at a path no longer kept
+   * goes; a verifier key whose line changed has its folders counted again; a change of hosts has
+   * every folder counted again, since whether a folder names a host this index reads may change; and
+   * when the shapes or the grid moved, every listing is worked out again (listings.ts), the move
+   * keeping the commits the listings not yet worked out come from.
    */
   private start(): void {
     const s = this.store
@@ -97,7 +102,8 @@ export class Index {
       const held = s.all('SELECT host, paths FROM hosts').map((r) => ({ host: String(r.host), paths: String(r.paths) }))
       const gone = held.filter((h) => !hosts.includes(h.host))
       for (const { host } of gone) {
-        s.run('INSERT OR IGNORE INTO touched (folder) SELECT DISTINCT folder FROM entries WHERE host = ?', host)
+        s.run('INSERT OR IGNORE INTO touched (folder) SELECT DISTINCT folder FROM entries WHERE host = ? AND path = ?', host, PROFILE_PATH)
+        s.run('INSERT OR IGNORE INTO touched_at (folder, path) SELECT DISTINCT folder, path FROM entries WHERE host = ? AND path != ?', host, PROFILE_PATH)
         s.run('DELETE FROM entries WHERE host = ?', host)
         s.run('DELETE FROM hosts WHERE host = ?', host)
       }
@@ -105,6 +111,8 @@ export class Index {
       for (const host of added) s.run('INSERT INTO hosts (host, cursor, paths) VALUES (?, 0, ?)', host, KEPT_TEXT)
       if (held.some((h) => hosts.includes(h.host) && h.paths !== KEPT_TEXT)) {
         s.run('UPDATE hosts SET cursor = 0, paths = ?, read = NULL, ended = NULL', KEPT_TEXT)
+        // What each host served is as if served at the start: what waits, waits for the feed's end again.
+        s.run('UPDATE entries SET cursor = 0')
         for (const { path } of s.all('SELECT DISTINCT path FROM entries')) {
           if (isKept(String(path))) continue
           s.run('INSERT OR IGNORE INTO touched (folder) SELECT DISTINCT folder FROM entries WHERE path = ?', path)
@@ -123,10 +131,14 @@ export class Index {
       s.run('DELETE FROM counted_with')
       s.run('INSERT INTO counted_with (verifiers) VALUES (?)', JSON.stringify(this.lists.verifiers))
 
-      const shaped = s.get('SELECT shapes, cells FROM shaped_with')
+      // A move: every listing held is worked out again; until then, some come from the commits it moves from.
+      const shaped = s.get('SELECT shapes, cells, at, before FROM shaped_with')
       if (shaped?.shapes !== this.pinned.commit || shaped.cells !== this.choices.cellDegrees) {
+        const from = new Set<string>(shaped ? [...(JSON.parse(String(shaped.before)) as string[]), String(shaped.shapes)] : [])
+        from.delete(this.pinned.commit)
+        const at = s.get('SELECT max(rowid) + 1 AS r FROM listings')!.r
         s.run('DELETE FROM shaped_with')
-        s.run('INSERT INTO shaped_with (shapes, cells, n) VALUES (?, ?, (SELECT max(n) + 1 FROM listings))', this.pinned.commit, this.choices.cellDegrees)
+        s.run('INSERT INTO shaped_with (shapes, cells, at, before) VALUES (?, ?, ?, ?)', this.pinned.commit, this.choices.cellDegrees, at, JSON.stringify(at === null ? [] : [...from].sort()))
       }
     })
   }

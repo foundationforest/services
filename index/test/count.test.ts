@@ -13,7 +13,7 @@ import { VERIFICATION_VERSION } from '@foundationforest/verifiers'
 import type { Index } from '../src/index.ts'
 import { CHECKOUT, Pinned } from '../src/listings.ts'
 import { PROOFS } from '../src/paths.ts'
-import { another, answer, fakeHost, fieldOf, id, ownProof, pagesOf, person, profileOf, roleAsking, rows, scratch, startIndex, stopCurve } from './world.ts'
+import { PINNED, another, answer, face, fakeHost, fieldOf, get, id, ownProof, pagesOf, person, profileOf, roleAsking, rows, scratch, startIndex, stopCurve } from './world.ts'
 
 after(stopCurve)
 
@@ -189,7 +189,9 @@ test('entries counted per path as they come, in any order, give the rows whole c
       await perPath.read()
       await perPath.count()
       await whole.read()
+      // Every path viewed again: as a folder never counted is.
       whole.store.run('INSERT OR IGNORE INTO touched (folder) SELECT folder FROM touched_at')
+      whole.store.run('DELETE FROM folders WHERE folder IN (SELECT folder FROM touched)')
       await whole.count()
     }
     for (const [host, e] of shuffled([...forNamed.map((e) => [named, e] as const), ...forUnnamed.map((e) => [unnamed, e] as const)], seed)) {
@@ -276,7 +278,12 @@ test('when the shapes move, every listing is worked out again from the entries h
   const viewed: string[] = []
   const { index: after, url } = await startIndex([host.url], { dataDir, now, shapes: moved, afterCount: (folder) => viewed.push(folder) })
   t.after(() => after.close())
-  assert.deepEqual(rows(after, 'shaped_with').map((r) => [r.shapes, r.n === null]), [['f'.repeat(40), false]])
+  // While the move is worked out, no commit is named: the listings come from both.
+  assert.deepEqual(rows(after, 'shaped_with').map((r) => [r.shapes, r.at === null, JSON.parse(String(r.before))]), [['f'.repeat(40), false, [PINNED.commit]]])
+  for (const path of ['/', '/v1/markets']) {
+    const body = await (await fetch(url + path)).json()
+    assert.deepEqual([body.shapes, body.shapesMove], [null, { to: 'f'.repeat(40), from: [PINNED.commit] }], path)
+  }
   await after.count()
   assert.deepEqual(viewed, [])
   const listed = rows(after, 'listings').map((r) => [r.id, r.listed, r.why, r.says])
@@ -284,6 +291,169 @@ test('when the shapes move, every listing is worked out again from the entries h
     ['first', 0, 'fits', moved.shapes.checkEntry(OFFER.label, 'listing', { [choice.name]: answer(choice, first!) })],
     ['second', 1, null, null],
   ])
-  assert.deepEqual(rows(after, 'shaped_with').map((r) => [r.shapes, r.n]), [['f'.repeat(40), null]])
-  assert.equal((await (await fetch(`${url}/`)).json()).shapes, 'f'.repeat(40))
+  assert.deepEqual(rows(after, 'shaped_with').map((r) => [r.shapes, r.at, r.before]), [['f'.repeat(40), null, '[]']])
+  for (const path of ['/', '/v1/markets']) {
+    const body = await (await fetch(url + path)).json()
+    assert.deepEqual([body.shapes, body.shapesMove], ['f'.repeat(40), null], path)
+  }
+})
+
+test('an entry from a host the profile entry does not name waits for that host\'s feed to end, and on while a profile entry ahead of the clock is held; a forged one is dropped', async (t) => {
+  const p = await person(86, OFFER.label)
+  let clock = NOW
+  const named = await growingHost()
+  const [b, c] = [await growingHost(), await growingHost()]
+  t.after(() => [named, b, c].forEach((h) => h.server.close()))
+  const { index, url } = await startIndex([named.url, b.url, c.url], { now: () => clock })
+  t.after(() => index.close())
+  const folder = async () => (await get(url, `/v1/folders/${p.folder}`)).body
+  const at = (path: string) => rows(index, 'entries').filter((r) => r.path === path).map((r) => [r.host, r.id]).sort()
+
+  // Written at two hosts before the folder names them: kept, with one line for both copies.
+  const x = entry(p.writer, 'listing/x', { [text.name]: 'written before the folder moved' }, T + 2)
+  named.state.served = [profileOf(p, [named.url], T), await ownProof(p, T + 1)]
+  b.state.served = [x]
+  c.state.served = [x]
+  await index.pass()
+  assert.deepEqual((await folder()).ignored, [{ entry: x.id, path: 'listing/x', why: 'unnamed' }])
+  assert.deepEqual(at('listing/x'), [[b.url, x.id], [c.url, x.id]].sort())
+  // Their feeds end with no profile entry naming them: it goes.
+  b.state.done = c.state.done = true
+  await index.pass()
+  assert.deepEqual([at('listing/x'), (await folder()).ignored], [[], []])
+
+  // A profile entry ahead of the clock, signed; a forged one, from a host the folder does not name; a new listing there.
+  const ahead = profileOf(p, [named.url], NOW + 2 * MAX_FUTURE_MS)
+  const forged = badSignature(profileOf(p, [named.url], NOW + 3 * MAX_FUTURE_MS))
+  const y = entry(p.writer, 'listing/y', { [text.name]: 'written later' }, T + 3)
+  named.state.served = [...named.state.served, ahead]
+  b.state.served = [x, y, forged]
+  await index.pass()
+  // The forged one goes; the listing waits though its host's feed ended, while the signed one is held.
+  assert.deepEqual(rows(index, 'entries').filter((r) => r.id === forged.id), [])
+  assert.deepEqual((await folder()).ignored, [
+    { entry: y.id, path: 'listing/y', why: 'unnamed' },
+    { entry: ahead.id, path: 'profile', why: 'future' },
+  ])
+  // Its time come, the profile entry names one host still: what waited goes.
+  clock = NOW + 2 * MAX_FUTURE_MS
+  await index.pass()
+  assert.deepEqual([at('listing/y'), (await folder()).profile.entry, (await folder()).ignored], [[], ahead.id, []])
+})
+
+test('an entry under a deleted profile entry waits for its host\'s feed to end: a folder started again can list it pages later', async (t) => {
+  const p = await person(87, OFFER.label)
+  const host = await growingHost()
+  t.after(() => host.server.close())
+  const { index, url } = await startIndex([host.url], { now })
+  t.after(() => index.close())
+  const proof = await ownProof(p, T + 1)
+  const z = entry(p.writer, 'listing/z', { [text.name]: 'written after the delete' }, T + 3)
+  host.state.served = [profileOf(p, [host.url], T), proof, profileEntry(p.main, null, T + 2), z]
+  await index.pass()
+  const f = (await get(url, `/v1/folders/${p.folder}`)).body
+  assert.deepEqual([f.why, f.ignored], [
+    'deleted',
+    [
+      { entry: z.id, path: 'listing/z', why: 'deleted' },
+      { entry: proof.id, path: PROOFS + face.key, why: 'deleted' },
+    ].sort((m, n) => (m.path < n.path ? -1 : 1)),
+  ])
+  // Started again, the profile entry later in the feed: what waited counts.
+  host.state.served = [...host.state.served, profileOf(p, [host.url], T + 10)]
+  host.state.done = true
+  await index.pass()
+  assert.deepEqual([(await get(url, `/v1/folders/${p.folder}`)).body.counts, (await get(url, `/v1/listings/${p.folder}/z`)).body.listed], [true, true])
+})
+
+test('a clock that steps back past the profile entry counted has the folder counted whole; what waits stays till that entry is due again', async (t) => {
+  const p = await person(88, OFFER.label)
+  let clock = NOW
+  const served: Entry[] = []
+  const host = await fakeHost((after) => pagesOf(served)(after))
+  t.after(() => host.server.close())
+  const { index, url } = await startIndex([host.url], { now: () => clock })
+  t.after(() => index.close())
+  const p2 = profileOf(p, [host.url], NOW - 1000)
+  served.push(profileOf(p, [host.url], T), await ownProof(p, T + 1), entry(p.writer, 'listing/x', { [text.name]: 'one' }, T + 2), p2)
+  await index.pass()
+  const folder = async () => (await get(url, `/v1/folders/${p.folder}`)).body
+  assert.deepEqual([(await folder()).counts, (await folder()).profile.entry], [true, p2.id])
+
+  // The clock steps back: the profile entry counted is ahead of it. A new listing touches one path, and the folder is counted whole.
+  clock = NOW - 1000 - 2 * MAX_FUTURE_MS
+  served.push(entry(p.writer, 'listing/y', { [text.name]: 'two' }, T + 3))
+  await index.pass()
+  const back = await folder()
+  assert.deepEqual([back.counts, back.why, back.profile, back.proofs], [false, 'profile', null, []])
+  assert.deepEqual(
+    back.ignored.map((i: { path: string; why: string }) => [i.path, i.why]),
+    [
+      ['listing/x', 'unlisted'],
+      ['listing/y', 'unlisted'],
+      ['profile', 'future'],
+      [PROOFS + face.key, 'unlisted'],
+    ],
+  )
+  // The clock back where it was: it counts, with all that waited.
+  clock = NOW
+  await index.pass()
+  assert.deepEqual([(await folder()).counts, (await get(url, '/v1/listings?folder=' + p.folder)).body.listings.length], [true, 2])
+})
+
+test('a profile entry that changes nothing the other paths turn on views none of them: a forged one, a copy from another host, the same keys again, a new label', async (t) => {
+  const p = await person(89, OFFER.label)
+  let [aServed, bServed]: Entry[][] = [[], []]
+  const a = await fakeHost((after) => pagesOf(aServed)(after))
+  const b = await fakeHost((after) => pagesOf(bServed)(after))
+  t.after(() => [a, b].forEach((h) => h.server.close()))
+  const viewed = new Map<string, number>()
+  const { index, url } = await startIndex([a.url, b.url], { now, afterCount: (folder, n) => viewed.set(folder, n) })
+  t.after(() => index.close())
+  const p1 = profileOf(p, [a.url], T)
+  aServed = [p1, await ownProof(p, T + 1), ...Array.from({ length: 10 }, (_, i) => entry(p.writer, `listing/l${i}`, { [text.name]: `listing ${i}` }, T + 2 + i))]
+  await index.pass()
+  assert.equal(viewed.get(p.folder), 12)
+  const listed = async () => (await get(url, '/v1/listings?folder=' + p.folder)).body.listings.length
+
+  // A forged profile entry from a host the folder does not name: its two profile entries viewed, nothing else; it goes.
+  const forged = badSignature(profileOf(p, [b.url], T + 50))
+  bServed = [forged]
+  viewed.clear()
+  await index.pass()
+  assert.deepEqual([viewed.get(p.folder), rows(index, 'entries').some((r) => r.id === forged.id)], [2, false])
+  // A copy of its profile entry from that host: kept, and the same.
+  bServed = [forged, p1]
+  viewed.clear()
+  await index.pass()
+  assert.deepEqual([viewed.get(p.folder), await listed()], [2, 10])
+  // The same keys and hosts written again: three profile entries viewed; the older two go.
+  aServed = [...aServed, profileOf(p, [a.url], T + 60)]
+  viewed.clear()
+  await index.pass()
+  assert.deepEqual([viewed.get(p.folder), await listed(), (await get(url, `/v1/folders/${p.folder}`)).body.counts], [3, 10, true])
+  // A new label: its proof is checked again for it, and no longer holds; its listings are worked out again, unviewed.
+  aServed = [...aServed, profileOf(p, [a.url], T + 70, { label: OFFER.other })]
+  viewed.clear()
+  await index.pass()
+  const f = (await get(url, `/v1/folders/${p.folder}`)).body
+  assert.deepEqual([viewed.get(p.folder), f.why, f.proofs[0].why, await listed()], [2, 'unverified', 'proof', 0])
+})
+
+test('when the paths kept change, every host is read again from the start, every entry held as if served at the start', async (t) => {
+  const p = await person(90, OFFER.label)
+  const served: Entry[] = []
+  const host = await fakeHost((after) => pagesOf(served)(after))
+  t.after(() => host.server.close())
+  served.push(profileOf(p, [host.url], T), entry(p.writer, 'listing/x', { [text.name]: 'one' }, T + 1))
+  const dataDir = scratch()
+  const first = (await startIndex([host.url], { dataDir, now })).index
+  await first.pass()
+  assert.deepEqual(rows(first, 'entries').map((r) => Number(r.cursor)), [2, 2])
+  // As if read for other paths.
+  first.store.run("UPDATE hosts SET paths = 'profile'")
+  await first.close()
+  const again = (await startIndex([host.url], { dataDir, now })).index
+  t.after(() => again.close())
+  assert.deepEqual([rows(again, 'entries').map((r) => Number(r.cursor)), rows(again, 'hosts').map((r) => Number(r.cursor))], [[0, 0], [0]])
 })

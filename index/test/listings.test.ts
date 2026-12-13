@@ -51,7 +51,8 @@ test('a market folder\'s listings are listed, say why when not, and are found by
   const bad = entry(a.writer, 'listing/bad', { [choice!.name]: 'no such value' }, T + 4)
   const locked = await lockedEntry(a.writer, 'listing/locked', { [text!.name]: 'only for the folder key' }, T + 5, { count: 1, key: await folderKey(a.main.secret, 1) })
   const want = entry(b.writer, 'listing/want', { [text!.name]: 'Looking for a guide', [place!.name]: { lat: '38.71', lon: '-9.13', radiusKm: 3 }, [price!.name]: { amount: '30', currency: 'EUR' } }, T + 6)
-  await put(host.url, profileOf(a, [host.url], T, { folderKey: 1 }), await ownProof(a, T), one, two, three, bad, locked)
+  // Its profile entry names a host this index does not read too: no file is fetched from there.
+  await put(host.url, profileOf(a, [host.url, 'https://elsewhere.example'], T, { folderKey: 1 }), await ownProof(a, T), one, two, three, bad, locked)
   await put(host.url, profileOf(b, [host.url], T), await ownProof(b, T), want)
   await index.pass()
 
@@ -67,7 +68,7 @@ test('a market folder\'s listings are listed, say why when not, and are found by
   assert.equal(markets.markets.filter((x: { offers: number; requests: number }) => x.offers + x.requests > 0).length, 1)
   assert.deepEqual([(await get(url, '/')).body.listings, (await get(url, '/')).body.shapes], [4, PINNED.commit])
 
-  // One listing: its body as written, and where each file is fetched from the folder's hosts.
+  // One listing: its body as written, and where each file is fetched from the folder's hosts this index reads.
   const shown = (await get(url, `/v1/listings/${a.folder}/one`)).body
   assert.deepEqual(shown, {
     folder: a.folder,
@@ -129,6 +130,8 @@ test('a market folder\'s listings are listed, say why when not, and are found by
   // By a market's own fields, with the shapes' match: an offer's price at most the one asked.
   assert.deepEqual(ids((await get(url, q({ market: OFFER.market, [`f.${choice!.name}`]: values[0] }))).body), ['one'])
   assert.deepEqual(ids((await get(url, q({ market: OFFER.market, [`f.${choice!.name}`]: [values[0], values[1]], folder: a.folder }))).body), ['two', 'one'])
+  // A value given again counts once.
+  assert.deepEqual(ids((await get(url, q({ market: OFFER.market, [`f.${choice!.name}`]: Array(20).fill(values[0]) }))).body), ['one'])
   assert.deepEqual(ids((await get(url, q({ market: OFFER.market, side: 'offers', [`f.${price!.name}`]: { amount: '30', currency: 'EUR' } }))).body), ['one'])
   assert.deepEqual(ids((await get(url, q({ market: OFFER.market, side: 'requests', [`f.${price!.name}`]: { amount: '25', currency: 'EUR' } }))).body), ['want'])
   assert.deepEqual(ids((await get(url, q({ market: OFFER.market, side: 'requests', [`f.${price!.name}`]: { amount: '35', currency: 'EUR' } }))).body), [])
@@ -147,6 +150,13 @@ test('a market folder\'s listings are listed, say why when not, and are found by
     [{ after: 'x' }, 'after'],
     [{ folder: 'x' }, 'folder'],
     [{ q: Array(11).fill('word').join(' ') }, 'q'],
+    [{ q: 'w'.repeat(33) }, 'q'],
+    [{ q: 'walk\0' }, 'q'],
+    [{ where: [lisbon, porto] }, 'where'],
+    [{ when: [{ on: '2027-03-10' }] }, 'when'],
+    [{ market: OFFER.market, [`f.${place!.name}`]: [lisbon] }, `f.${place!.name}`],
+    [{ market: OFFER.market, [`f.${choice!.name}`]: Array.from({ length: 17 }, (_, i) => `value ${i}`) }, `f.${choice!.name}`],
+    [{ market: OFFER.market, [`f.${choice!.name}`]: [] }, `f.${choice!.name}`],
     [{ near: 'x' }, 'near'],
   ] as const) {
     const res = await get(url, q(params))
@@ -214,4 +224,78 @@ test('a search visits at most searchScan listings a page: one that matches nothi
     cursor = page.cursor
   } while (cursor !== null)
   assert.equal(pages.length, 4)
+})
+
+test('a word in any script is found: a two-letter Korean one on the listing\'s own words, a longer one by the words index', async (t) => {
+  const host = await startHost()
+  const { index, url } = await startIndex([host.url])
+  t.after(async () => {
+    await index.close()
+    await host.close()
+  })
+  const a = await person(72, OFFER.label)
+  await put(host.url, profileOf(a, [host.url], T), await ownProof(a, T), entry(a.writer, 'listing/seoul', { [text!.name]: '서울 아파트' }, T + 1))
+  await index.pass()
+  for (const word of ['서울', '아파트']) assert.deepEqual(ids((await get(url, q({ q: word }))).body), ['seoul'], word)
+})
+
+test('with no time to spare, a page visits one listing, and the next page starts after it', async (t) => {
+  const host = await startHost()
+  const { index, url } = await startIndex([host.url], { choices: { searchMs: 0 } })
+  t.after(async () => {
+    await index.close()
+    await host.close()
+  })
+  const a = await person(73, OFFER.label)
+  await put(host.url, profileOf(a, [host.url], T), await ownProof(a, T), ...['one', 'two', 'three'].map((name, i) => entry(a.writer, `listing/${name}`, { [text!.name]: name }, T + 1 + i)))
+  await index.pass()
+  const pages: string[][] = []
+  for (let cursor: string | null | undefined; cursor !== null; ) {
+    const page = (await get(url, q({ folder: a.folder, ...(cursor && { after: cursor }) }))).body
+    pages.push(ids(page))
+    cursor = page.cursor
+  }
+  assert.deepEqual(pages, [['three'], ['two'], ['one']])
+})
+
+test('listings at one ms take its 1,024 places, the next says why it is not listed; one at time 0 has its place', async (t) => {
+  const a = await person(76, OFFER.label)
+  const served: Entry[] = []
+  const host = await fakeHost((after) => pagesOf(served, 200)(after))
+  const { index, url } = await startIndex([host.url])
+  t.after(async () => {
+    await index.close()
+    host.server.close()
+  })
+  served.push(profileOf(a, [host.url], T), await ownProof(a, T), entry(a.writer, 'listing/zero', { [text!.name]: 'at time 0' }, 0))
+  for (let i = 0; i < 1025; i++) served.push(entry(a.writer, `listing/l${i}`, { [text!.name]: `listing ${i}` }, T + 1))
+  await index.pass()
+  const held = index.store.all('SELECT id, n, listed, why FROM listings')
+  const at = held.filter((r) => r.id !== 'zero')
+  assert.deepEqual([at.filter((r) => r.listed === 1).length, at.filter((r) => r.why === 'time').length], [1024, 1])
+  assert.ok(at.every((r) => (r.listed === 1 ? Number(r.n) >= (T + 1) * 1024 && Number(r.n) < (T + 2) * 1024 : r.n === null)))
+  const zero = held.find((r) => r.id === 'zero')!
+  assert.ok(zero.listed === 1 && Number(zero.n) >= 0 && Number(zero.n) < 1024, String(zero.n))
+  const late = at.find((r) => r.why === 'time')!
+  assert.deepEqual((await get(url, `/v1/listings/${a.folder}/${late.id}`)).body.why, 'time')
+  // The one at time 0 is the last a folder's search finds.
+  let last: string[] = []
+  for (let cursor: string | null | undefined; cursor !== null; ) {
+    const page = (await get(url, q({ folder: a.folder, ...(cursor && { after: cursor }) }))).body
+    if (page.listings.length) last = ids(page)
+    cursor = page.cursor
+  }
+  assert.equal(last.at(-1), 'zero')
+})
+
+test('an error SQLite raises on a search is answered 500 and logged by its code, never with the words searched', async (t) => {
+  const { index, url, logs } = await startIndex([])
+  t.after(() => index.close())
+  const real = index.store.get.bind(index.store)
+  index.store.get = (sql, ...params) => {
+    if (sql.includes('MATCH')) throw Object.assign(new Error(`fts5: syntax error near "${String(params[0])}"`), { code: 'ERR_SQLITE_ERROR', errcode: 1, errstr: 'SQL logic error' })
+    return real(sql, ...params)
+  }
+  assert.deepEqual(await get(url, q({ q: 'secretword' })), { status: 500, body: { error: 'failed' } })
+  assert.deepEqual(logs, ['500 GET /v1/listings: SQLite 1 SQL logic error'])
 })

@@ -9,14 +9,17 @@
 //   locked  it is not locked
 //   fits    checkEntry says it fits as a listing of the folder's label; else `says` holds its words.
 //           A People folder, or a label the pinned shapes do not hold, fails here, in its words
+//   time    one of the 1,024 places at its time, to the ms, is free (below)
 //
 // A listing's row keeps what search needs (`n`, its market and side) and why it is not listed; its
-// body stays in `entries`, read again when it is shown. Only listed listings have words and filter
-// values, so listings no one can find cost search nothing.
+// body stays in `entries`, read again when it is shown. Only listed listings have words, filter
+// values and a place, so listings no one can find cost search nothing.
 //
-// `n`, its place in newest-first order: its entry's time × 1,024, plus the first number free below
-// 1,024 at that ms, counting down; the words index's rowid too, so the words, the filters and the
-// listings walk in one order. Newest is the writer's own time.
+// `n`, a listed listing's place in newest-first order: its entry's time × 1,024, plus the highest of
+// the 1,024 places at that ms that is free, found by one query that reads at most those 1,024; the
+// words index's rowid too, so the words, the filters and the listings walk in one order. Newest is
+// the writer's own time. A time is never below 0, so neither is a place; past 1,024 listed at one ms,
+// the next is not listed (`time`) till it is worked out again.
 
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -30,7 +33,7 @@ export const SIDES = ['offers', 'requests'] as const
 export type Side = (typeof SIDES)[number]
 
 /** Why a listing is not listed, in the order checked. */
-export const LISTING_WHYS = ['folder', 'locked', 'fits'] as const
+export const LISTING_WHYS = ['folder', 'locked', 'fits', 'time'] as const
 export type ListingWhy = (typeof LISTING_WHYS)[number]
 
 /**
@@ -130,15 +133,22 @@ export function wordsOf(asked: Asked[], body: { [key: string]: unknown }): strin
       if (f.type === 'choice' && typeof a === 'string') lines.push(f.choices?.find((c) => c.value === a)?.label ?? a)
     }
   }
-  return lines.join('\n')
+  // Composed, as a query's words are, so a letter written in two ways is found either way.
+  return lines.join('\n').normalize('NFC')
 }
 
 /**
- * Text as the words index compares it: case aside, and the accents of Latin, Greek and Cyrillic
- * letters (Unicode's combining diacritical marks), as FTS5's `remove_diacritics 1` does. Used only
- * for words under three characters, which the index cannot find.
+ * Text as the words index compares it: case aside in every script with case, and accents aside on
+ * Latin letters only, as FTS5's `trigram remove_diacritics 1` does; then composed again (NFC), so a
+ * Hangul syllable, a voiced kana or a letter with its mark counts as the one character the index
+ * sees. Used to tell a word under three characters, which the index cannot find, and to look for one.
  */
-export const fold = (text: string): string => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+export const fold = (text: string): string =>
+  text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/(\p{Script=Latin})\p{Mn}+/gu, '$1')
+    .normalize('NFC')
 
 /** A filter value: what `filters` lists a listed listing under, and what search walks. */
 export const filter = {
@@ -240,13 +250,24 @@ export function heldFields(store: Store, folder: string, id: string, entry: stri
   return row ? readEntry(row.bytes as Uint8Array).fields : null
 }
 
-/** A place in newest-first order for an entry of this time: the first free below 1,024 at that ms, counting down. */
-function placeFor(store: Store, time: number): number {
-  const base = time * 1024
-  const low = store.get('SELECT min(n) AS n FROM listings WHERE n >= ? AND n < ?', base, base + 1024)!.n
-  let n = (low === null ? base + 1024 : Number(low)) - 1
-  while (store.get('SELECT 1 FROM listings WHERE n = ?', n)) n--
-  return n
+/** Places at one ms of a writer's time. */
+export const PLACES = 1024
+
+/**
+ * A listed listing's place in newest-first order, for an entry of this time: the highest of the
+ * PLACES at that ms that is free, or null when every one is taken. One query, reading at most those
+ * PLACES rows: the top one if free, else the highest one just below a taken one.
+ */
+function placeFor(store: Store, time: number): number | null {
+  const base = time * PLACES
+  const top = base + PLACES - 1
+  const n = store.get(
+    `SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM listings WHERE n = ?2) THEN ?2
+       ELSE (SELECT max(a.n) - 1 FROM listings a WHERE a.n > ?1 AND a.n <= ?2 AND NOT EXISTS (SELECT 1 FROM listings b WHERE b.n = a.n - 1)) END AS n`,
+    base,
+    top,
+  )!.n
+  return n === null ? null : Number(n)
 }
 
 /** A listed listing's words, filter values and count go; its row stays for the caller. */
@@ -271,11 +292,16 @@ export function putListing(c: ListingContext, folder: string, id: string, curren
   if (held && current && held.entry === current.id && !again) return
   if (held) {
     unindex(store, held)
-    store.run('DELETE FROM listings WHERE n = ?', held.n)
+    store.run('DELETE FROM listings WHERE folder = ? AND id = ?', folder, id)
   }
   if (!current) return
   const d = derive(c.pinned, folder, current.fields, state, c.cellDegrees)
-  const n = held && held.entry === current.id ? Number(held.n) : placeFor(store, current.fields.time)
+  // A place only for a listed listing: the one it had for the same entry, else a free one.
+  let n: number | null = null
+  if (d.why === null) {
+    n = held && held.entry === current.id && held.n !== null ? Number(held.n) : placeFor(store, current.fields.time)
+    if (n === null) d.why = 'time'
+  }
   store.run(
     'INSERT INTO listings (n, folder, id, entry, time, market, role, side, listed, why, says) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     n,
@@ -313,34 +339,46 @@ export function stateOf(store: Store, folder: string): FolderState {
 }
 
 /**
- * After the shapes move, every listing worked out again from its entry, held: no signature depends
- * on the shapes, so nothing is viewed again. From the newest down, `page` at a time, each in one
- * transaction with how far it got (`shaped_with.n`), with a turn for requests between; a stop
- * between two pages goes on from there at the next count.
+ * After the shapes or the grid move, every listing worked out again from its entry, held: no
+ * signature depends on them, so nothing is viewed again. Listed or not, the last written here
+ * first, by the row's own number: one written while the move goes on is worked out with the new
+ * shapes already, under a higher number. `page` at a time, each in one transaction with how far it
+ * got (`shaped_with.at`), with a turn for requests between; a stop between two pages goes on from
+ * there at the next count.
  */
 export async function relist(c: ListingContext & { stop?: AbortSignal; page?: number; turn: () => Promise<unknown> }): Promise<void> {
   const { store } = c
   for (;;) {
     if (c.stop?.aborted) return
-    const at = store.get('SELECT n FROM shaped_with')?.n
+    const at = store.get('SELECT at FROM shaped_with')?.at
     if (at === null || at === undefined) return
-    const rows = store.all('SELECT n, folder, id, entry FROM listings WHERE n < ? ORDER BY n DESC LIMIT ?', at, c.page ?? 200)
+    const rows = store.all('SELECT rowid AS r, folder, id, entry FROM listings WHERE rowid < ? ORDER BY rowid DESC LIMIT ?', at, c.page ?? 200)
     store.tx(() => {
       for (const row of rows) {
         const folder = String(row.folder)
         const fields = heldFields(store, folder, String(row.id), String(row.entry))
         putListing(c, folder, String(row.id), fields && { id: String(row.entry), fields }, stateOf(store, folder), true)
       }
-      store.run('UPDATE shaped_with SET n = ?', rows.length ? Number(rows.at(-1)!.n) : null)
+      if (rows.length) store.run('UPDATE shaped_with SET at = ?', Number(rows.at(-1)!.r))
+      else store.run("UPDATE shaped_with SET at = NULL, before = '[]'")
     })
     await c.turn()
   }
 }
 
-/** A listing as every route shows it: its row, its folder's, and its entry as held. */
-export function listingAnswer(store: Store, row: Row, fields: Fields | null) {
+/** The shapes commit every listing is worked out with; while a move is worked out, none, and the move: the commit it goes to and those it comes from. */
+export function shapesOf(store: Store): { shapes: string | null; shapesMove: { to: string; from: string[] } | null } {
+  const row = store.get('SELECT shapes, at, before FROM shaped_with')
+  if (!row) return { shapes: null, shapesMove: null }
+  if (row.at === null) return { shapes: String(row.shapes), shapesMove: null }
+  return { shapes: null, shapesMove: { to: String(row.shapes), from: JSON.parse(String(row.before)) as string[] } }
+}
+
+/** A listing as every route shows it: its row, its folder's, and its entry as held; `read`, the hosts this index reads. */
+export function listingAnswer(store: Store, row: Row, fields: Fields | null, read: readonly string[]) {
   const f = store.get('SELECT counts, label, profile_id, hosts FROM folders WHERE folder = ?', row.folder)
-  const hosts = f ? (JSON.parse(String(f.hosts)) as string[]) : []
+  // Only hosts this index reads: a profile entry can name any origin.
+  const hosts = f ? (JSON.parse(String(f.hosts)) as string[]).filter((h) => read.includes(h)) : []
   const open = fields !== null && fields.locked === undefined
   return {
     folder: row.folder,
@@ -356,7 +394,7 @@ export function listingAnswer(store: Store, row: Row, fields: Fields | null) {
     why: row.why ?? null,
     says: row.says ?? null,
     body: open ? (fields.body ?? null) : null,
-    // Where each file is fetched: from every host the folder's profile entry names, by its hash, as hosts writes it.
+    // Where each file is fetched: from each host its folder names that this index reads, by its hash, as hosts writes it.
     files: open ? (fields.files ?? []).map((file) => ({ ...file, urls: hosts.map((h) => `${h}/v1/files/${file.sha256}`) })) : [],
   }
 }

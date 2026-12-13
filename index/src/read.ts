@@ -3,13 +3,14 @@
 // CHOICES.pages a pass, so one host cannot keep a pass from the others and from its count. Each page
 // is taken in one transaction with the cursor it ends at, so a stop between pages loses nothing and
 // a page is never taken twice. A page that fails (cut short, a cursor that does not move, a timeout,
-// a guard's refusal) takes nothing: the host's row says why, and the next pass asks from the same
-// cursor.
+// a guard's refusal) takes nothing: the host's row says why, in words that name no network address
+// (failureOf), and the next pass asks from the same cursor.
 //
-// Reading only stores. Every entry at a kept path is kept as the host served it, by host and id,
-// locked or not, whatever it says: nothing is replaced or dropped on the way in, since nothing is
-// checked yet. Which entry counts, and what goes, is for the count (count.ts), once the folder is
-// viewed with every signature checked.
+// Reading only stores. What the standard's `readPage` refuses (no entry, or too large) is skipped,
+// and so is an entry at a path not kept; every other entry is kept as the host served it, by host
+// and id, locked or not, whatever it says, and one already held from that host is not taken twice.
+// Nothing else is checked on the way in: which entry counts, and what goes, is for the count
+// (count.ts), once the folder is viewed with every signature checked.
 //
 // A new entry touches its path in its folder, to be counted again alone; a new profile entry touches
 // its whole folder, since every path turns on it (count.ts). When a read reaches the end of a feed,
@@ -17,8 +18,9 @@
 // waiting there for a profile entry that lists its key is then dropped, since the host has served
 // all it holds. A profile entry never waits, so its path is not touched then.
 
-import { type Entry, PROFILE_PATH, readPage } from '@foundationforest/hosts'
+import { type Entry, HostError, PROFILE_PATH, readPage } from '@foundationforest/hosts'
 import { CHOICES } from './choices.ts'
+import { refusalIn } from './fetch.ts'
 import { KEPT, isKept } from './paths.ts'
 import type { Store } from './store.ts'
 
@@ -50,7 +52,7 @@ export async function readHost(c: ReadContext, host: string, pages: number = CHO
     } catch (err) {
       // Stopped (close): nothing went wrong with the host, so nothing is said of it.
       if (c.signal?.aborted) return false
-      const why = (err as Error).message || String(err)
+      const why = failureOf(host, err)
       store.run('UPDATE hosts SET failed = ? WHERE host = ?', why, host)
       c.log(`${host}: ${why}`)
       return false
@@ -71,6 +73,20 @@ export async function readHost(c: ReadContext, host: string, pages: number = CHO
     cursor = next
     await c.afterPage?.(host, cursor)
   }
+}
+
+/**
+ * Why a page failed, as the host's row keeps it and GET / shows it. A host's own words are left out
+ * (an error's text, a cursor it wrote), since a host can write a network address in them; the guard's
+ * refusals and the standard's other errors name only the host as listed and numbers.
+ */
+export function failureOf(host: string, err: unknown): string {
+  const refused = refusalIn(err)
+  if (refused) return refused.message
+  if (err instanceof HostError) return `${host} answered ${err.code}`
+  const message = err instanceof Error ? err.message : ''
+  if (message.includes('gave a cursor that is not a whole number')) return `${host} gave a cursor that is not a whole number`
+  return message || 'failed'
 }
 
 /** One entry a host served, on the page that ends at `cursor`: kept as served, at a kept path. */

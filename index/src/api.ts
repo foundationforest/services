@@ -4,13 +4,14 @@
 //
 // Errors are `{ error }`: 400 `bad_request` (a search's adds `why`, the parameter and what it
 // takes), 404 `unknown` (a route or an id it does not hold), 405 `method`, and 500 `failed`, a
-// failure of its own, logged with its route and never with the id or the search asked.
+// failure of its own, logged with its route and never with the id or the search asked: an error
+// SQLite raises on a search is logged by its code alone, since its words can quote the search.
 
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http'
 import { idBytesOf } from '@foundationforest/hosts'
 import { profileIdNumber } from '@foundationforest/keys'
 import type { Index } from './index.ts'
-import { heldFields, listingAnswer } from './listings.ts'
+import { heldFields, listingAnswer, shapesOf } from './listings.ts'
 import { KEPT, LISTINGS, PROOFS, isListing } from './paths.ts'
 import { parseQuery, search } from './search.ts'
 import type { Row } from './store.ts'
@@ -81,7 +82,7 @@ function about(index: Index) {
       return { host: h, cursor: Number(r.cursor), read: num(r.read), failed: r.failed ?? null }
     }),
     verifiers: index.lists.verifiers,
-    shapes: index.pinned.commit,
+    ...shapesOf(index.store),
     paths: KEPT,
     readSeconds: index.readSeconds,
     folders: count(index, 'SELECT count(*) AS n FROM folders'),
@@ -96,6 +97,9 @@ const num = (v: Row[string] | undefined): number | null => (v === null || v === 
 function folder(index: Index, id: string): Answer {
   if (!idBytesOf(id)) return fail(400, 'bad_request')
   const f = index.store.get('SELECT * FROM folders WHERE folder = ?', id)
+  // Held but not counted yet: it says so, as every folder it holds can be read here.
+  if (!f && index.store.get('SELECT 1 FROM entries WHERE folder = ? LIMIT 1', id))
+    return ok({ folder: id, counts: false, why: 'uncounted', profileId: null, profile: null, proofs: [], ignored: [], listings: { listed: 0, notListed: [] } })
   if (!f) return fail(404, 'unknown')
   const proofs = index.store.all('SELECT * FROM proofs WHERE folder = ? ORDER BY path', id)
   return ok({
@@ -154,7 +158,7 @@ function seen(index: Index, query: URLSearchParams): Answer {
 function markets(index: Index) {
   const tally = new Map(index.store.all('SELECT market, side, listed FROM tally').map((r) => [`${r.market} ${r.side}`, Number(r.listed)]))
   return {
-    shapes: index.pinned.commit,
+    ...shapesOf(index.store),
     markets: index.pinned.shapes.directory.markets.map((m) => ({
       name: m.name,
       summary: m.summary,
@@ -172,12 +176,19 @@ function listing(index: Index, folder: string, id: string): Answer {
   if (!idBytesOf(folder) || !isListing(LISTINGS + id)) return fail(400, 'bad_request')
   const row = index.store.get('SELECT * FROM listings WHERE folder = ? AND id = ?', folder, id)
   if (!row) return fail(404, 'unknown')
-  return ok(listingAnswer(index.store, row, heldFields(index.store, folder, id, String(row.entry))))
+  return ok(listingAnswer(index.store, row, heldFields(index.store, folder, id, String(row.entry)), index.lists.hosts))
 }
 
 /** A page of a search. */
 function listings(index: Index, params: URLSearchParams): Answer {
   const q = parseQuery(index.pinned, index.choices, params)
   if ('why' in q) return fail(400, 'bad_request', q.why)
-  return ok({ order: 'newest', ...search(index.store, index.pinned, index.choices, q, index.now()) })
+  try {
+    return ok({ order: 'newest', ...search(index.store, index.pinned, index.choices, q, index.now(), index.lists.hosts) })
+  } catch (err) {
+    const e = err as { code?: unknown; errcode?: unknown; errstr?: unknown }
+    if (e?.code !== 'ERR_SQLITE_ERROR') throw err
+    index.log(`500 GET /v1/listings: SQLite ${String(e.errcode)} ${String(e.errstr)}`)
+    return fail(500, 'failed')
+  }
 }

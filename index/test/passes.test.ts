@@ -43,7 +43,7 @@ test('a host with more than a pass reads is read over passes, with a count betwe
   assert.deepEqual([after.hosts[0].cursor, typeof after.hosts[0].read], [all, 'number'])
 })
 
-test('a folder that cannot be counted is logged with its folder id and stays touched; the others are counted', async (t) => {
+test('a folder that cannot be counted is logged with its folder id and stays touched; the others are counted, and no first-seen row goes', async (t) => {
   let entries: Entry[] = []
   const host = await fakeHost((after) => pagesOf(entries)(after))
   const { persons, entries: made } = await folders(2, 130, host.url)
@@ -61,6 +61,15 @@ test('a folder that cannot be counted is logged with its folder id and stays tou
   assert.deepEqual(rows(index, 'folders').map((r) => r.folder), persons.map((p) => p.folder).sort())
   assert.deepEqual(rows(index, 'touched'), [{ folder: broken }])
   assert.ok(logs.length >= 1 && logs.every((l) => l.startsWith(`folder ${broken} could not be counted: `)), logs.join('\n'))
+
+  // A first-seen row no folder counted shows: kept while one could not be counted, since it may show it.
+  index.store.run('INSERT INTO seen (key, profile_id, first) VALUES (?, ?, ?)', 'a key', 'a profile id', T)
+  await index.pass()
+  assert.equal(rows(index, 'seen').length, 1)
+  // Counted at last, the row goes.
+  index.store.run('DELETE FROM entries WHERE folder = ?', broken)
+  await index.pass()
+  assert.deepEqual([rows(index, 'seen'), rows(index, 'touched')], [[], []])
 })
 
 test('a long count lets a request be answered between two folders', async (t) => {

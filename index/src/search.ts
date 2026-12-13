@@ -14,7 +14,14 @@
 //   4. A profile id shows once a page, at its newest listing there, unless the search asks for one
 //      folder.
 //   5. Stop at a page found, after searchScan listings visited, or after searchMs: the cursor is the
-//      last visited, null at the end, so a page can come back short with a cursor.
+//      last visited, null at the end, so a page can come back short with a cursor. The time is
+//      checked inside every loop: counting the drivers (a driver not counted in time is not
+//      picked), filling the walk, and each filter on a listing. A listing the time cuts short is
+//      not visited, and the next page starts at it; the first listing of a page is always visited,
+//      so every page moves on.
+//
+// What a search can ask is bounded too: a place or a date filter takes one answer, any other list
+// at most LIST different ones, and `q` at most WORDS words of WORD_LENGTH characters.
 //
 // Nothing about a search is kept.
 
@@ -28,7 +35,9 @@ import type { Row, Store } from './store.ts'
 export const ORDERS = ['newest'] as const
 /** Words a search takes at most, and characters a word. */
 const WORDS = 10
-const WORD_LENGTH = 100
+const WORD_LENGTH = 32
+/** Different answers a field filter's list takes at most. */
+const LIST = 16
 /** Listings a driver is counted up to, to pick the smallest. */
 const DRIVER_COUNT = 10_000
 /** Rows read from one list at a time. */
@@ -62,6 +71,8 @@ const json = (text: string): { value: unknown } | null => {
   }
 }
 const many = (v: unknown): unknown[] => (Array.isArray(v) ? v : [v])
+/** A list's answers, each once. */
+const once = (list: unknown[]): unknown[] => [...new Map(list.map((x) => [JSON.stringify(x), x])).values()]
 
 /** A place's or a date's index values with its catch-all, or null when the answer is too wide or long for one. */
 function groupOf(values: string[][], all: string): string[] | null {
@@ -88,19 +99,26 @@ export function parseQuery(pinned: Pinned, choices: Choices, params: URLSearchPa
   const folder = params.get('folder') ?? undefined
   if (folder !== undefined && !idBytesOf(folder)) return { why: 'folder: a folder id' }
 
-  const all = (params.get('q') ?? '').split(/\s+/u).filter((w) => w !== '')
+  const text = params.get('q') ?? ''
+  // SQLite's full-text query cannot hold a NUL.
+  if (text.includes('\0')) return { why: 'q: words, with no NUL character' }
+  const all = text
+    .split(/\s+/u)
+    .filter((w) => w !== '')
+    .map((w) => w.normalize('NFC'))
   if (all.length > WORDS || all.some((w) => [...w].length > WORD_LENGTH)) return { why: `q: at most ${WORDS} words, each at most ${WORD_LENGTH} characters` }
   const words = all.filter((w) => [...fold(w)].length >= 3)
   const short = all.filter((w) => [...fold(w)].length < 3).map(fold)
 
   type Typed = { value: unknown; group: string[] | null }
+  // One answer: a place or a date is one area or one stretch, and one keeps the lists a search walks few.
   const typed = (name: string, read: (v: unknown) => string[] | null, catchAll: string, what: string): Typed | Bad | undefined => {
     const text = params.get(name)
     if (text === null) return undefined
     const v = json(text)
-    const values = v === null ? null : many(v.value).map(read)
-    if (!values || !values.length || values.some((x) => x === null)) return { why: `${name}: ${what}, in JSON` }
-    return { value: v!.value, group: groupOf(values as string[][], catchAll) }
+    const values = v === null || Array.isArray(v.value) ? null : read(v.value)
+    if (!values) return { why: `${name}: ${what}, in JSON, one` }
+    return { value: v!.value, group: groupOf([values], catchAll) }
   }
   const place = (v: unknown) => placeFilters(v, choices.cellDegrees)
   const where = typed('where', place, WIDE, 'a place as the shapes write one, { "lat", "lon", "radiusKm" }')
@@ -119,21 +137,23 @@ export function parseQuery(pinned: Pinned, choices: Choices, params: URLSearchPa
       .find((f) => f.name === name)
     if (!field) return { why: `${key}: not a field of ${market}${side ? `'s ${side}` : ''}` }
     if (READ_NOT_MATCHED.has(field.type)) return { why: `${key}: a ${field.type} is read, not matched` }
+    if (field.type === 'place' || field.type === 'date') {
+      const t = typed(key, field.type === 'place' ? place : dateFilters, field.type === 'place' ? WIDE : LONG, field.takes)
+      if (t && 'why' in t) return t as Bad
+      fields.push({ field, ...(t as Typed) })
+      continue
+    }
     const v = json(params.get(key)!)
-    if (v === null) return { why: `${key}: an answer or a list of answers, in JSON` }
+    const list = v === null ? [] : once(many(v.value))
+    if (v === null || !list.length || list.length > LIST) return { why: `${key}: an answer or a list of 1 to ${LIST} different answers, in JSON` }
+    const value = Array.isArray(v.value) ? list : v.value
     let group: string[] | null = null
     if (field.type === 'choice') {
       const values = valuesOf(field, pinned.shapes.lists)
-      if (!many(v.value).every((x) => typeof x === 'string' && values.includes(x))) return { why: `${key}: ${field.takes}` }
-      group = many(v.value).map((x) => filter.choice(market, name, x as string))
+      if (!list.every((x) => typeof x === 'string' && values.includes(x))) return { why: `${key}: ${field.takes}` }
+      group = list.map((x) => filter.choice(market, name, x as string))
     }
-    if (field.type === 'place' || field.type === 'date') {
-      const read = field.type === 'place' ? place : dateFilters
-      const values = many(v.value).map(read)
-      if (values.some((x) => x === null)) return { why: `${key}: ${field.takes}` }
-      group = groupOf(values as string[][], field.type === 'place' ? WIDE : LONG)
-    }
-    fields.push({ field, value: v.value, group })
+    fields.push({ field, value, group })
   }
   return { market, side, words, short, where: where as Typed | undefined, when: when as Typed | undefined, fields, folder, after: afterText === null ? undefined : Number(afterText) }
 }
@@ -141,13 +161,17 @@ export function parseQuery(pinned: Pinned, choices: Choices, params: URLSearchPa
 /** The listings' `n`, newest first, below a cursor: one list, or several merged. */
 class Walk {
   private readonly lists: Array<{ next: (below: number) => number[]; rows: number[]; below: number; done: boolean }>
+  private readonly late: () => boolean
 
-  constructor(lists: Array<(below: number) => number[]>, start: number) {
+  /** `late` is asked before each fill: when it says so, the walk stops where it is (null). */
+  constructor(lists: Array<(below: number) => number[]>, start: number, late: () => boolean) {
     this.lists = lists.map((next) => ({ next, rows: [], below: start, done: false }))
+    this.late = late
   }
 
-  private head(l: Walk['lists'][number]): number | undefined {
+  private head(l: Walk['lists'][number]): number | undefined | null {
     if (!l.rows.length && !l.done) {
+      if (this.late()) return null
       l.rows = l.next(l.below)
       if (l.rows.length < BATCH) l.done = true
       if (l.rows.length) l.below = l.rows.at(-1)!
@@ -155,19 +179,20 @@ class Walk {
     return l.rows[0]
   }
 
-  /** The next `n`, or undefined at the end. */
-  peek(): number | undefined {
+  /** The next `n`, undefined at the end, or null when late. */
+  peek(): number | undefined | null {
     let top: number | undefined
     for (const l of this.lists) {
       const h = this.head(l)
+      if (h === null) return null
       if (h !== undefined && (top === undefined || h > top)) top = h
     }
     return top
   }
 
-  take(): number | undefined {
+  take(): number | undefined | null {
     const top = this.peek()
-    if (top !== undefined) for (const l of this.lists) if (l.rows[0] === top) l.rows.shift()
+    if (typeof top === 'number') for (const l of this.lists) if (l.rows[0] === top) l.rows.shift()
     return top
   }
 }
@@ -177,10 +202,14 @@ const ftsOf = (words: string[]) => words.map((w) => `"${w.replaceAll('"', '""')}
 
 export type Found = { listings: ReturnType<typeof listingAnswer>[]; cursor: string | null }
 
-/** One page of a search, at the index's clock. */
-export function search(store: Store, pinned: Pinned, choices: Choices, q: Query, now: number): Found {
+/** One page of a search, at the index's clock; `read`, the hosts this index reads. */
+export function search(store: Store, pinned: Pinned, choices: Choices, q: Query, now: number, read: readonly string[]): Found {
   const started = performance.now()
+  const late = () => performance.now() - started >= choices.searchMs
   const today = new Date(now).toISOString().slice(0, 10)
+  let visited = 0
+  // Until a listing is visited, the time cuts nothing short but the drivers' counts.
+  const lateAfterOne = () => visited > 0 && late()
 
   // The filters with an index, each a union of filter values.
   const base = q.market !== undefined ? (q.side ? [filter.side(q.market, q.side)] : SIDES.map((s) => filter.side(q.market!, s))) : (q.side ? [q.side] : SIDES).map(filter.anySide)
@@ -191,22 +220,24 @@ export function search(store: Store, pinned: Pinned, choices: Choices, q: Query,
   for (const f of q.fields) if (f.group) groups.push(f.group)
   const fts = q.words.length ? ftsOf(q.words) : null
 
-  // 1. The driver: the smallest, counted up to DRIVER_COUNT.
-  const sizeOf = (group: string[]) => {
+  // 1. The driver: the smallest counted, each up to DRIVER_COUNT; when the time runs out, the smallest so far.
+  const sizeOf = (group: string[]): number | null => {
     let n = 0
     for (const value of group) {
+      if (late()) return null
       n += Number(store.get('SELECT count(*) AS n FROM (SELECT 1 FROM filters WHERE filter = ? LIMIT ?)', value, DRIVER_COUNT - n)!.n)
       if (n >= DRIVER_COUNT) break
     }
     return n
   }
-  let driver: string[] | 'words' = groups[0]!
-  let smallest = sizeOf(driver)
-  for (const group of groups.slice(1)) {
+  let driver: string[] | 'words' = base
+  let smallest = Infinity
+  for (const group of groups) {
     const n = sizeOf(group)
+    if (n === null) break
     if (n < smallest) [driver, smallest] = [group, n]
   }
-  if (fts !== null && Number(store.get('SELECT count(*) AS n FROM (SELECT 1 FROM words WHERE words MATCH ? LIMIT ?)', fts, DRIVER_COUNT)!.n) < smallest) driver = 'words'
+  if (fts !== null && !late() && Number(store.get('SELECT count(*) AS n FROM (SELECT 1 FROM words WHERE words MATCH ? LIMIT ?)', fts, DRIVER_COUNT)!.n) < smallest) driver = 'words'
 
   // 2. Walk it, newest first, from the cursor.
   const start = q.after ?? Number.MAX_SAFE_INTEGER
@@ -215,12 +246,18 @@ export function search(store: Store, pinned: Pinned, choices: Choices, q: Query,
       ? [(below) => store.all('SELECT rowid AS n FROM words WHERE words MATCH ? AND rowid < ? ORDER BY rowid DESC LIMIT ?', fts!, below, BATCH).map((r) => Number(r.n))]
       : driver.map((value) => (below: number) => store.all('SELECT n FROM filters WHERE filter = ? AND n < ? ORDER BY n DESC LIMIT ?', value, below, BATCH).map((r) => Number(r.n))),
     start,
+    lateAfterOne,
   )
-  const others = groups.filter((g) => g !== driver)
+  const others = groups.filter((g) => g !== driver).map((g) => JSON.stringify(g))
 
-  // 3. Every other filter, on each listing visited.
-  const answers = (n: number): { row: Row; fields: NonNullable<ReturnType<typeof heldFields>> } | null => {
-    if (others.some((g) => !g.some((value) => store.get('SELECT 1 FROM filters WHERE filter = ? AND n = ?', value, n)))) return null
+  // 3. Every other filter, on each listing visited; 'late' when the time cuts it short.
+  type Hit = { row: Row; fields: NonNullable<ReturnType<typeof heldFields>> }
+  const answers = (n: number): Hit | null | 'late' => {
+    for (const g of others) {
+      if (lateAfterOne()) return 'late'
+      if (!store.get('SELECT 1 FROM filters WHERE n = ? AND filter IN (SELECT value FROM json_each(?)) LIMIT 1', n, g)) return null
+    }
+    if (lateAfterOne()) return 'late'
     if (fts !== null && driver !== 'words' && !store.get('SELECT 1 FROM words WHERE words MATCH ? AND rowid = ?', fts, n)) return null
     const row = store.get('SELECT * FROM listings WHERE n = ? AND listed = 1', n)
     if (!row) return null
@@ -233,12 +270,22 @@ export function search(store: Store, pinned: Pinned, choices: Choices, q: Query,
       const text = fold(wordsOf(asked, body))
       if (!q.short.every((w) => text.includes(w))) return null
     }
-    const answered = (f: Asked, value: unknown) => Object.hasOwn(body, f.name) && matches(pinned, f, side, body[f.name], value, today)
-    if (q.where && !asked.some((f) => f.type === 'place' && answered(f, q.where!.value))) return null
-    if (q.when && !asked.some((f) => f.type === 'date' && answered(f, q.when!.value))) return null
-    for (const f of q.fields) {
-      const own = asked.find((a) => a.name === f.field.name)
-      if (!own || !answered(own, f.value)) return null
+    // Each comparison `match` makes, one at a time, with the time checked before each.
+    const checks: Array<{ field: Asked; value: unknown }[]> = []
+    if (q.where) checks.push(asked.filter((f) => f.type === 'place').map((field) => ({ field, value: q.where!.value })))
+    if (q.when) checks.push(asked.filter((f) => f.type === 'date').map((field) => ({ field, value: q.when!.value })))
+    for (const f of q.fields) checks.push(asked.filter((a) => a.name === f.field.name).map((field) => ({ field, value: f.value })))
+    // Each check passes when any of its fields answers it.
+    for (const check of checks) {
+      let passes = false
+      for (const { field, value } of check) {
+        if (lateAfterOne()) return 'late'
+        if (Object.hasOwn(body, field.name) && matches(pinned, field, side, body[field.name], value, today)) {
+          passes = true
+          break
+        }
+      }
+      if (!passes) return null
     }
     return { row, fields }
   }
@@ -246,28 +293,30 @@ export function search(store: Store, pinned: Pinned, choices: Choices, q: Query,
   // 4 and 5: a profile id once a page; stop at a page, the scan or the time.
   const found: Found['listings'] = []
   const shown = new Set<string>()
-  let visited = 0
   let last: number | undefined
-  // At least one listing is visited, so every page moves the cursor on.
+  let end = false
   for (;;) {
+    if (found.length === choices.searchPage || visited === choices.searchScan || lateAfterOne()) break
     const n = walk.take()
+    if (n === null) break
     if (n === undefined) {
-      last = undefined
+      end = true
       break
     }
+    const hit = answers(n)
+    if (hit === 'late') break
     visited++
     last = n
-    const hit = answers(n)
-    if (hit && q.folder !== undefined) found.push(listingAnswer(store, hit.row, hit.fields))
+    if (hit && q.folder !== undefined) found.push(listingAnswer(store, hit.row, hit.fields, read))
     else if (hit) {
       const id = String(store.get('SELECT profile_id FROM folders WHERE folder = ?', hit.row.folder)?.profile_id)
       if (!shown.has(id)) {
         shown.add(id)
-        found.push(listingAnswer(store, hit.row, hit.fields))
+        found.push(listingAnswer(store, hit.row, hit.fields, read))
       }
     }
-    if (found.length === choices.searchPage || visited === choices.searchScan || performance.now() - started >= choices.searchMs) break
   }
-  const cursor = last === undefined || walk.peek() === undefined ? null : String(last)
+  // A listing the time cut short is the next page's first: the cursor stays before it.
+  const cursor = end || last === undefined || walk.peek() === undefined ? null : String(last)
   return { listings: found, cursor }
 }
