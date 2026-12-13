@@ -40,6 +40,7 @@ import { DiditClient, DiditUnavailable, type Decision, numberHash } from '../src
 import { ID_FACTS, PHOTO, RECIPE, faceList, idList, saltsOf } from '../src/facts.ts'
 import { referenceHash } from '../src/gift.ts'
 import { INFO, SECRET_FILE, parseSecret, secretFrom } from '../src/secret.ts'
+import type { Hold } from '../src/stripe.ts'
 import { DELETE_AFTER_MS, DELETED_KEPT_MS, FACE_KEPT_MS, HOLD_FOR_MS, HOLDS_EVERY_MS, OPEN_FOR_MS, PAYMENT_KEPT_MS, PAYS_FOR_MS, SAME_FACE, SIGNED_FOR_MS, USER_KEPT_MS, USERS_EVERY_MS, faceUntil, keepDays, lockPayment } from '../src/server.ts'
 import { AGREE, CANCEL_RIGHT, CONSENT, DELETION, FACE_CONSENT, readConfig, startVerifier, type Verifier } from '../src/service.ts'
 import { fromBytes32 } from '../src/number.ts'
@@ -2382,7 +2383,93 @@ test('one payment, one ID check’s signatures, from a session it opened: a try 
   }
 })
 
-test('a payment’s last try refused while an older session of it has its hold taken: the older one still keeps its signatures for the money taken', async () => {
+test('the price is taken only after the signature is kept: Stripe failing to take it, once, the signature is still kept and given, and the hourly search releases the hold', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    const payment = await h.paid(n)
+    const session = await h.idSession(passedId('kai', doc('Kai')), n, payment)
+    // Stripe fails every time it is asked to take the hold, as if the verifier stopped right after the keep.
+    const capture = h.payments.capture.bind(h.payments)
+    let tries = 0
+    h.payments.capture = async () => {
+      tries++
+      throw new PaymentUnavailable('Stripe answered 500 to a capture', { status: 500, codes: ['api_error'] })
+    }
+    const asked = h.payments.asked
+    const signed = await idSignature(h, session, n)
+    assert.equal(signed.status, 200, JSON.stringify(signed.body))
+    assert.equal(tries, 1, 'asked once, inside the queue every check shares')
+    assert.equal(h.payments.asked, asked + 1, 'Stripe asked for the payment once: the look, carried into the taking')
+    assert.equal(h.logs.at(-1), 'verifier: a hold could not be taken at Stripe after its signature was kept, left for the hourly search (PaymentUnavailable 500 api_error)')
+    assert.equal(own(signed.body.id).facts, own((await signatureBack(h, n)).body.id[0]).facts, 'kept')
+    assert.equal(h.payments.state(payment), 'held', 'nothing taken')
+    h.payments.capture = capture
+    // The same session, asked again within its hour, gives the same signature and takes nothing.
+    const again = await idSignature(h, session, n)
+    assert.equal(again.status, 200)
+    assert.equal(own(again.body.id).facts, own(signed.body.id).facts)
+    assert.equal(h.payments.state(payment), 'held')
+    // The payment is used up: it opens no other check.
+    assert.equal((await h.post('/id/session', h.opening(payment))).status, 409)
+    // The hourly search releases the hold once it is old enough.
+    h.later(HOLD_FOR_MS + 1)
+    await h.verifier.sweep()
+    assert.equal(h.payments.state(payment), 'cancelled')
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('closing waits for a check between keeping its signature and taking its hold, so a deploy leaves none untaken', async () => {
+  const h = await start()
+  const n = await aNumber()
+  const payment = await h.paid(n)
+  const session = await h.idSession(passedId('mia', doc('Mia')), n, payment)
+  // Stripe answers the taking only after the verifier is told to close.
+  const capture = h.payments.capture.bind(h.payments)
+  let atStripe!: () => void
+  const reached = new Promise<void>((resolve) => (atStripe = resolve))
+  let answer!: () => void
+  const answered = new Promise<void>((resolve) => (answer = resolve))
+  h.payments.capture = async (hold: Hold) => {
+    atStripe()
+    await answered
+    return capture(hold)
+  }
+  const signing = idSignature(h, session, n)
+  await reached
+  const closing = h.verifier.close()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  answer()
+  await closing
+  assert.equal(h.payments.state(payment), 'taken', 'taken before the verifier closed')
+  assert.equal((await signing).status, 200)
+})
+
+test('the price is taken only after the signature is kept: a hold cancelled before it could be taken leaves the signature kept and the check free', async () => {
+  const h = await start()
+  try {
+    const n = await aNumber()
+    const payment = await h.paid(n)
+    const session = await h.idSession(passedId('lea', doc('Lea')), n, payment)
+    // Stripe cancels the hold between the look and the take.
+    const capture = h.payments.capture.bind(h.payments)
+    h.payments.capture = async (hold: Hold) => {
+      await h.payments.cancel(hold.intent)
+      return capture(hold)
+    }
+    const signed = await idSignature(h, session, n)
+    assert.equal(signed.status, 200, JSON.stringify(signed.body))
+    assert.equal(h.logs.at(-1), 'verifier: a hold was found cancelled when its signature took it, so that check was free')
+    assert.equal(h.payments.state(payment), 'cancelled')
+    assert.equal(own(signed.body.id).facts, own((await signatureBack(h, n)).body.id[0]).facts)
+  } finally {
+    await h.verifier.close()
+  }
+})
+
+test('a payment’s last try sent while an older session of it has its hold taken: the payment is used up, and the older one keeps its signatures for the money taken', async () => {
   const h = await start()
   try {
     const n = await aNumber()
@@ -2396,21 +2483,22 @@ test('a payment’s last try refused while an older session of it has its hold t
     const atStripe = new Promise<void>((resolve) => (taken = resolve))
     let answer!: () => void
     const answered = new Promise<void>((resolve) => (answer = resolve))
-    h.payments.capture = async (p: string) => {
-      const outcome = await capture(p)
+    h.payments.capture = async (hold: Hold) => {
+      const outcome = await capture(hold)
       taken()
       await answered
       return outcome
     }
     const signing = idSignature(h, older, n)
     await atStripe
+    // The older session's signature is kept before its hold is taken, so the payment is used up by now.
     const refusing = idSignature(h, last, n)
     // Long enough for the refusal to end the payment, were it not in the same queue.
     await new Promise((resolve) => setTimeout(resolve, 200))
     answer()
     const [signed, refused] = await Promise.all([signing, refusing])
     assert.equal(signed.status, 200, JSON.stringify(signed.body))
-    assert.deepEqual(refused, { status: 403, body: { error: 'other' } })
+    assert.deepEqual(refused, { status: 409, body: { error: 'payment_used' } })
     assert.equal(h.payments.state(payment), 'taken')
     assert.equal(own(signed.body.id).facts, own((await signatureBack(h, n)).body.id[0]).facts, 'kept for the money taken')
   } finally {
@@ -2475,17 +2563,20 @@ test('Stripe or Didit failing a request: a 502, and one log line saying why by i
     assert.equal(h.logs.at(-1), 'verifier: 1 session could not be deleted in Didit, kept for the next sweep (DiditUnavailable 503)')
     h.faces.deleteDown = false
 
-    // Stripe failing to take a hold: a 502, and nothing used; the same session, asked again, takes it.
+    // Stripe failing to say whether the hold is still there: a 502, and nothing kept or used; the same
+    // session, asked again, is kept and takes it.
     const m = await aNumber()
     const held = await h.paid(m)
     const taking = await h.idSession(passedId('ivo', doc('Ivo')), m, held)
     h.payments.down = true
-    h.payments.fail = new PaymentUnavailable('Stripe answered 500 to a capture', { status: 500, codes: ['api_error'] })
+    h.payments.fail = new PaymentUnavailable('Stripe answered 500 to a look', { status: 500, codes: ['api_error'] })
     assert.deepEqual(await idSignature(h, taking, m), unavailable('payment_unavailable'))
     assert.equal(h.logs.at(-1), 'verifier: payment_unavailable (PaymentUnavailable 500 api_error)')
     assert.equal(h.payments.state(held), 'held')
+    assert.deepEqual((await signatureBack(h, m)).body.id, [], 'nothing kept')
     h.payments.down = false
     assert.equal((await idSignature(h, taking, m)).status, 200)
+    assert.equal(h.payments.state(held), 'taken')
     // Failing to cancel one: the refusal still answered, and the hold left for the hourly search.
     const o = await aNumber()
     const again = await h.idSession(refusedWith(['DUPLICATED_FACE'], { workflowId: ID_WORKFLOW }), o)

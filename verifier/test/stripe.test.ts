@@ -92,7 +92,7 @@ test('the Price, the ID check’s either way: its amount in the currency’s sma
   await assert.rejects(client().price(), (error: Error) => error instanceof PaymentUnavailable && error.message === 'Stripe answered 404 to a price' && JSON.stringify((error as PaymentUnavailable).codes) === '["invalid_request_error","resource_missing","price"]')
 })
 
-test('a Checkout page for one of a Price that only holds the money, saying so by its Pay button, naming no payment method, marked as the verifier’s, its PaymentIntent too, back to the app either way, on its API version', async () => {
+test('a Checkout page for one of a Price that only holds the money, saying so by its Pay button, allowing card and Link alone, marked as the verifier’s, its PaymentIntent too, back to the app either way, on its API version', async () => {
   seen.length = 0
   const url = `https://checkout.stripe.com/c/pay/${PAYMENT}#fidkdWxOYHwnPyd1blpxYHZxWjA0`
   reply = () => [200, sessionBody({ payment_status: 'unpaid', status: 'open', url })]
@@ -110,7 +110,9 @@ test('a Checkout page for one of a Price that only holds the money, saying so by
     'metadata[check]': 'id',
     'payment_intent_data[capture_method]': 'manual',
     'payment_intent_data[metadata][check]': 'id',
-  }, 'no payment method, which the key’s settings at Stripe choose; nothing of the person: no email, no number, no session, no way or country')
+    'allowed_payment_method_types[0]': 'card',
+    'allowed_payment_method_types[1]': 'link',
+  }, 'card and Link alone, whatever the key’s settings at Stripe switch on; nothing of the person: no email, no number, no session, no way or country')
 
   for (const answer of [sessionBody({ url: null }), sessionBody({ id: 'pi_3Mtw', url }), 'not json']) {
     reply = () => [200, answer]
@@ -153,6 +155,8 @@ test('a Checkout page to embed: the same Price, mark, hold and Pay-button text, 
     'metadata[check]': 'id',
     'payment_intent_data[capture_method]': 'manual',
     'payment_intent_data[metadata][check]': 'id',
+    'allowed_payment_method_types[0]': 'card',
+    'allowed_payment_method_types[1]': 'link',
   }, 'the hosted page’s fields, with no address to send the person back to')
 
   // A page alone is no answer for one to embed, nor a client secret for Stripe's own page.
@@ -168,10 +172,10 @@ test('a Checkout page to embed: the same Price, mark, hold and Pay-button text, 
 test('held: a session the verifier made, complete, holding the money or having taken it, since its PaymentIntent was made; anything else is not, and Stripe not answering throws, naming no payment', async () => {
   seen.length = 0
   reply = () => [200, sessionBody()]
-  assert.equal(await client().held(PAYMENT), CREATED * 1000)
+  assert.deepEqual(await client().held(PAYMENT), { at: CREATED * 1000, intent: INTENT, taken: false })
   assert.deepEqual([seen[0]!.method, seen[0]!.url, seen[0]!.auth, seen[0]!.version], ['GET', `/v1/checkout/sessions/${PAYMENT}?expand[]=payment_intent`, `Bearer ${KEY}`, VERSION])
   reply = () => [200, sessionBody({ payment_status: 'paid', payment_intent: intentBody({ status: 'succeeded', capture_method: 'automatic' }) })]
-  assert.equal(await client().held(PAYMENT), CREATED * 1000, 'taken in full, as before the ID check held its money')
+  assert.deepEqual(await client().held(PAYMENT), { at: CREATED * 1000, intent: INTENT, taken: true }, 'taken in full, as before the ID check held its money')
 
   for (const over of [
     { status: 'open', payment_intent: null },
@@ -207,37 +211,29 @@ test('held: a session the verifier made, complete, holding the money or having t
   await assert.rejects(gone.held(PAYMENT), (error: Error) => error instanceof PaymentUnavailable && error.message === 'Stripe could not be reached')
 })
 
-test('capture takes a held payment through its PaymentIntent; one taken before is taken, one cancelled is not', async () => {
+test('capture takes a hold by the PaymentIntent held found, asking Stripe for nothing else; one taken before is taken, one cancelled meanwhile is not', async () => {
+  const hold = { at: CREATED * 1000, intent: INTENT, taken: false }
   let intent: [number, unknown] = [200, intentBody({ status: 'succeeded', amount_capturable: 0, amount_received: 500 })]
-  let session = sessionBody()
-  reply = (req) => (req.url!.startsWith('/v1/checkout/') ? [200, session] : intent)
+  reply = () => intent
   seen.length = 0
-  assert.equal(await client().capture(PAYMENT), true)
-  assert.deepEqual(seen.map((r) => [r.method, r.url, r.auth, r.version]), [
-    ['GET', `/v1/checkout/sessions/${PAYMENT}?expand[]=payment_intent`, `Bearer ${KEY}`, VERSION],
-    ['POST', `/v1/payment_intents/${INTENT}/capture`, `Bearer ${KEY}`, VERSION],
-  ])
-  assert.equal(seen[1]!.body, '', 'the whole amount held')
+  assert.equal(await client().capture(hold), true)
+  assert.deepEqual(seen.map((r) => [r.method, r.url, r.auth, r.version]), [['POST', `/v1/payment_intents/${INTENT}/capture`, `Bearer ${KEY}`, VERSION]], 'one request: no look at the payment first')
+  assert.equal(seen[0]!.body, '', 'the whole amount held')
 
-  // Settled before: as Stripe's refusal says, or as the session says, with no capture asked.
+  // Settled meanwhile: as Stripe's refusal says.
   for (const [status, taken] of [['succeeded', true], ['canceled', false]] as const) {
     intent = unexpected(status)
-    assert.equal(await client().capture(PAYMENT), taken, status)
+    assert.equal(await client().capture(hold), taken, status)
   }
+  // Taken in full before, as held found it: nothing asked.
   seen.length = 0
-  for (const [status, taken] of [['succeeded', true], ['canceled', false], ['requires_payment_method', false]] as const) {
-    session = sessionBody({ payment_intent: intentBody({ status }) })
-    assert.equal(await client().capture(PAYMENT), taken, status)
-  }
-  assert.equal(seen.filter((r) => r.method === 'POST').length, 0)
-  session = sessionBody({ metadata: { check: 'face' } })
-  assert.equal(await client().capture(PAYMENT), false, 'none of the verifier’s')
+  assert.equal(await client().capture({ ...hold, taken: true }), true)
+  assert.equal(seen.length, 0)
 
   // Anything else: Stripe failing, by its status and codes alone.
-  session = sessionBody()
   for (const answer of [[402, { error: { type: 'card_error', code: 'card_declined', decline_code: 'insufficient_funds', message: 'Your card has insufficient funds.' } }], [400, { error: { type: 'invalid_request_error', code: 'payment_intent_unexpected_state', payment_intent: intentBody({ status: 'processing' }) } }], [500, '<html/>']] as [number, unknown][]) {
     intent = answer
-    await assert.rejects(client().capture(PAYMENT), (error: Error) => error instanceof PaymentUnavailable && error.message === 'Stripe answered ' + answer[0] + ' to a capture' && !JSON.stringify(error).includes('insufficient funds'))
+    await assert.rejects(client().capture(hold), (error: Error) => error instanceof PaymentUnavailable && error.message === 'Stripe answered ' + answer[0] + ' to a capture' && !JSON.stringify(error).includes('insufficient funds'))
   }
 })
 
