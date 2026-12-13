@@ -40,7 +40,8 @@ import { DiditClient, DiditUnavailable, type Decision, numberHash } from '../src
 import { ID_FACTS, PHOTO, RECIPE, faceList, idList, saltsOf } from '../src/facts.ts'
 import { referenceHash } from '../src/gift.ts'
 import { INFO, SECRET_FILE, parseSecret, secretFrom } from '../src/secret.ts'
-import { DELETE_AFTER_MS, DELETED_KEPT_MS, FACE_KEPT_MS, HOLD_FOR_MS, HOLDS_EVERY_MS, OPEN_FOR_MS, PAYMENT_KEPT_MS, PAYS_FOR_MS, SAME_FACE, SIGNED_FOR_MS, TAKE_TRIES, USER_KEPT_MS, USERS_EVERY_MS, faceUntil, keepDays, lockPayment } from '../src/server.ts'
+import type { Hold } from '../src/stripe.ts'
+import { DELETE_AFTER_MS, DELETED_KEPT_MS, FACE_KEPT_MS, HOLD_FOR_MS, HOLDS_EVERY_MS, OPEN_FOR_MS, PAYMENT_KEPT_MS, PAYS_FOR_MS, SAME_FACE, SIGNED_FOR_MS, USER_KEPT_MS, USERS_EVERY_MS, faceUntil, keepDays, lockPayment } from '../src/server.ts'
 import { AGREE, CANCEL_RIGHT, CONSENT, DELETION, FACE_CONSENT, readConfig, startVerifier, type Verifier } from '../src/service.ts'
 import { fromBytes32 } from '../src/number.ts'
 import { FACE_TRIES, ID_TRIES, Store } from '../src/store.ts'
@@ -2382,7 +2383,7 @@ test('one payment, one ID check’s signatures, from a session it opened: a try 
   }
 })
 
-test('the price is taken only after the signature is kept: Stripe failing to take it, the signature is still kept and given, and the hold is released later, so that check was free', async () => {
+test('the price is taken only after the signature is kept: Stripe failing to take it, once, the signature is still kept and given, and the hourly search releases the hold', async () => {
   const h = await start()
   try {
     const n = await aNumber()
@@ -2395,10 +2396,12 @@ test('the price is taken only after the signature is kept: Stripe failing to tak
       tries++
       throw new PaymentUnavailable('Stripe answered 500 to a capture', { status: 500, codes: ['api_error'] })
     }
+    const asked = h.payments.asked
     const signed = await idSignature(h, session, n)
     assert.equal(signed.status, 200, JSON.stringify(signed.body))
-    assert.equal(tries, TAKE_TRIES, 'tried a few times')
-    assert.equal(h.logs.at(-1), 'verifier: a hold could not be taken at Stripe after its signature was kept, left for the hourly search, so that check is free (PaymentUnavailable 500 api_error)')
+    assert.equal(tries, 1, 'asked once, inside the queue every check shares')
+    assert.equal(h.payments.asked, asked + 1, 'Stripe asked for the payment once: the look, carried into the taking')
+    assert.equal(h.logs.at(-1), 'verifier: a hold could not be taken at Stripe after its signature was kept, left for the hourly search (PaymentUnavailable 500 api_error)')
     assert.equal(own(signed.body.id).facts, own((await signatureBack(h, n)).body.id[0]).facts, 'kept')
     assert.equal(h.payments.state(payment), 'held', 'nothing taken')
     h.payments.capture = capture
@@ -2418,6 +2421,32 @@ test('the price is taken only after the signature is kept: Stripe failing to tak
   }
 })
 
+test('closing waits for a check between keeping its signature and taking its hold, so a deploy leaves none untaken', async () => {
+  const h = await start()
+  const n = await aNumber()
+  const payment = await h.paid(n)
+  const session = await h.idSession(passedId('mia', doc('Mia')), n, payment)
+  // Stripe answers the taking only after the verifier is told to close.
+  const capture = h.payments.capture.bind(h.payments)
+  let atStripe!: () => void
+  const reached = new Promise<void>((resolve) => (atStripe = resolve))
+  let answer!: () => void
+  const answered = new Promise<void>((resolve) => (answer = resolve))
+  h.payments.capture = async (hold: Hold) => {
+    atStripe()
+    await answered
+    return capture(hold)
+  }
+  const signing = idSignature(h, session, n)
+  await reached
+  const closing = h.verifier.close()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  answer()
+  await closing
+  assert.equal(h.payments.state(payment), 'taken', 'taken before the verifier closed')
+  assert.equal((await signing).status, 200)
+})
+
 test('the price is taken only after the signature is kept: a hold cancelled before it could be taken leaves the signature kept and the check free', async () => {
   const h = await start()
   try {
@@ -2426,13 +2455,13 @@ test('the price is taken only after the signature is kept: a hold cancelled befo
     const session = await h.idSession(passedId('lea', doc('Lea')), n, payment)
     // Stripe cancels the hold between the look and the take.
     const capture = h.payments.capture.bind(h.payments)
-    h.payments.capture = async (p: string) => {
-      await h.payments.cancel(p)
-      return capture(p)
+    h.payments.capture = async (hold: Hold) => {
+      await h.payments.cancel(hold.intent)
+      return capture(hold)
     }
     const signed = await idSignature(h, session, n)
     assert.equal(signed.status, 200, JSON.stringify(signed.body))
-    assert.equal(h.logs.at(-1), 'verifier: a hold was cancelled before its signature took it, so that check was free')
+    assert.equal(h.logs.at(-1), 'verifier: a hold was found cancelled when its signature took it, so that check was free')
     assert.equal(h.payments.state(payment), 'cancelled')
     assert.equal(own(signed.body.id).facts, own((await signatureBack(h, n)).body.id[0]).facts)
   } finally {
@@ -2454,8 +2483,8 @@ test('a payment’s last try sent while an older session of it has its hold take
     const atStripe = new Promise<void>((resolve) => (taken = resolve))
     let answer!: () => void
     const answered = new Promise<void>((resolve) => (answer = resolve))
-    h.payments.capture = async (p: string) => {
-      const outcome = await capture(p)
+    h.payments.capture = async (hold: Hold) => {
+      const outcome = await capture(hold)
       taken()
       await answered
       return outcome

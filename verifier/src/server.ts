@@ -151,7 +151,7 @@ import { fromBytes32, numberIn, toBytes32 } from './number.ts'
 import { payPage } from './page.ts'
 import type { Ed25519Key } from './secret.ts'
 import { FACE_TRIES, type IdKey, type KeptSignature, type Store, paymentHash, sessionHash } from './store.ts'
-import { PAYMENT, PaymentUnavailable, type Payments, type Price } from './stripe.ts'
+import { type Hold, PAYMENT, PaymentUnavailable, type Payments, type Price } from './stripe.ts'
 import { COUNTRY, type Way } from './ways.ts'
 
 const MAX_BODY = 4096
@@ -334,10 +334,6 @@ export const OPEN_FOR_MS = 86_400_000
 
 /** How often the sweep looks for sessions to delete. */
 export const SWEEP_EVERY_MS = 60_000
-
-/** How many times a hold is asked to be taken, once its signature is kept, before it is left: TAKE_WAIT_MS more between each. */
-export const TAKE_TRIES = 3
-export const TAKE_WAIT_MS = 500
 
 /** How often the sweep searches Stripe for old holds to cancel. */
 export const HOLDS_EVERY_MS = 3_600_000
@@ -633,7 +629,10 @@ const UNFINISHED = new Set<string>([...NOT_A_TRY, 'expired'] satisfies string[])
 const KNOWN = new Set<string>(['known_person', 'known_document', 'known_face'] satisfies Code[])
 // Not `known_name`: another ID, one that shows a national number, may pass.
 
-export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerResponse) => void {
+/** The verifier's request handler, and `idle`: once every check now in the queue of last steps (`settle`) is done, kept and taken. */
+export type Handler = ((req: IncomingMessage, res: ServerResponse) => void) & { idle(): Promise<void> }
+
+export function handler(deps: VerifierDeps): Handler {
   const { checks, store, embedder } = deps
   const log = deps.log ?? ((line) => console.log(line))
   const now = deps.now ?? Date.now
@@ -739,7 +738,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     if (store.knowsPayment(hash) && store.triesLeft(hash) === 0) throw new HttpError(409, 'payment_used')
     let heldAt: number | null
     try {
-      heldAt = await payments.held(payment)
+      heldAt = (await payments.held(payment))?.at ?? null
     } catch (error) {
       throw unavailable('payment_unavailable', error)
     }
@@ -987,22 +986,17 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
   }
 
   /**
-   * Takes a payment's hold, once its signature is kept: tried TAKE_TRIES times while Stripe fails, and
-   * never thrown, since the signature is kept and given either way. One not taken is logged and left
-   * for the hourly search (`sweepHolds`), which cancels it: that check was free.
+   * Takes a hold, once its signature is kept, with what the look before the keep found: asked once,
+   * inside the queue every check shares, so a slow Stripe holds up no other check for long. Never
+   * thrown, since the signature is kept and given either way. A hold found cancelled is logged, and
+   * that check was free; one Stripe does not answer is logged and left for the hourly search, which
+   * cancels it unless Stripe took it after all.
    */
-  async function take(payments: Payments, payment: string): Promise<void> {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        if (!(await payments.capture(payment))) log('verifier: a hold was cancelled before its signature took it, so that check was free')
-        return
-      } catch (error) {
-        if (attempt === TAKE_TRIES) {
-          log(`verifier: a hold could not be taken at Stripe after its signature was kept, left for the hourly search, so that check is free (${why(error)})`)
-          return
-        }
-        await new Promise((resolve) => setTimeout(resolve, TAKE_WAIT_MS * attempt))
-      }
+  async function take(payments: Payments, hold: Hold): Promise<void> {
+    try {
+      if (!(await payments.capture(hold))) log('verifier: a hold was found cancelled when its signature took it, so that check was free')
+    } catch (error) {
+      log(`verifier: a hold could not be taken at Stripe after its signature was kept, left for the hourly search (${why(error)})`)
     }
   }
 
@@ -1167,22 +1161,24 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
       // key was signed with those beside it, so a check that is not new gives nothing new.
       const fresh = again ? store.gave(sessionId) : !store.holdsDocument(decision.vendorData, kind, numbers)
       const takes = !again && fresh
+      // The hold still there: one that holds the money, or one taken in full before. Its PaymentIntent
+      // is carried into the taking, so Stripe is asked for the payment once.
+      let hold: Hold | null = null
       if (takes) {
-        let holding: number | null
         try {
-          holding = await payments.held(a.payment)
+          hold = await payments.held(a.payment)
         } catch (error) {
           throw unavailable('payment_unavailable', error)
         }
         // The hold was cancelled, by the hourly search or at Stripe: this payment gives nothing more.
-        if (holding === null) {
+        if (hold === null) {
           store.useUp(hash)
           throw new HttpError(409, 'payment_used')
         }
       }
       kept(store.remember({ sessionId, number, vendorData: decision.vendorData, kind, since: since(), signedAt: now(), faceUntil: faceUntil(now()), signatures, gift: fresh, copy, mark, numbers, payment: hash }))
       // The price is taken only now, once the signature is kept, so it is never taken for nothing.
-      if (takes) await take(payments, a.payment)
+      if (hold) await take(payments, hold)
       if (!again && !takes) await cancel(payments, a.payment)
       // Read after `remember`: a signature beside the lead goes with the answer only when it is the one
       // N holds from this session, now or within its hour. The same facts mean the same session.
@@ -1285,7 +1281,7 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
     '/delete/undo': undoDelete,
   }
 
-  return (req, res) => {
+  const handle = (req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
       try {
         if (req.method === 'OPTIONS') return send(res, 204)
@@ -1313,4 +1309,12 @@ export function handler(deps: VerifierDeps): (req: IncomingMessage, res: ServerR
       }
     })()
   }
+  // Waits on the queue's end until no step joined it meanwhile.
+  const idle = async () => {
+    for (let last = settling; ; last = settling) {
+      await last
+      if (last === settling) return
+    }
+  }
+  return Object.assign(handle, { idle })
 }
