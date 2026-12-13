@@ -1,6 +1,7 @@
-// Two of the README's promises, checked: it has no hidden input, so two indexes given the same hosts,
-// lists and clock answer the same, however each read; and it logs no request, and a failure of its
-// own with its route alone, never the id asked.
+// Three of the README's promises, checked: it has no hidden input, so two indexes given the same
+// hosts, lists and clock answer the same, however each read; every folder it holds can be read, one
+// not counted yet included; and it logs no request, and a failure of its own with its route alone,
+// never the id asked.
 
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
@@ -43,8 +44,13 @@ test('no hidden input: the same hosts, lists and clock give the same answers, wh
     per = size
     const { index, url } = await startIndex([host.url], { now })
     while (await index.pass());
-    const routes = [...[a, b, c, d].map((p) => `/v1/folders/${p.folder}`), ...[a, b, c, d].map((p) => `/v1/profiles/${p.profileId}`), '/v1/seen']
-    answers.push(await Promise.all(routes.map(async (route) => [route, await get(url, route)])))
+    // What it remembers is published whole at the routes GET / lists, which answer the same too.
+    const { remembers } = (await get(url, '/')).body as { remembers: string[] }
+    assert.ok(remembers.length)
+    const routes = [...[a, b, c, d].map((p) => `/v1/folders/${p.folder}`), ...[a, b, c, d].map((p) => `/v1/profiles/${p.profileId}`), ...remembers]
+    const got = await Promise.all(routes.map(async (route) => [route, await get(url, route)] as const))
+    for (const route of remembers) assert.equal(got.find(([r]) => r === route)![1].status, 200, route)
+    answers.push(got)
     await index.close()
   }
   t.after(() => host.server.close())
@@ -97,4 +103,23 @@ test('no request is logged, and a failure of its own is logged with its route, n
   for (const line of logs) {
     assert.ok(!line.includes(a.folder) && !line.includes(a.profileId), line)
   }
+})
+
+test('every folder it holds can be read here: one read and not counted yet says so', async (t) => {
+  const a = await person(75)
+  const served: Entry[] = []
+  const host = await fakeHost((after) => pagesOf(served)(after))
+  served.push(profileOf(a, [host.url], T))
+  const { index, url } = await startIndex([host.url], { now })
+  t.after(async () => {
+    await index.close()
+    host.server.close()
+  })
+  await index.read()
+  assert.deepEqual(await get(url, `/v1/folders/${a.folder}`), {
+    status: 200,
+    body: { folder: a.folder, counts: false, why: 'uncounted', profileId: null, profile: null, proofs: [], ignored: [], listings: { listed: 0, notListed: [] } },
+  })
+  await index.count()
+  assert.equal((await get(url, `/v1/folders/${a.folder}`)).body.why, 'unverified')
 })

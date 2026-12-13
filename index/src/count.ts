@@ -5,19 +5,35 @@
 //
 //   - its current profile entry from every listed host's copies, since only its main key signs one;
 //   - its other paths only from the hosts that profile entry names, which alone speak for it (from
-//     every host while it has none).
+//     every host while it has none, or it deletes).
 //
-// Then each current verification proof is checked against this index's verifier list, with the
-// standard's `checkVerificationProof`. What the view says cannot count is dropped, in the same
-// transaction as the answer: a bad signature, an older entry at its path, one dated before the
-// folder's start or after its key ended, a copy from a host the profile entry does not name, and an
-// older profile entry. What stays: every copy of the current entries (so a host the folder left
-// keeps its copy of the profile entry that left it, as the host does), an entry ahead of the clock,
-// and an entry that waits for a profile entry that lists its key, until its host's feed has been
-// read to its end after it (read.ts): then that profile entry is not there, and it goes too.
+// The view decides each path from that path's entries and the profile entry alone, so a count views
+// only what changed: the profile entry's copies and the entries at the paths touched (read.ts). A
+// folder is counted whole when a new profile entry or a change to a list touched it, or when its
+// current profile entry is not the one it was counted with (a clock that stepped back). A whole count
+// views its other paths again only when what they turn on changed, between the profile entry counted
+// before and the current one: whether there is one and whether it deletes, its start, its keys, and
+// the hosts it names that this index reads. Else it views the paths touched and those it holds
+// something of that does not count, and checks its proofs again, for its label and the list. Its
+// views go 50 paths at a time, with a turn for requests between; its answer is written in one
+// transaction at the end, as a path's is.
+//
+// Then each current verification proof under a key the list names is checked with the standard's
+// `checkVerificationProof`. What cannot count is dropped, in the same transaction as the answer: a
+// bad signature with no good copy, an older profile entry, an older entry at another path once its own
+// host has served a newer one there, one dated before the folder's start or after its key ended, and
+// a profile entry ahead of the clock that its main key did not sign. What waits, till its host's
+// feed has been read to its end after it (read.ts), and while the folder holds a profile entry ahead
+// of the clock: an entry whose key no profile entry lists yet, one from a host the profile entry does
+// not name (`unnamed`), and one the view calls `deleted`. A later profile entry can bring each back,
+// and a folder that moved or started again can have it many pages after its entries. Every copy of
+// the current profile entry stays (so a host the folder left keeps its copy of the profile entry that
+// left it, as the host does), and every named host's copy of another current entry, as do each named
+// host's newest entry at a path and an entry ahead of the clock.
 //
 // A folder counts when, in this order, each holds; else `why` is the first that does not:
 //
+//   uncounted   it has been counted since its entries were read (api.ts: a count never says it)
 //   profile     it has a current profile entry (one the main key signed)
 //   deleted     that profile entry is not a delete
 //   elsewhere   it names a host this index reads
@@ -31,20 +47,25 @@
 // so it is kept by both and made once (about 17 ms), for a key the list names; what the list says is
 // applied to it each time.
 //
+// Each current listing gets its row in the same transaction (listings.ts); when whether the folder
+// counts, or its label, changes, its other listings are worked out again from the entries held.
+//
 // First seen (`seen`): for each verifier key and profile id, the time of the count that first found
 // a proof of it that holds. A row lasts while some folder shows a proof of that profile id under that
 // key that holds: once every touched folder is counted, the rows no folder shows go, so a profile id
-// that moves from one folder to another in one pass keeps its time.
+// that moves from one folder to another in one pass keeps its time. A count in which a folder could
+// not be counted leaves them, since that folder may show one.
 
 import { setImmediate as nextTurn } from 'node:timers/promises'
-import { type Entry, MAX_FUTURE_MS, PROFILE_PATH, hostsOf, isDelete, readEntry, viewFolder } from '@foundationforest/hosts'
+import { type Entry, MAX_FUTURE_MS, PROFILE_PATH, checkProfileSignature, hostsOf, isDelete, isNewer, keysOf, readEntry, startOf, viewFolder } from '@foundationforest/hosts'
 import { checkVerificationProof } from '@foundationforest/verifiers'
+import { type ListingContext, putListing, relistFolder, stateOf } from './listings.ts'
 import type { Verifier } from './lists.ts'
-import { PROOFS } from './paths.ts'
+import { LISTINGS, PROOFS, isListing } from './paths.ts'
 import type { Store } from './store.ts'
 
-/** Why a folder does not count, in the order checked. */
-export const FOLDER_WHYS = ['profile', 'deleted', 'elsewhere', 'unverified', 'profiles'] as const
+/** Why a folder does not count, in the order checked; `uncounted` is the API's, for a folder held and not counted yet. */
+export const FOLDER_WHYS = ['uncounted', 'profile', 'deleted', 'elsewhere', 'unverified', 'profiles'] as const
 /** Why a proof does not count, in the order checked. */
 export const PROOF_WHYS = ['key', 'version', 'proof', 'name', 'until'] as const
 export type FolderWhy = (typeof FOLDER_WHYS)[number]
@@ -56,6 +77,11 @@ type Checked = 'holds' | 'version' | 'proof'
 type Proof = { path: string; key: string; entry: Entry; label: string | null; checked: Checked | null; profileId: string | null }
 /** An entry held: the host that served it, and that host's cursor after the page it came on. */
 type Held = { host: string; cursor: number; e: Entry }
+/** An entry kept that does not count, as `folders.ignored` lists it: viewFolder's reason, or `unnamed`, from a host its profile entry does not name. */
+type Ignored = { entry: string; path: string; why: string }
+
+/** Paths a view takes at a time when a folder is counted whole. */
+const PATHS_A_VIEW = 50
 
 export type CountContext = {
   store: Store
@@ -64,87 +90,206 @@ export type CountContext = {
   verifiers: Verifier[]
   now: number
   log: (line: string) => void
-  /** Ends the count between two folders. */
+  /** Ends the count between two folders, or two views of one. */
   stop?: AbortSignal
+  listings: Omit<ListingContext, 'store'>
+  /** Called after each folder is counted, with how many entries it viewed: tests hold the cost here. */
+  afterCount?: (folder: string, viewed: number) => void
 }
 
-/** Every folder touched, counted again; then the first-seen rows no folder shows any more go. */
+/** Every folder touched, counted again; then, when every one was counted, the first-seen rows no folder shows any more go. */
 export async function countTouched(c: CountContext): Promise<void> {
   const { store } = c
-  const folders = store.all('SELECT folder FROM touched ORDER BY folder').map((r) => String(r.folder))
+  const folders = store.all('SELECT folder FROM touched UNION SELECT folder FROM touched_at ORDER BY folder').map((r) => String(r.folder))
   if (!folders.length) return
   const listed = new Map(c.verifiers.map((v) => [v.key, v]))
   const ended = new Map(store.all('SELECT host, ended FROM hosts').map((r) => [String(r.host), r.ended === null ? -1 : Number(r.ended)]))
+  let failed = false
   for (const folder of folders) {
     if (c.stop?.aborted) return
     try {
       await countFolder(c, folder, listed, ended)
     } catch (err) {
       // It stays touched, and is tried again at the next count; the others go on.
+      failed = true
       c.log(`folder ${folder} could not be counted: ${(err as Error).stack ?? String(err)}`)
     }
     // Between two folders, requests are answered, however long the count.
     await nextTurn()
   }
+  if (c.stop?.aborted || failed) return
   store.run(`DELETE FROM seen WHERE NOT EXISTS (SELECT 1 FROM proofs WHERE proofs.profile_id = seen.profile_id AND proofs.path = ? || seen.key AND proofs.checked = 'holds')`, PROOFS)
+}
+
+const byPathAndEntry = (a: Ignored, b: Ignored) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.entry < b.entry ? -1 : a.entry > b.entry ? 1 : 0)
+
+/** What a folder's other paths turn on, of a profile entry: whether there is one and whether it deletes, its start, its keys, and the hosts it names that this index reads. */
+function dependsOn(e: Entry | null, hosts: string[]): string {
+  if (e === null) return 'none'
+  if (isDelete(e)) return 'deleted'
+  const body = e.fields.body
+  const keys = keysOf(body).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  return JSON.stringify({ start: startOf(body), keys, hosts: hostsOf(body).filter((h) => hosts.includes(h)) })
 }
 
 async function countFolder(c: CountContext, folder: string, listed: Map<string, Verifier>, ended: Map<string, number>): Promise<void> {
   const { store, now } = c
-  const held: Held[] = store.all('SELECT host, cursor, bytes FROM entries WHERE folder = ?', folder).map((r) => ({ host: String(r.host), cursor: Number(r.cursor), e: readEntry(r.bytes as Uint8Array) }))
+  const load = (sql: string, ...params: string[]): Held[] => store.all(sql, ...params).map((r) => ({ host: String(r.host), cursor: Number(r.cursor), e: readEntry(r.bytes as Uint8Array) }))
+  const row = store.get('SELECT profile, ignored FROM folders WHERE folder = ?', folder)
+  /** The profile entry it was counted with, if any. */
+  const counted = (row?.profile as string | null | undefined) ?? null
+  const before: Ignored[] = row ? (JSON.parse(String(row.ignored)) as Ignored[]) : []
 
   // Its current profile entry, from every host's copies; its other paths, from the hosts it names.
-  const isProfile = (h: Held) => h.e.fields.path === PROFILE_PATH
-  const profile = viewFolder(folder, held.filter(isProfile).map((h) => h.e), now).profile
+  const profiles = load('SELECT host, cursor, bytes FROM entries WHERE folder = ? AND path = ?', folder, PROFILE_PATH)
+  const first = viewFolder(folder, profiles.map((h) => h.e), now)
+  const profile = first.profile
   const body = profile?.fields.body
-  const named = profile ? hostsOf(body).filter((h) => c.hosts.includes(h)) : null
-  const speaks = (h: Held) => isProfile(h) || named === null || named.includes(h.host)
-  const view = viewFolder(folder, held.filter(speaks).map((h) => h.e), now)
+  // A delete names no host, and the view calls all it would speak for `deleted`: every host speaks then, as with none.
+  const named = profile && !isDelete(profile) ? hostsOf(body).filter((h) => c.hosts.includes(h)) : null
+  const speaks = (h: Held) => h.e.fields.path === PROFILE_PATH || named === null || named.includes(h.host)
 
-  // An entry the view calls unlisted waits, unless a key the profile entry lists with write ended before it: an ended key stays ended.
-  const writers = new Map(view.keys.filter((k) => k.rights.includes('write')).map((k) => [k.id, k]))
+  // Whole: a new profile entry or a list touched it, or its profile entry is not the one counted.
+  const whole = store.get('SELECT 1 FROM touched WHERE folder = ?', folder) !== undefined || counted !== (profile?.id ?? null)
+  // Its other paths all viewed again only when what they turn on changed, the profile entry counted
+  // before held to compare; a forged or repeated profile entry, or the same keys written again, view
+  // none of them.
+  let all = false
+  if (whole) {
+    const was = counted === null ? undefined : store.get('SELECT bytes FROM entries WHERE folder = ? AND path = ? AND id = ? LIMIT 1', folder, PROFILE_PATH, counted)
+    all = row === undefined || (counted !== null && was === undefined) || dependsOn(was ? readEntry(was.bytes as Uint8Array) : null, c.hosts) !== dependsOn(profile, c.hosts)
+  }
+
+  // A profile entry ahead of the clock is kept only when its main key signed it: a whole count checks
+  // each copy, and one held at a count that is not whole was checked when it came, since a new one
+  // touches its folder whole. While one is held, nothing that waits goes.
+  const ahead = profiles.filter((h) => h.e.fields.time > now + MAX_FUTURE_MS)
+  const signed = new Set(whole ? ahead.filter((h) => checkProfileSignature(h.e)) : ahead)
+  const writers = new Map(first.keys.filter((k) => k.rights.includes('write')).map((k) => [k.id, k]))
   const endedKey = (e: Entry) => {
     const key = writers.get(e.fields.key ?? '')
     return key?.end !== undefined && e.fields.time > key.end
   }
-  const keep = (h: Held): boolean => {
-    if (!speaks(h)) return false
-    const why = view.ignored.get(h.e.id)
+  /** Waits: till its host's feed has been read to its end after it, and while a profile entry ahead of the clock is held. */
+  const waits = (h: Held) => signed.size > 0 || h.cursor > (ended.get(h.host) ?? -1)
+  const keeps = (why: string | undefined, h: Held, atPaths: Held[]): boolean => {
+    if (h.e.fields.path === PROFILE_PATH) return why === undefined || (why === 'future' && signed.has(h))
     if (why === undefined || why === 'future') return true
-    return why === 'unlisted' && !endedKey(h.e) && h.cursor > (ended.get(h.host) ?? -1)
+    if (why === 'unnamed' || why === 'deleted') return waits(h)
+    // An ended key stays ended.
+    if (why === 'unlisted') return !endedKey(h.e) && waits(h)
+    // Each host's newest entry at a path stays: an older one goes only once its own host served a newer one there.
+    if (why === 'older') return !atPaths.some((o) => o.host === h.host && o.e.fields.path === h.e.fields.path && isNewer(o.e, h.e))
+    return false
   }
-  const kept = held.filter(keep)
-  const dropped = held.filter((h) => !keep(h))
+
+  // The paths worked out: every path it holds or shows when all, else the ones touched, and when
+  // whole, those it holds something of that does not count.
+  const touched = store.all('SELECT path FROM touched_at WHERE folder = ?', folder).map((r) => String(r.path))
+  const paths = all
+    ? store
+        .all(
+          `SELECT path FROM entries WHERE folder = ? AND path != ? UNION SELECT path FROM proofs WHERE folder = ?
+           UNION SELECT ? || id FROM listings WHERE folder = ? ORDER BY path`,
+          folder,
+          PROFILE_PATH,
+          folder,
+          LISTINGS,
+          folder,
+        )
+        .map((r) => String(r.path))
+    : [...new Set([...touched, ...(whole ? before.map((i) => i.path).filter((p) => p !== PROFILE_PATH) : [])])].sort()
+
+  const dropped: Held[] = []
+  // One line an entry, however many hosts hold it: the view's reason over `unnamed`.
+  const lines = new Map<string, Ignored>()
+  const note = (e: Entry, why: string) => {
+    const had = lines.get(e.id)
+    if (!had || (had.why === 'unnamed' && why !== 'unnamed')) lines.set(e.id, { entry: e.id, path: e.fields.path, why })
+  }
+  const current = new Map<string, Entry>()
+  let viewed = profiles.length
+  if (whole) {
+    for (const h of profiles) {
+      const why = first.ignored.get(h.e.id)
+      if (!keeps(why, h, profiles)) dropped.push(h)
+      else if (why) note(h.e, why)
+    }
+  }
+  for (let at = 0; at < paths.length; at += PATHS_A_VIEW) {
+    if (at > 0) await nextTurn()
+    if (c.stop?.aborted) return
+    const chunk = paths.slice(at, at + PATHS_A_VIEW)
+    const held = load('SELECT host, cursor, bytes FROM entries WHERE folder = ? AND path IN (SELECT value FROM json_each(?))', folder, JSON.stringify(chunk))
+    const speaking = held.filter(speaks)
+    viewed += speaking.length
+    const view = viewFolder(folder, [...profiles.map((h) => h.e), ...speaking.map((h) => h.e)], now)
+    for (const h of held) {
+      const why = speaks(h) ? view.ignored.get(h.e.id) : 'unnamed'
+      if (!keeps(why, h, held)) dropped.push(h)
+      // A copy from a host not named, of an entry that counts, is no line: the entry counts.
+      else if (why && view.current.get(h.e.fields.path)?.id !== h.e.id) note(h.e, why)
+    }
+    for (const path of chunk) {
+      const e = view.current.get(path)
+      if (e) current.set(path, e)
+    }
+  }
 
   const live = profile !== null && !isDelete(profile)
   const label = typeof body?.label === 'string' ? body.label : null
+  // The proofs worked out: those at the paths viewed, and when whole, every one it shows, from its
+  // entry as held, checked again for its label and the list.
+  const worked = new Set(paths)
   const proofs: Proof[] = []
   if (live) {
-    for (const [path, e] of view.current) {
+    for (const path of paths) {
+      const e = current.get(path)
       // A delete or a locked entry at a proof's path is no proof: it took the proof's place.
-      if (!path.startsWith(PROOFS) || e.fields.body === undefined) continue
+      if (!path.startsWith(PROOFS) || !e || e.fields.body === undefined) continue
       proofs.push(await check(store, folder, path, e, label, listed))
     }
+    if (whole) {
+      for (const r of store.all('SELECT path, entry FROM proofs WHERE folder = ? ORDER BY path', folder)) {
+        if (worked.has(String(r.path))) continue
+        const held = store.get('SELECT bytes FROM entries WHERE folder = ? AND path = ? AND id = ? LIMIT 1', folder, r.path, r.entry)
+        if (held) proofs.push(await check(store, folder, String(r.path), readEntry(held.bytes as Uint8Array), label, listed))
+      }
+    }
   }
-  const ignored = new Map<string, { entry: string; path: string; why: string }>()
-  for (const h of kept) {
-    const why = view.ignored.get(h.e.id)
-    if (why) ignored.set(h.e.id, { entry: h.e.id, path: h.e.fields.path, why })
-  }
-  const ahead = kept.filter((h) => view.ignored.get(h.e.id) === 'future').map((h) => h.e.fields.time - MAX_FUTURE_MS)
-  const due = ahead.length ? Math.min(...ahead) : null
+  if (c.stop?.aborted) return
+  const ctx: ListingContext = { store, ...c.listings }
+  const workedText = JSON.stringify(paths)
 
   store.tx(() => {
     for (const h of dropped) store.run('DELETE FROM entries WHERE host = ? AND id = ?', h.host, h.e.id)
-    store.run('DELETE FROM proofs WHERE folder = ?', folder)
-    store.run('DELETE FROM touched WHERE folder = ?', folder)
-    if (!kept.length) {
+    if (whole) {
+      store.run('DELETE FROM touched WHERE folder = ?', folder)
+      store.run('DELETE FROM touched_at WHERE folder = ?', folder)
+    } else {
+      store.run('DELETE FROM touched_at WHERE folder = ? AND path IN (SELECT value FROM json_each(?))', folder, workedText)
+    }
+    const state = stateOf(store, folder)
+    if (!store.get('SELECT 1 FROM entries WHERE folder = ? LIMIT 1', folder)) {
+      for (const r of store.all('SELECT id FROM listings WHERE folder = ?', folder)) putListing(ctx, folder, String(r.id), null, state)
+      store.run('DELETE FROM proofs WHERE folder = ?', folder)
       store.run('DELETE FROM folders WHERE folder = ?', folder)
+      store.run('DELETE FROM touched_at WHERE folder = ?', folder)
       return
     }
-    const rows = proofs.map((p) => proofRow(store, p, listed, now))
-    const ids = new Set(rows.filter((p) => p.why === null).map((p) => p.profileId))
+    if (whole) store.run('DELETE FROM proofs WHERE folder = ?', folder)
+    else store.run('DELETE FROM proofs WHERE folder = ? AND path IN (SELECT value FROM json_each(?))', folder, workedText)
+    for (const p of proofs) {
+      const r = proofRow(store, p, listed, now)
+      store.run('INSERT INTO proofs (folder, path, entry, time, label, checked, name, profile_id, seen, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', folder, r.path, r.entry, r.time, r.label, r.checked, r.name, r.profileId, r.seen, r.why)
+    }
+    const ids = new Set(store.all('SELECT profile_id FROM proofs WHERE folder = ? AND why IS NULL', folder).map((r) => String(r.profile_id)))
     const why: FolderWhy | null = !profile ? 'profile' : !live ? 'deleted' : !named!.length ? 'elsewhere' : !ids.size ? 'unverified' : ids.size > 1 ? 'profiles' : null
+
+    // What it ignores: the paths worked out anew, and the profile entry's when whole; the rest as they were.
+    const kept = before.filter((i) => !worked.has(i.path) && !(whole && i.path === PROFILE_PATH))
+    // Due: when the first entry held ahead of the clock stops being ahead of it.
+    const ahead = store.get('SELECT min(time) AS t FROM entries WHERE folder = ? AND time > ?', folder, now + MAX_FUTURE_MS)!.t
     store.run(
       `INSERT INTO folders (folder, counts, why, profile_id, profile, time, label, hosts, ignored, due) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (folder) DO UPDATE SET counts = excluded.counts, why = excluded.why, profile_id = excluded.profile_id, profile = excluded.profile,
@@ -157,13 +302,25 @@ async function countFolder(c: CountContext, folder: string, listed: Map<string, 
       profile?.fields.time ?? null,
       label,
       JSON.stringify(hostsOf(body)),
-      JSON.stringify([...ignored.values()].sort((a, b) => (a.path + a.entry < b.path + b.entry ? -1 : 1))),
-      due,
+      JSON.stringify([...kept, ...lines.values()].sort(byPathAndEntry)),
+      ahead === null ? null : Number(ahead) - MAX_FUTURE_MS,
     )
-    for (const p of rows) {
-      store.run('INSERT INTO proofs (folder, path, entry, time, label, checked, name, profile_id, seen, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', folder, p.path, p.entry, p.time, p.label, p.checked, p.name, p.profileId, p.seen, p.why)
+
+    // Its listings: those at the paths worked out from their current entry, and when the folder's
+    // state changed, the others from theirs.
+    const after = { counts: why === null, label }
+    const changed = state.counts !== after.counts || state.label !== after.label
+    const done = new Set<string>()
+    for (const path of paths) {
+      if (!isListing(path)) continue
+      const id = path.slice(LISTINGS.length)
+      done.add(id)
+      const e = current.get(path)
+      putListing(ctx, folder, id, e && !isDelete(e) ? { id: e.id, fields: e.fields } : null, after, changed)
     }
+    if (changed) relistFolder(ctx, folder, after, done)
   })
+  c.afterCount?.(folder, viewed)
 }
 
 /** A current proof entry, checked under a key the list names; its check kept from before when it is the same entry for the same label. */

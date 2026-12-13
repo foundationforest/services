@@ -74,7 +74,8 @@ test('which network addresses it reaches: public ones only, IPv6 only in global 
 test('a private, loopback or link-local network address, a name that resolves to one, and http are refused before anything is sent', async () => {
   const guarded = guardedFetch()
   for (const url of ['https://10.0.0.1/', 'https://127.0.0.1/', 'https://[::1]/', 'https://169.254.169.254/latest/meta-data/', 'https://[::ffff:127.0.0.1]/', 'https://localhost/', 'http://example.com/']) {
-    await assert.rejects(guarded(url), FetchRefused, url)
+    // Why, in words that name no network address: a host's failure keeps them.
+    await assert.rejects(guarded(url), (err: Error) => err instanceof FetchRefused && !/[0-9]+\.[0-9]+\.[0-9]+|::|localhost|example/.test(err.message), url)
   }
   // With loopback allowed, as tests run: still https only, but for http to 127.0.0.1 and ::1.
   await assert.rejects(guardedFetch({ loopback: true })('http://10.0.0.1/'), FetchRefused)
@@ -98,7 +99,7 @@ test('a redirect to a private or link-local network address is refused; redirect
     else res.writeHead(200).end('here')
   })
   const guarded = guardedFetch({ loopback: true, redirects: 2 })
-  for (const path of ['/private', '/metadata', '/http']) await assert.rejects(guarded(url + path), FetchRefused, path)
+  for (const path of ['/private', '/metadata', '/http']) await assert.rejects(guarded(url + path), (err: Error) => err instanceof FetchRefused && !/10\.0\.0\.1|169\.254|example/.test(err.message), path)
   await assert.rejects(guarded(url + '/again'), /redirects again, after 2 redirects/)
   // A redirect to where the checks allow is followed.
   assert.equal(await (await guarded(url + '/once')).text(), 'here')

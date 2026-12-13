@@ -1,6 +1,6 @@
 # Each service's checks, from a clean install, on every pull request and every push to main. Each job
-# first fetches the standard at its pin and builds it (standard.sh), then installs what it uses, on
-# Node 24, which @cloudflare/blindrsa-ts asks for.
+# first fetches the standard, and the shapes, at their pins and builds them (standard.sh), then
+# installs what it uses, on Node 24, which @cloudflare/blindrsa-ts asks for.
 #
 #   verifier  its type-check and its tests: its verification proofs made from its signatures, its
 #             three recipes' stand-ins, its strong recipe's graph from ways.json, and its gifts'
@@ -14,7 +14,8 @@
 #             numbers
 #   index     its type-check and its tests: reading the host, which its tests start, through its
 #             fetch guard, with real verification proofs; hosts that lie; which proofs and folders
-#             count; a stop mid-pass; the guard's refusals; its README's tables
+#             count; counting per path against whole counts; listings and search in markets of the
+#             pinned shapes; a stop mid-pass and mid-count; the guard's refusals; its README's tables
 #
 # Not here: check-host.yml, run by hand, the host check against a running copy of the host.
 #

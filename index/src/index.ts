@@ -1,7 +1,7 @@
-// The index: it opens its file, sets its hosts and its verifier list against what the file says it
-// was read and counted with, then makes passes, and answers what it worked out (api.ts). A pass
-// counts every folder left touched, reads each host it lists from its cursor, at most CHOICES.pages
-// of each (read.ts), then counts every folder that read touched (count.ts).
+// The index: it opens its file, sets its hosts, its verifier list and its shapes against what the
+// file says it was read, counted and listed with, then makes passes, and answers what it worked out
+// (api.ts). A pass counts every folder left touched, reads each host it lists from its cursor, at
+// most CHOICES.pages of each (read.ts), then counts every folder that read touched (count.ts).
 //
 // Passes never overlap. The next starts at once while a host has more to read than a pass reads,
 // else `readSeconds` after one ends. Nothing waits on a pass: it starts after the index listens,
@@ -13,9 +13,13 @@ import { mkdirSync } from 'node:fs'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
+import { MAX_FUTURE_MS, PROFILE_PATH } from '@foundationforest/hosts'
 import { serve } from './api.ts'
-import { countTouched } from './count.ts'
+import { CHOICES, type Choices } from './choices.ts'
+import { type CountContext, countTouched } from './count.ts'
 import { guardedFetch } from './fetch.ts'
+import { Pinned, relist } from './listings.ts'
 import type { Lists } from './lists.ts'
 import { PROOFS, isKept } from './paths.ts'
 import { KEPT_TEXT, type ReadContext, readHost } from './read.ts'
@@ -34,6 +38,11 @@ export type IndexOptions = {
   now?: () => number
   log?: (line: string) => void
   afterPage?: ReadContext['afterPage']
+  afterCount?: CountContext['afterCount']
+  /** The shapes at the commit in SHAPES, as standard.sh fetched them, unless a test gives its own. */
+  shapes?: Pinned
+  /** Its choices, CHOICES unless a test changes some. */
+  choices?: Partial<Choices>
 }
 
 export const READ_SECONDS = 30
@@ -45,14 +54,23 @@ export class Index {
   readonly readSeconds: number
   readonly now: () => number
   readonly log: (line: string) => void
+  readonly pinned: Pinned
+  readonly choices: Choices
   private readonly fetch: typeof fetch
   private readonly afterPage: ReadContext['afterPage']
+  private readonly afterCount: CountContext['afterCount']
   private readonly stopping = new AbortController()
   private passing: Promise<boolean> | null = null
   private timer: NodeJS.Timeout | undefined
   private server: Server | undefined
 
   constructor(o: IndexOptions) {
+    // The shapes and the choices first: one that cannot be had stops the start before the file opens,
+    // so the file never moves up to a layout it then cannot be used with.
+    this.pinned = o.shapes ?? Pinned.load()
+    this.choices = { ...CHOICES, ...o.choices }
+    const cells = this.choices.cellDegrees
+    if (!(cells > 0 && cells <= 360 && Math.abs(360 / cells - Math.round(360 / cells)) < 1e-9)) throw new Error(`cellDegrees is ${cells}: it must divide 360, so the grid closes round the world`)
     const dir = join(o.dataDir, 'index')
     mkdirSync(dir, { recursive: true })
     this.store = new Store(join(dir, 'index.sqlite'))
@@ -63,16 +81,19 @@ export class Index {
     this.fetch = o.fetch ?? guardedFetch()
     this.log = o.log ?? ((line) => console.log(line))
     this.afterPage = o.afterPage
+    this.afterCount = o.afterCount
     this.start()
   }
 
   /**
    * The hosts and the verifier list set against what the file was read and counted with, in one
-   * transaction: a host no longer listed goes, with what it served; a host read for other paths is
-   * read again from the start, as if never read to its end, and what it served at a path no longer
-   * kept goes; a verifier key whose
-   * line changed has its folders counted again; and a change of hosts has every folder counted again,
-   * since whether a folder names a host this index reads may change.
+   * transaction: a host no longer listed goes, with what it served, and the paths it served are
+   * counted again; a host read for other paths is read again from the start, as if never read to its
+   * end, every entry it holds as if served at the start, and what it served at a path no longer kept
+   * goes; a verifier key whose line changed has its folders counted again; a change of hosts has
+   * every folder counted again, since whether a folder names a host this index reads may change; and
+   * when the shapes or the grid moved, every listing is worked out again (listings.ts), the move
+   * keeping the commits the listings not yet worked out come from.
    */
   private start(): void {
     const s = this.store
@@ -81,7 +102,8 @@ export class Index {
       const held = s.all('SELECT host, paths FROM hosts').map((r) => ({ host: String(r.host), paths: String(r.paths) }))
       const gone = held.filter((h) => !hosts.includes(h.host))
       for (const { host } of gone) {
-        s.run('INSERT OR IGNORE INTO touched (folder) SELECT DISTINCT folder FROM entries WHERE host = ?', host)
+        s.run('INSERT OR IGNORE INTO touched (folder) SELECT DISTINCT folder FROM entries WHERE host = ? AND path = ?', host, PROFILE_PATH)
+        s.run('INSERT OR IGNORE INTO touched_at (folder, path) SELECT DISTINCT folder, path FROM entries WHERE host = ? AND path != ?', host, PROFILE_PATH)
         s.run('DELETE FROM entries WHERE host = ?', host)
         s.run('DELETE FROM hosts WHERE host = ?', host)
       }
@@ -89,6 +111,8 @@ export class Index {
       for (const host of added) s.run('INSERT INTO hosts (host, cursor, paths) VALUES (?, 0, ?)', host, KEPT_TEXT)
       if (held.some((h) => hosts.includes(h.host) && h.paths !== KEPT_TEXT)) {
         s.run('UPDATE hosts SET cursor = 0, paths = ?, read = NULL, ended = NULL', KEPT_TEXT)
+        // What each host served is as if served at the start: what waits, waits for the feed's end again.
+        s.run('UPDATE entries SET cursor = 0')
         for (const { path } of s.all('SELECT DISTINCT path FROM entries')) {
           if (isKept(String(path))) continue
           s.run('INSERT OR IGNORE INTO touched (folder) SELECT DISTINCT folder FROM entries WHERE path = ?', path)
@@ -106,6 +130,16 @@ export class Index {
       }
       s.run('DELETE FROM counted_with')
       s.run('INSERT INTO counted_with (verifiers) VALUES (?)', JSON.stringify(this.lists.verifiers))
+
+      // A move: every listing held is worked out again; until then, some come from the commits it moves from.
+      const shaped = s.get('SELECT shapes, cells, at, before FROM shaped_with')
+      if (shaped?.shapes !== this.pinned.commit || shaped.cells !== this.choices.cellDegrees) {
+        const from = new Set<string>(shaped ? [...(JSON.parse(String(shaped.before)) as string[]), String(shaped.shapes)] : [])
+        from.delete(this.pinned.commit)
+        const at = s.get('SELECT max(rowid) + 1 AS r FROM listings')!.r
+        s.run('DELETE FROM shaped_with')
+        s.run('INSERT INTO shaped_with (shapes, cells, at, before) VALUES (?, ?, ?, ?)', this.pinned.commit, this.choices.cellDegrees, at, JSON.stringify(at === null ? [] : [...from].sort()))
+      }
     })
   }
 
@@ -115,16 +149,37 @@ export class Index {
     let more = false
     for (const host of this.lists.hosts) {
       if (this.stopping.signal.aborted) break
-      if (await readHost(c, host)) more = true
+      if (await readHost(c, host, this.choices.pages)) more = true
     }
     return more
   }
 
-  /** Every folder touched, and every one with an entry that was ahead of the clock and is no more. */
+  /**
+   * The listings a move of the shapes left to work out again, then every folder and path touched,
+   * and every path with an entry that was ahead of the clock and is no more (a profile entry's, its
+   * whole folder).
+   */
   async count(): Promise<void> {
+    const s = this.store
     const now = this.now()
-    this.store.run('INSERT OR IGNORE INTO touched (folder) SELECT folder FROM folders WHERE due IS NOT NULL AND due <= ?', now)
-    await countTouched({ store: this.store, hosts: this.lists.hosts, verifiers: this.lists.verifiers, now, log: this.log, stop: this.stopping.signal })
+    const due = `FROM folders JOIN entries ON entries.folder = folders.folder
+      WHERE folders.due IS NOT NULL AND folders.due <= ? AND entries.time >= folders.due + ? AND entries.time <= ?`
+    s.tx(() => {
+      s.run(`INSERT OR IGNORE INTO touched (folder) SELECT DISTINCT folders.folder ${due} AND entries.path = ?`, now, MAX_FUTURE_MS, now + MAX_FUTURE_MS, PROFILE_PATH)
+      s.run(`INSERT OR IGNORE INTO touched_at (folder, path) SELECT DISTINCT folders.folder, entries.path ${due} AND entries.path != ?`, now, MAX_FUTURE_MS, now + MAX_FUTURE_MS, PROFILE_PATH)
+    })
+    const listings = { pinned: this.pinned, cellDegrees: this.choices.cellDegrees }
+    await relist({ store: s, ...listings, stop: this.stopping.signal, turn: nextTurn })
+    await countTouched({
+      store: s,
+      hosts: this.lists.hosts,
+      verifiers: this.lists.verifiers,
+      now,
+      log: this.log,
+      stop: this.stopping.signal,
+      listings,
+      ...(this.afterCount && { afterCount: this.afterCount }),
+    })
   }
 
   /** One pass, the one running if one is: a count, a read, a count. Whether a host has more to read. */

@@ -12,6 +12,10 @@
 //     `redirect: 'manual'` gives the redirect back, and `redirect: 'error'` refuses it, as fetch does;
 //   - CHOICES.fetchSeconds for the whole answer, body included, and CHOICES.fetchBytes at most.
 //
+// A refusal says why in words of its own and names no network address and no URL a redirect gave:
+// the reason is kept as the host's failure and shown at GET /, and the README promises it keeps no
+// network address.
+//
 // It is undici's own fetch (what Node's fetch is), through an Agent whose connections look names
 // up through the check above; no proxy is used. `loopback` lets tests reach http on 127.0.0.1 and
 // ::1, where they run their hosts; main.ts never sets it.
@@ -72,8 +76,8 @@ export function isAllowed(ip: string, loopback = false): boolean {
 function checkUrl(url: URL, loopback: boolean): void {
   const host = url.hostname.replace(/^\[(.*)\]$/, '$1')
   const loop = host === '127.0.0.1' || host === '::1'
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback && loop)) throw new FetchRefused(`${url.origin} is not https`)
-  if (isIP(host) && !isAllowed(host, loopback)) throw new FetchRefused(`${host} is not a public network address`)
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback && loop)) throw new FetchRefused('a URL that is not https')
+  if (isIP(host) && !isAllowed(host, loopback)) throw new FetchRefused('a URL at a network address that is not public')
 }
 
 type LookupOptions = { family?: number | string; all?: boolean; [option: string]: unknown }
@@ -86,7 +90,7 @@ function guardedLookup(loopback: boolean) {
     lookup(hostname, { ...asked, all: true } as Parameters<typeof lookup>[1] & { all: true }, (err, ips) => {
       if (err) return callback(err, [])
       const refused = ips.find((a) => !isAllowed(a.address, loopback))
-      if (refused || !ips.length) return callback(new FetchRefused(`${hostname} is at ${refused?.address ?? 'no network address'}, not a public network address`), [])
+      if (refused || !ips.length) return callback(new FetchRefused(refused ? 'a name at a network address that is not public' : 'a name at no network address'), [])
       if (asked.all) callback(null, ips)
       else callback(null, ips[0]!.address, ips[0]!.family)
     })
@@ -124,8 +128,8 @@ export function guardedFetch(options: GuardOptions = {}): typeof fetch {
       const location = res.headers.get('location')
       if (!REDIRECT.has(res.status) || location === null || mode === 'manual') return limited(res, bytes)
       await res.body?.cancel()
-      if (mode === 'error') throw new FetchRefused(`${url.origin} redirects`)
-      if (hops === redirects) throw new FetchRefused(`${url.origin} redirects again, after ${redirects} redirects`)
+      if (mode === 'error') throw new FetchRefused('an answer that redirects')
+      if (hops === redirects) throw new FetchRefused(`an answer that redirects again, after ${redirects} redirects`)
       url = new URL(location, url)
       // As fetch does: a 303, or a 301 or 302 after a POST, goes on as a GET with no body.
       if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
@@ -138,7 +142,7 @@ export function guardedFetch(options: GuardOptions = {}): typeof fetch {
 }
 
 /** The guard's own refusal, if that is what a failed fetch comes down to. */
-function refusalIn(err: unknown): FetchRefused | undefined {
+export function refusalIn(err: unknown): FetchRefused | undefined {
   for (let e: unknown = err, depth = 0; e instanceof Error && depth < 5; e = e.cause, depth++) if (e instanceof FetchRefused) return e
   return undefined
 }

@@ -14,7 +14,7 @@ after(stopCurve)
 const T = Date.now() - 60_000
 /** Two clocks after every entry's time: the first read, and the one after the stop. */
 const [FIRST, LATER] = [T + 60_000, T + 120_000]
-const TABLES = ['hosts', 'entries', 'seen', 'folders', 'proofs', 'touched', 'counted_with']
+const TABLES = ['hosts', 'entries', 'seen', 'folders', 'proofs', 'touched', 'counted_with', 'touched_at', 'listings', 'filters', 'tally', 'shaped_with']
 const tables = (index: Index, without: string[] = []) => Object.fromEntries(TABLES.map((table) => [table, rows(index, table, without)]))
 
 test('a stop after a page, then a start, ends where one clean read ends', async (t) => {
