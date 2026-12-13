@@ -40,8 +40,9 @@
 //                  when the session gives nothing more
 //   payments       each payment (stripe.ts) that opened an ID session: the SHA-256 of its Checkout
 //                  Session's id, how many sessions it opened, whether it is used up (`used`: it gave
-//                  signatures, or its hold was cancelled), and when it opened its first, so it opens at
-//                  most ID_TRIES and gives one session's signatures; it goes 30 days after (server.ts)
+//                  signatures, or its hold was cancelled), and when Stripe says its money was held,
+//                  so it opens at most ID_TRIES and gives one session's signatures, and its check ends
+//                  on time; it goes 30 days after (server.ts)
 //   country_tries  for each payment and each country ways.json limits (its `tries`): how many strong
 //                  sessions of that country it opened; it goes with the payment
 //   copies         for each ID check signed, its scrambled copies (copies.ts): each value and its
@@ -160,6 +161,8 @@ export class Store {
   readonly #addOpened: StatementSync
   readonly #openedAs: StatementSync
   readonly #tryOf: StatementSync
+  readonly #ended: StatementSync
+  readonly #paidAt: StatementSync
   readonly #stale: StatementSync
   readonly #closed: StatementSync
   readonly #unlink: StatementSync
@@ -254,6 +257,10 @@ export class Store {
     this.#addOpened = this.#db.prepare('INSERT OR IGNORE INTO opened (session_id, kind, opened_at, payment, try, country, document_type) VALUES (?, ?, ?, ?, (SELECT tries FROM payments WHERE hash = ?), ?, ?)')
     this.#openedAs = this.#db.prepare('SELECT kind, payment, country, document_type FROM opened WHERE session_id = ?')
     this.#tryOf = this.#db.prepare('SELECT try FROM opened WHERE session_id = ?')
+    this.#ended = this.#db.prepare(
+      "SELECT o.session_id, o.kind FROM opened o LEFT JOIN payments p ON p.hash = o.payment WHERE o.kind IN ('id', 'strong') AND o.session_id NOT IN (SELECT session_id FROM refused) AND (o.payment IS NULL OR p.at <= ?) ORDER BY o.opened_at",
+    )
+    this.#paidAt = this.#db.prepare('SELECT at FROM payments WHERE hash = ?')
     this.#stale = this.#db.prepare('SELECT o.session_id, o.kind, r.gone FROM opened o LEFT JOIN refused r ON r.session_id = o.session_id WHERE o.opened_at <= ? ORDER BY o.opened_at')
     this.#closed = this.#db.prepare('DELETE FROM opened WHERE session_id = ?')
     this.#unlink = this.#db.prepare('UPDATE opened SET payment = NULL WHERE payment = ?')
@@ -636,6 +643,19 @@ export class Store {
     return this.#stale.all(before).map((r) => ({ sessionId: r.session_id as string, kind: r.kind as Check, gone: r.gone === 1 }))
   }
 
+  /**
+   * The ID sessions opened, not refused, that can give no signature, oldest first: their payment held
+   * at `before` or earlier, or used up.
+   */
+  ended(before: number): { sessionId: string; kind: Check }[] {
+    return this.#ended.all(before).map((r) => ({ sessionId: r.session_id as string, kind: r.kind as Check }))
+  }
+
+  /** When Stripe says this payment's money was held, if it opened a session. */
+  paidAt(payment: Uint8Array): number | undefined {
+    return this.#paidAt.get(payment)?.at as number | undefined
+  }
+
   /** The sessions opened that gave no signature and are not refused, oldest first: those the sweep asks Didit about. */
   undecided(): { sessionId: string; kind: Check; openedAt: number }[] {
     return this.#toPoll.all().map((r) => ({ sessionId: r.session_id as string, kind: r.kind as Check, openedAt: r.opened_at as number }))
@@ -690,7 +710,7 @@ export class Store {
    * One of the payment's tries, for a session about to open, at `at`: `ok`; `payment_used` once it
    * gave its signatures or opened ID_TRIES sessions; or, for a strong session in a country ways.json
    * limits (`limit`), `strong_tries_used` once it opened that many of that country. The first try
-   * keeps the payment, as paid, and when.
+   * keeps the payment, as paid, and `at`, when Stripe says it was held.
    */
   takeTry(payment: Uint8Array, at: number, limit?: { country: string; tries: number }): 'ok' | 'payment_used' | 'strong_tries_used' {
     this.#db.exec('BEGIN IMMEDIATE')

@@ -18,7 +18,7 @@
 //
 // No webhook, and nothing of a payment kept but its hash (store.ts): the app holds the session's id
 // from the moment the session is made, and sends it each time, so the verifier finds the hold through
-// it; and Stripe itself keeps every hold, so the hourly search finds the old ones by their mark.
+// it; and Stripe itself keeps every hold, so the search for old holds finds the old ones by their mark.
 // Stripe sends the person back to the app's page as it is, paid or not, with no id in its address:
 // the id stays in the app, and out of every log of addresses. An embedded session's client secret,
 // which Stripe's script on the payment page mounts it with, goes to the app in the answer and no

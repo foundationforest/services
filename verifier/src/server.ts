@@ -111,8 +111,9 @@
 // that key, and cancelled when it is not, whatever signatures beside it are new. Cancelled too:
 // when its check is refused as a person, a document or a face seen before (KNOWN); when its newest
 // session, its last try, is refused; when the person cancels the check (`POST /id/cancel`); and by
-// the hourly search (`sweepHolds`). A strong session refused uses its try like any other; the next
-// may be on the photo way.
+// the search for old holds (`sweepHolds`), half an hour after its check ended: an ID check ends 23 hours
+// after its payment was held, at the latest (ID_CHECK_FOR_MS), so the hold goes within 24 hours. A
+// strong session refused uses its try like any other; the next may be on the photo way.
 //
 // The gifts (gift.ts): the face gift with N's first face signature, once; an ID check's gift with each
 // new ID or strong signature, once a session. A signature made beside another carries none. The reference
@@ -343,21 +344,27 @@ export const SWEEP_EVERY_MS = 60_000
  */
 export const ASK_AFTER_MS = [3_600_000, 6 * 3_600_000]
 
-/** How often the sweep searches Stripe for old holds to cancel. */
-export const HOLDS_EVERY_MS = 3_600_000
+/** Every 15 minutes: how often the sweep searches Stripe for old holds to cancel (HOLD_FOR_MS). */
+export const HOLDS_EVERY_MS = 15 * 60_000
+
+/** 22 hours: how long after a payment was held it may open ID sessions. */
+export const PAYS_FOR_MS = 22 * 3_600_000
 
 /**
- * 22 hours: how long after a payment was held it may open sessions, so its last session's day is over
- * when the hourly search may cancel its hold (HOLD_FOR_MS).
+ * 23 hours: how long after its payment was held an ID check may give its signatures, at the latest,
+ * whenever its session opened. After that its session is refused, `check_ended`, and the sweep deletes
+ * it at Didit, so no ID session outlives its hold.
  */
-export const PAYS_FOR_MS = 22 * HOLDS_EVERY_MS
+export const ID_CHECK_FOR_MS = 23 * 3_600_000
 
 /**
- * 46 hours: how long after it was held the hourly search cancels a hold that nothing took or
- * cancelled. A search an hour later at most cancels it before two days, as the consent says, with an
- * hour to spare for one that runs late.
+ * 23 hours 30 minutes: how long after it was held the search cancels a hold that nothing took or
+ * cancelled. Half an hour after its check ended (ID_CHECK_FOR_MS), so a hold is never cancelled while
+ * its check can still pass, nor between the look and the taking, which waits 20 seconds at most for
+ * Stripe; the search, every 15 minutes, never holds the queue the taking is in. So a hold is gone by
+ * 23 hours 45 minutes, and a sweep's time, after paying, within 24 hours.
  */
-export const HOLD_FOR_MS = PAYS_FOR_MS + OPEN_FOR_MS
+export const HOLD_FOR_MS = ID_CHECK_FOR_MS + 30 * 60_000
 
 /** 1825 days, five years: how long after Didit first kept a face the sweep purges it, with its number's copies, as the consent says. */
 export const FACE_KEPT_MS = 1825 * OPEN_FOR_MS
@@ -391,9 +398,9 @@ export const DELETE_AFTER_MS = 28 * OPEN_FOR_MS
 export const DELETED_KEPT_MS = 90 * OPEN_FOR_MS
 
 /**
- * 30 days: how long after its first session a payment's hash is kept. A payment opens sessions only
- * in its first 22 hours (PAYS_FOR_MS), and Stripe says when it was made, so one forgotten after 30 days
- * opens nothing, as one used up does.
+ * 30 days: how long after it was held a payment's hash is kept. A payment opens sessions only in its
+ * first 22 hours (PAYS_FOR_MS), and Stripe says when it was made, so one forgotten after 30 days opens
+ * nothing, as one used up does.
  */
 export const PAYMENT_KEPT_MS = 30 * OPEN_FOR_MS
 
@@ -415,7 +422,9 @@ export const SAME_FACE = 90
  * purges it: one whose five years ended, or whose person's deletion ran, within the hour keeps none.
  * When Didit kept no template it was asked to, the number holds no face (`faceLost`), so its next
  * check keeps one. Then each session that gave no signature and whose time is over (OPEN_FOR_MS)
- * deleted in Didit, face and all, whatever it came to, so it is never asked about. Then Didit is asked
+ * deleted in Didit, face and all, whatever it came to, so it is never asked about; and each ID
+ * session not refused whose payment was held ID_CHECK_FOR_MS ago, or is used up, as it can give no
+ * signature. Then Didit is asked
  * about each still open, an hour and six hours after it opened (`ASK_AFTER_MS`), and each it refused,
  * Declined or In Review, is kept with its code (`reasonFor`). Then each refused deleted in Didit at
  * once, face and all, without waiting for the app to ask. Its Didit user goes in the hourly pass
@@ -465,6 +474,12 @@ export async function sweep(deps: { store: Store; checks: Record<Check, FaceChec
   // Each session whose time is over (OPEN_FOR_MS) goes first, whatever it came to, so none is asked about.
   for (const { sessionId, kind: check, gone } of store.stale(now - OPEN_FOR_MS)) {
     if (!gone && (await remove(sessionId, check)) === null) continue
+    store.deleted(sessionId)
+  }
+  // So does each ID session not refused that can give no signature: its payment held ID_CHECK_FOR_MS
+  // ago, or used up. A refused one stays, its code kept, till its time is over.
+  for (const { sessionId, kind: check } of store.ended(now - ID_CHECK_FOR_MS)) {
+    if ((await remove(sessionId, check)) === null) continue
     store.deleted(sessionId)
   }
 
@@ -615,9 +630,10 @@ export async function sweepUsers(deps: { store: Store; check: FaceCheck; vendorK
 }
 
 /**
- * Cancels each hold Stripe has from the verifier, held 46 hours ago or more, that nothing took or
- * cancelled: whether Stripe answered the search, so the next is due in an hour. Logs, without a
- * payment, why the search failed, or how many cancels Stripe refused and why the last was.
+ * Cancels each hold Stripe has from the verifier, held 23 hours 30 minutes ago or more
+ * (HOLD_FOR_MS), that nothing took or cancelled: whether Stripe answered the search, so the next is
+ * due in 15 minutes (HOLDS_EVERY_MS). Logs, without a payment, why the search failed, or how many
+ * cancels Stripe refused and why the last was.
  */
 export async function sweepHolds(deps: { payments: Payments; now?: () => number; log?: (line: string) => void }): Promise<boolean> {
   const log = deps.log ?? ((line) => console.log(line))
@@ -725,11 +741,12 @@ export function handler(deps: VerifierDeps): Handler {
    * An ID session, for a payment, for the number it carries, on the way asked, for a document of
    * the country picked and, when sent, of the type picked, which Didit is told
    * (`expected_details`): Stripe is asked each time whether it holds the money, and since when,
-   * since the hourly search may have cancelled it; a payment held 22 hours ago or more
+   * since the search for old holds may have cancelled it; a payment held 22 hours ago or more
    * (PAYS_FOR_MS) opens none. Each session takes one of its tries, and on the strong way one of its
    * country's when ways.json limits them; a session Didit does not open gives them back. Kept as
    * opened with the payment and the presets, so only that payment gives its signatures, and the
-   * sweep deletes it.
+   * sweep deletes it. The answer says how many tries the payment has left (`triesLeft`), so the app
+   * need not count them.
    *
    * Didit answers an unfinished session of the same number on the same workflow again, with its own
    * presets (didit.ts): asked again for the same payment and presets, it is the same session, its
@@ -760,7 +777,8 @@ export function handler(deps: VerifierDeps): Handler {
     }
     if (heldAt === null || now() - heldAt >= PAYS_FOR_MS) throw new HttpError(402, 'not_paid')
     const limit = way?.tries === undefined ? undefined : { country, tries: way.tries }
-    const taken = store.takeTry(hash, now(), limit)
+    // Kept with when Stripe says it was held, so its check ends ID_CHECK_FOR_MS after it.
+    const taken = store.takeTry(hash, heldAt, limit)
     if (taken !== 'ok') throw new HttpError(409, taken)
     const giveBack = () => store.giveBackTry(hash, limit?.country)
     const c = checks[kind]
@@ -776,11 +794,11 @@ export function handler(deps: VerifierDeps): Handler {
       const before = store.openedAs(session.sessionId)
       if (!before) {
         store.opened(session.sessionId, kind, now(), hash, expected)
-        return [201, session]
+        return [201, { ...session, triesLeft: store.triesLeft(hash) }]
       }
       if (before.kind === kind && same(before.payment) && before.expected?.country === country && before.expected.documentType === documentType) {
         giveBack()
-        return [201, session]
+        return [201, { ...session, triesLeft: store.triesLeft(hash) }]
       }
       try {
         // Answered again after it was deleted: Didit is not doing as its documents say.
@@ -1011,24 +1029,29 @@ export function handler(deps: VerifierDeps): Handler {
    * Takes a hold, once its signature is kept, with what the look before the keep found: asked once,
    * inside the queue every check shares, so a slow Stripe holds up no other check for long. Never
    * thrown, since the signature is kept and given either way. A hold found cancelled is logged, and
-   * that check was free; one Stripe does not answer is logged and left for the hourly search, which
+   * that check was free; one Stripe does not answer is logged and left for the search for old holds, which
    * cancels it unless Stripe took it after all.
    */
   async function take(payments: Payments, hold: Hold): Promise<void> {
     try {
       if (!(await payments.capture(hold))) log('verifier: a hold was found cancelled when its signature took it, so that check was free')
     } catch (error) {
-      log(`verifier: a hold could not be taken at Stripe after its signature was kept, left for the hourly search (${why(error)})`)
+      log(`verifier: a hold could not be taken at Stripe after its signature was kept, left for the search for old holds (${why(error)})`)
     }
   }
 
-  /** Cancels a payment's hold at Stripe; one Stripe does not answer is left for the hourly search (`sweepHolds`), and logged. */
+  /** Cancels a payment's hold at Stripe; one Stripe does not answer is left for the search for old holds (`sweepHolds`), and logged. */
   async function cancel(payments: Payments, payment: string): Promise<void> {
     try {
       await payments.cancel(payment)
     } catch (error) {
-      log(`verifier: a hold could not be cancelled at Stripe, left for the hourly search (${why(error)})`)
+      log(`verifier: a hold could not be cancelled at Stripe, left for the search for old holds (${why(error)})`)
     }
+  }
+
+  /** An ID check whose payment was held at `heldAt` is over ID_CHECK_FOR_MS after it: `409 check_ended`. */
+  function ended(heldAt: number | undefined): void {
+    if (heldAt !== undefined && now() - heldAt >= ID_CHECK_FOR_MS) throw new HttpError(409, 'check_ended')
   }
 
   // One ID check's last steps at a time: checked again, kept, and its hold taken, so two requests at
@@ -1055,6 +1078,10 @@ export function handler(deps: VerifierDeps): Handler {
     // The payment's own number is the session's (its vendor_data): `decided` refuses any other.
     const { payment } = openPayment(deps.paymentKey, input.payment!)
     const hash = paymentHash(payment)
+    // Over once its payment was held ID_CHECK_FOR_MS ago, deleted by the sweep or not. A session
+    // signed before, asked again within its hour, still gives the same signatures, and one refused
+    // still answers its code.
+    if (!store.holds(sessionId) && !store.refusal(sessionId, vendorData(number))) ended(store.paidAt(hash))
     kept(store.check({ sessionId, number, since: since(), payment: hash }))
     const again = store.holds(sessionId)
     try {
@@ -1169,6 +1196,8 @@ export function handler(deps: VerifierDeps): Handler {
       // Checked again: another request may have signed for this session or this payment meanwhile.
       kept(store.check({ sessionId, number, since: since(), payment: hash }))
       again ||= store.holds(sessionId)
+      // Checked again: Didit and the scrambling took time.
+      if (!again) ended(store.paidAt(hash))
       const held = store.signatures(number)
       // Here, one at a time, so two checks of one person or one document at once never both pass.
       if (!again) {
@@ -1192,11 +1221,14 @@ export function handler(deps: VerifierDeps): Handler {
         } catch (error) {
           throw unavailable('payment_unavailable', error)
         }
-        // The hold was cancelled, by the hourly search or at Stripe: this payment gives nothing more.
+        // The hold was cancelled, by the search for old holds or at Stripe: this payment gives nothing more.
         if (hold === null) {
           store.useUp(hash)
           throw new HttpError(409, 'payment_used')
         }
+        // And after the look, by the time Stripe gave: the search cancels only holds half an hour
+        // older (HOLD_FOR_MS), so none is cancelled between this look and the taking.
+        ended(hold.at)
       }
       kept(store.remember({ sessionId, number, vendorData: decision.vendorData, kind, since: since(), signedAt: now(), faceUntil: faceUntil(now()), signatures, gift: fresh, copy, mark, numbers, payment: hash }))
       // The price is taken only now, once the signature is kept, so it is never taken for nothing.
