@@ -5,16 +5,18 @@
 
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
+import { entry } from '@foundationforest/hosts'
 import type { Index } from '../src/index.ts'
+import { PROOFS } from '../src/paths.ts'
 import { KEPT_TEXT } from '../src/read.ts'
-import { ownProof, person, profileOf, put, rows, scratch, startHost, startIndex, stopCurve } from './world.ts'
+import { face, ownProof, person, profileOf, put, rows, scratch, startHost, startIndex, stopCurve } from './world.ts'
 
 after(stopCurve)
 
 const T = Date.now() - 60_000
 /** Two clocks after every entry's time: the first read, and the one after the stop. */
 const [FIRST, LATER] = [T + 60_000, T + 120_000]
-const TABLES = ['hosts', 'entries', 'seen', 'folders', 'proofs', 'touched', 'counted_with', 'touched_at', 'listings', 'filters', 'tally', 'shaped_with']
+const TABLES = ['hosts', 'entries', 'seen', 'folders', 'proofs', 'touched', 'counted_with', 'touched_at', 'listings', 'filters', 'tally', 'shaped_with', 'feedback', 'links', 'reported', 'rejudge', 'judged_with', 'seen_check']
 const tables = (index: Index, without: string[] = []) => Object.fromEntries(TABLES.map((table) => [table, rows(index, table, without)]))
 
 test('a stop after a page, then a start, ends where one clean read ends', async (t) => {
@@ -71,4 +73,30 @@ test('a stop between the read and the count, then a start, counts what was read'
   assert.deepEqual([rows(index, 'touched'), rows(index, 'folders')], [[{ folder: a.folder }], []])
   await index.pass()
   assert.deepEqual([rows(index, 'touched'), rows(index, 'folders').map((r) => r.counts)], [[], [1]])
+})
+
+test('a stop after a folder lost its proof, before the count ended, leaves no first-seen row behind once a count with nothing touched ends', async (t) => {
+  const host = await startHost()
+  t.after(() => host.close())
+  const a = await person(43)
+  await put(host.url, profileOf(a, [host.url], T), await ownProof(a, T + 1))
+  const dataDir = scratch()
+  const first = await startIndex([host.url], { dataDir, now: () => FIRST })
+  await first.index.pass()
+  assert.equal(rows(first.index, 'seen').length, 1)
+  await first.index.close()
+
+  // The proof deleted: the folder's count takes it away, and the stop comes before the end of the count.
+  await put(host.url, entry(a.writer, PROOFS + face.key, null, T + 2))
+  let stopped: Promise<void> | undefined
+  const second: { index?: Index } = {}
+  const started = await startIndex([host.url], { dataDir, now: () => LATER, afterCount: () => void (stopped = second.index!.close()) })
+  second.index = started.index
+  await started.index.pass()
+  await stopped
+  const reopened = await startIndex([host.url], { dataDir, now: () => LATER })
+  t.after(() => reopened.index.close())
+  assert.deepEqual([rows(reopened.index, 'touched'), rows(reopened.index, 'seen').length, rows(reopened.index, 'seen_check').length], [[], 1, 1])
+  await reopened.index.pass()
+  assert.deepEqual([rows(reopened.index, 'seen'), rows(reopened.index, 'seen_check')], [[], []])
 })

@@ -62,14 +62,16 @@ test('a folder that cannot be counted is logged with its folder id and stays tou
   assert.deepEqual(rows(index, 'touched'), [{ folder: broken }])
   assert.ok(logs.length >= 1 && logs.every((l) => l.startsWith(`folder ${broken} could not be counted: `)), logs.join('\n'))
 
-  // A first-seen row no folder counted shows: kept while one could not be counted, since it may show it.
+  // A first-seen row whose proof a count took away, and no folder counted shows: kept while one could
+  // not be counted, since it may show it.
   index.store.run('INSERT INTO seen (key, profile_id, first) VALUES (?, ?, ?)', 'a key', 'a profile id', T)
+  index.store.run('INSERT INTO seen_check (key, profile_id) VALUES (?, ?)', 'a key', 'a profile id')
   await index.pass()
   assert.equal(rows(index, 'seen').length, 1)
   // Counted at last, the row goes.
   index.store.run('DELETE FROM entries WHERE folder = ?', broken)
   await index.pass()
-  assert.deepEqual([rows(index, 'seen'), rows(index, 'touched')], [[], []])
+  assert.deepEqual([rows(index, 'seen'), rows(index, 'seen_check'), rows(index, 'touched')], [[], [], []])
 })
 
 test('a long count lets a request be answered between two folders', async (t) => {

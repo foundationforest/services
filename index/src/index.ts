@@ -18,6 +18,7 @@ import { MAX_FUTURE_MS, PROFILE_PATH } from '@foundationforest/hosts'
 import { serve } from './api.ts'
 import { CHOICES, type Choices } from './choices.ts'
 import { type CountContext, countTouched } from './count.ts'
+import { judgeMove, judgeQueued } from './feedback.ts'
 import { guardedFetch } from './fetch.ts'
 import { Pinned, relist } from './listings.ts'
 import type { Lists } from './lists.ts'
@@ -92,8 +93,9 @@ export class Index {
    * end, every entry it holds as if served at the start, and what it served at a path no longer kept
    * goes; a verifier key whose line changed has its folders counted again; a change of hosts has
    * every folder counted again, since whether a folder names a host this index reads may change; and
-   * when the shapes or the grid moved, every listing is worked out again (listings.ts), the move
-   * keeping the commits the listings not yet worked out come from.
+   * when the shapes or the grid moved, every listing is worked out again (listings.ts), and when the
+   * shapes moved, every review, report and connection is judged again (feedback.ts), the move keeping
+   * the commits those not yet worked out come from.
    */
   private start(): void {
     const s = this.store
@@ -131,14 +133,20 @@ export class Index {
       s.run('DELETE FROM counted_with')
       s.run('INSERT INTO counted_with (verifiers) VALUES (?)', JSON.stringify(this.lists.verifiers))
 
-      // A move: every listing held is worked out again; until then, some come from the commits it moves from.
+      // A move: every listing and every review, report and connection held is worked out again; until
+      // then, some come from the commits it moves from.
+      if (s.get('SELECT shapes FROM judged_with')?.shapes !== this.pinned.commit) {
+        s.run('DELETE FROM judged_with')
+        s.run('INSERT INTO judged_with (shapes, at) SELECT ?, max(rowid) + 1 FROM feedback', this.pinned.commit)
+      }
+      const judging = s.get('SELECT at FROM judged_with')!.at !== null
       const shaped = s.get('SELECT shapes, cells, at, before FROM shaped_with')
       if (shaped?.shapes !== this.pinned.commit || shaped.cells !== this.choices.cellDegrees) {
         const from = new Set<string>(shaped ? [...(JSON.parse(String(shaped.before)) as string[]), String(shaped.shapes)] : [])
         from.delete(this.pinned.commit)
         const at = s.get('SELECT max(rowid) + 1 AS r FROM listings')!.r
         s.run('DELETE FROM shaped_with')
-        s.run('INSERT INTO shaped_with (shapes, cells, at, before) VALUES (?, ?, ?, ?)', this.pinned.commit, this.choices.cellDegrees, at, JSON.stringify(at === null ? [] : [...from].sort()))
+        s.run('INSERT INTO shaped_with (shapes, cells, at, before) VALUES (?, ?, ?, ?)', this.pinned.commit, this.choices.cellDegrees, at, JSON.stringify(at === null && !judging ? [] : [...from].sort()))
       }
     })
   }
@@ -155,9 +163,9 @@ export class Index {
   }
 
   /**
-   * The listings a move of the shapes left to work out again, then every folder and path touched,
-   * and every path with an entry that was ahead of the clock and is no more (a profile entry's, its
-   * whole folder).
+   * The listings, reviews, reports and connections a move of the shapes left to work out again, then
+   * every folder and path touched, and every path with an entry that was ahead of the clock and is no
+   * more (a profile entry's, its whole folder), then what waited on a folder that changed.
    */
   async count(): Promise<void> {
     const s = this.store
@@ -169,17 +177,22 @@ export class Index {
       s.run(`INSERT OR IGNORE INTO touched_at (folder, path) SELECT DISTINCT folders.folder, entries.path ${due} AND entries.path != ?`, now, MAX_FUTURE_MS, now + MAX_FUTURE_MS, PROFILE_PATH)
     })
     const listings = { pinned: this.pinned, cellDegrees: this.choices.cellDegrees }
-    await relist({ store: s, ...listings, stop: this.stopping.signal, turn: nextTurn })
+    const feedback = { pinned: this.pinned, linkYears: this.choices.linkYears }
+    const stop = this.stopping.signal
+    await relist({ store: s, ...listings, stop, turn: nextTurn })
+    await judgeMove({ store: s, ...feedback, stop })
     await countTouched({
       store: s,
       hosts: this.lists.hosts,
       verifiers: this.lists.verifiers,
       now,
       log: this.log,
-      stop: this.stopping.signal,
+      stop,
       listings,
+      feedback,
       ...(this.afterCount && { afterCount: this.afterCount }),
     })
+    await judgeQueued({ store: s, ...feedback, stop })
   }
 
   /** One pass, the one running if one is: a count, a read, a count. Whether a host has more to read. */

@@ -11,8 +11,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type Body, type Entry, type Json, type Writer, entry, folderIdOf, listKey, profileEntry, write } from '@foundationforest/hosts'
-import { type AccessKey, type MainKey, accessKey, mainKey, newAccessKeyId, profileId, profileIdNumber, verifierNumber } from '@foundationforest/keys'
-import type { Asked, FieldType } from '@foundationforest/shapes'
+import { signText } from '@foundationforest/conversations'
+import { type AccessKey, type MainKey, accessKey, mainKey, newAccessKeyId, profileId, profileIdNumber, signMain, verifierNumber } from '@foundationforest/keys'
+import type { Asked, FieldType, Subject } from '@foundationforest/shapes'
 import { VERIFICATION_VERSION, factsNumber, madeForOf, signPerson, verifierKey } from '@foundationforest/verifiers'
 import { CHOICES as HOST_CHOICES } from '../../host/src/choices.ts'
 import { Host } from '../../host/src/host.ts'
@@ -66,6 +67,11 @@ export async function another(p: Person) {
   const id = newAccessKeyId()
   const key = await accessKey(p.main.secret, id)
   return { key, id, writer: { folder: p.folder, id, key } }
+}
+
+/** A handshake `giver` gives, for `receiver`, signed by its main key: its bytes as a review carries them, in base64url. */
+export function handshake(giver: Person, receiver: Subject, time: number): string {
+  return Buffer.from(signText({ v: 1, folder: giver.folder, time, handshake: receiver }, (bytes) => signMain(giver.main, bytes)).bytes).toString('base64url')
 }
 
 /** The shapes the index reads: the checkout standard.sh fetched at the commit in SHAPES. */

@@ -1,8 +1,8 @@
 # index
 
 An index: it reads hosts, checks every entry and every verification proof itself, and says which
-profiles' folders count, by profile id, and which listings are listed, with a search over them, to
-anyone who asks. The Forest Foundation runs this one ([How we run it](#how-we-run-it)). Anyone can
+profiles' folders count, by profile id, which listings are listed, with a search over them, and
+which reviews, reports and connections count, to anyone who asks. The Forest Foundation runs this one ([How we run it](#how-we-run-it)). Anyone can
 run an index; the main way is this code, with lists of their own. It keeps what
 [What it keeps](#what-it-keeps) lists, and nothing else: no key, no request and no search.
 
@@ -16,7 +16,13 @@ run an index; the main way is this code, with lists of their own. It keeps what
 | verifier key | A key a verifier signs with, 64 hex characters |
 | verification proof | The entry at `proof/verification/<verifier key>`: a proof, made on the person's device, that the folder's seed holds a signature from that verifier key, for the profile id the entry carries, made for this folder and the label its profile entry states ([verifiers](https://github.com/foundationforest/standards/blob/main/verifiers/README.md)) |
 | listing | The entry at `listing/<id>`: an offer or a request, in a market profile, its body the answers to what its market asks |
-| shapes | [foundationforest/shapes](https://github.com/foundationforest/shapes) at the commit in the repo's `SHAPES`: each market, its roles, what their listings hold, and the package that checks a listing (`checkEntry`) and matches two answers (`match`) |
+| People | Each person's one profile in no market, label `people`, where they connect with people they know |
+| review | The entry at `review/<id>`, in a market profile: how a deal with its subject went, with a score |
+| report | The entry at `report/<id>`, in any profile: that its subject is fake or a scam |
+| connection | The entry at `connection/<id>`, in People: that its writer and its subject know each other |
+| subject | Whom a review, a report or a connection is about: `{ profileId }`, or `{ folder }` for a profile with no verification |
+| handshake | One signed line a person gives someone they deal with, saying it is dealing with them, signed by their main key: a review or a report carries the one its subject gave its writer |
+| shapes | [foundationforest/shapes](https://github.com/foundationforest/shapes) at the commit in the repo's `SHAPES`: each market, its roles, what their listings hold, and the package that checks a listing, a review, a report or a connection (`checkEntry`) and matches two answers (`match`) |
 | feed | A host's `GET /v1/entries?after=<cursor>`: everything it holds, in the order it took it, a page at a time, each page with the cursor after it |
 | pass | One count of what is left to count, one read of every host it lists from its cursor, at most `pages` pages of each, then one count of what that read changed |
 
@@ -28,14 +34,16 @@ and says why: a verifier key that is no point of its curve, a typo, among them.
 
 Its clock decides which entries are ahead of it, dated more than ten minutes past it (the standard's
 `MAX_FUTURE_MS`), held and counted when their time comes; which day a date filter calls today, the
-day in UTC; and the times it writes: when a pass last read a host to its end, and first seen.
+day in UTC; and the times it writes: when a pass last read a host to its end, first seen, and when a
+folder stopped counting with a profile id.
 
 ### Reading
 
 Each pass reads each host's feed from its cursor, through the [fetch guard](#the-fetch-guard), with
 the standard's `readPage`. Of each page it keeps the entries at the paths `src/paths.ts` lists:
-`profile`, `proof/verification/<verifier key>`, the key in 64 lowercase hex, and `listing/<id>`, the
-id one path segment. It keeps nothing else a host serves.
+`profile`, `proof/verification/<verifier key>`, the key in 64 lowercase hex, and `listing/<id>`,
+`review/<id>`, `report/<id>` and `connection/<id>`, each id one path segment. It keeps nothing else a
+host serves.
 
 - **Reading only stores.** What `readPage` refuses, bytes that are no entry or past its size, is
   skipped, and an entry a host already served is not taken twice. Every other entry at those paths
@@ -134,7 +142,7 @@ holds, in this order; if one does not, `why` is the first that does not:
 | `folder` | Its folder counts |
 | `locked` | It is not locked |
 | `fits` | The shapes' `checkEntry` says it fits as a listing of its folder's label; if not, `says` holds its words. A People folder, or a label the shapes do not hold, fails here, in its words |
-| `time` | It has a place in newest-first order: each ms of its writer's time has 1,024, the first held taking the highest. One past them is not listed till it is worked out again and finds one free |
+| `time` | It has a place in newest-first order: each ms of its writer's time has 1,024, each one held taking the highest free one. One past them is not listed till it is worked out again and finds one free |
 
 Each listing is worked out from its current entry when its path is counted, and the folder's others
 again, from the entries held, with nothing viewed, when whether the folder counts or its label
@@ -153,7 +161,7 @@ host its folder names that this index reads, `<host>/v1/files/<sha256>`, as host
 |---|---|---|
 | `market`, `side` | Listings of that market, on that side (`offers` or `requests`) | One list a market and side, and one a side |
 | `folder` | Listings of that folder | One list a folder |
-| `q` | Listings holding every word, at most 10 of at most 32 characters: text answers as written, choices in the shapes' words, never the contact, so no one finds every listing by a phone number. Case aside as SQLite folds it, Latin, Greek and Cyrillic among others; accents aside on Latin letters alone | Every three characters of a listing's words (SQLite's FTS5, `trigram`); a shorter word, none: it is looked for in each listing another filter finds |
+| `q` | Listings holding every word, at most 10 of at most 32 characters: text answers as written, choices in the shapes' words, never the contact, so no one finds every listing by a phone number. Case aside as SQLite folds it, Latin, Greek and Cyrillic among others. Accents aside on Latin letters, and, in a word of three characters or more, a common accent written apart from its letter in any script, as the stress in `па́рк`, which finds `парк`; outside Latin, a letter written with its accent as one character keeps it, so `ё` is not `е` | Every three characters of a listing's words (SQLite's FTS5, `trigram`); a shorter word, none: it is looked for in each listing another filter finds |
 | `where` | Listings with a place, in any market, that meets this one place, `{ lat, lon, radiusKm }` | Each place under the grid cells, `cellDegrees` a side, of the box around its circle, at most 16, else under one list for wider ones |
 | `when` | Listings with a date, in any market, that shares a moment with this one date, as the shapes write a date | Each date under the weeks it holds, two days each side, at most 8, else under one list for longer ones |
 | `f.<field>` | With `market`: listings answering that field of the market, in JSON, that match it: one place or one date, else an answer or a list of 1 to 16 different ones, any of which may match | A choice, one list a value; a place or a date, as `where` and `when`; a number, a price or spots, none |
@@ -164,8 +172,10 @@ when it offers. Each search is one walk:
 
 1. Of the filters asked that have an index, it walks the one with the fewest listings, each counted
    up to 10,000; with none, every listed listing.
-2. Newest first, from the cursor: by its writer's time, and of two in one ms, the first held
-   ([Which listings are listed](#which-listings-are-listed) says what happens past 1,024).
+2. Newest first, from the cursor: by its writer's time, and of two in one ms, the one in the higher
+   place. Each one held takes the highest place free at its ms, so one held after another there was
+   deleted can come before one held earlier ([Which listings are listed](#which-listings-are-listed)
+   says what happens past 1,024).
 3. Each listing it visits is checked against every other filter.
 4. A profile id shows once a page, at its newest listing there, unless the search asks for one
    `folder`.
@@ -173,7 +183,9 @@ when it offers. Each search is one walk:
    last visited, `null` at the end, so a page can come back short, with a cursor to go on. The time
    is checked inside every step: counting the indexes (one not counted in time is not walked),
    reading them, and each filter on a listing. A listing the time cuts short is not visited, and the
-   next page starts at it; the first of a page always is, so every page moves on.
+   next page starts at it; the first of a page always is, so every page moves on. So `searchMs` is
+   not a hard top: the first listing is visited whatever the time, and a query SQLite is running
+   ends before the time is checked again.
 
 A search that cannot be read is a 400 with `why`: a parameter it does not take, or one given twice
 or not as it takes it (`q` at most 10 words of at most 32 characters, with no NUL; a place or a date
@@ -182,19 +194,120 @@ shapes do not hold; a field the market does not ask, one that is text, a photo o
 read, not matched, or a field without `market`; an answer that does not fit, in `checkAnswer`'s words;
 JSON that does not parse.
 
+### Reviews, reports and connections
+
+Each is an entry in its writer's folder, counted again when its path is, as a listing is. Everything
+is counted by profile id. Its **writer** is its folder's profile id while the folder counts, so a
+hundred folders that show one profile id are one writer. What it is **about** is a profile id: its
+subject's, when the subject gives one; when the subject gives a folder, the first profile id that
+folder has a [link](#links) with here. Till that folder has one, the entry waits on it, held and
+shown, and counts toward nothing.
+
+A review or a report counts when each of these holds, in this order; if one does not, `why` is the
+first that does not:
+
+| `why` | What does not hold | Review | Report |
+|---|---|---|---|
+| `folder` | Its folder counts | yes | yes |
+| `people` | Its folder is a market profile, not People | yes | yes |
+| `locked` | It is not locked | yes | yes |
+| `fits` | The shapes' `checkEntry` says it fits as an entry of its folder's label, its handshake's shape included; if not, `says` holds its words | yes | yes |
+| `score` | It gives a score | yes | |
+| `subject` | It is about a profile id | yes | yes |
+| `self` | That profile id is not its writer's, and its subject is not its own folder | yes | yes |
+| `latest` | It is its writer's newest of its kind about that profile id, by its time, then its id, from any folder of the writer's | yes | yes |
+| `handshake` | It carries a [handshake](#the-handshake) that holds; if not, `says` says which part does not | yes | yes |
+| `market` | A review: the profile it is about is in its writer's market, by the label of the handshake's link. A report: that profile is not People | yes | yes |
+| `listing` | Its listing, if it names one, is in its own folder or in the folder that gave the handshake. It need not still exist, so a listing deleted after the deal keeps its reviews | yes | |
+
+Only a writer's newest of a kind about a profile id is judged past `latest`, so if it does not
+count, their older one does not either. So one handshake stands behind one review and one report: it
+names one receiver, its link one profile id, and only the newest of each kind counts.
+
+A connection counts when each of these holds; the last is read when it is shown, so neither side's
+change walks the other's:
+
+| `why` | What does not hold |
+|---|---|
+| `folder` | Its folder counts |
+| `locked` | It is not locked |
+| `fits` | `checkEntry` says it fits: a connection fits only in People |
+| `subject` | It is about a profile id |
+| `self` | That profile id is not its writer's, and its subject is not its own folder |
+| `latest` | It is its writer's newest connection about that profile id |
+| `back` | That profile id's newest connection about its writer gets this far too |
+
+So a connection counts only between two People profiles whose folders count, each holding one about
+the other: either side deletes theirs, and both stop counting. A face check is enough, since any
+verification proof that counts makes a folder count.
+
+**What waits, and what is judged again.** An entry waits on one folder: the folder its subject
+names, while it has no link, or the giver of the handshake a writer's newest carries, while the giver
+has no link to the profile id it is about. When a folder gets a link, what waits on it is judged
+again, a few hundred at a time with requests answered between; nothing is found by walking. When a
+folder's own count changes whether it counts, its profile id or its label, its own reviews, reports
+and connections are judged again from what is held, as its listings are worked out again, and so is
+every one when `SHAPES` changes. Reports about a profile id are kept as a count; each is shown in its
+writer's folder.
+
+### The handshake
+
+Signed text, as the shapes write it: `{ v, folder, time, handshake }`, the giver's folder and whom it
+is for, signed by the main key of the folder it names, so the folder id is the key that checks it. A
+review or a report carries the one its subject gave its writer. It holds for an entry when each of
+these holds:
+
+- `checkEntry` passed it: its shape, a main key's signature in length, for someone other than its
+  giver, and, where the subject is a folder, given by that folder.
+- It is for the entry's writer: `{ folder }` the entry's own folder, or `{ profileId }` its writer's
+  profile id.
+- Its signature checks, by keys' `checkMain`, under the folder id its text names: checked once for
+  each entry (about 6 ms) and kept.
+- That folder has a [link](#links) here to the profile id the entry is about.
+
+Nothing else: no key list, no key's end and no date, since a main key never changes or ends. If one
+does not hold, `says` names the first: `it carries none`, `it is for someone else`, `its signature
+does not check`, or `its folder has no link here to that profile id`. Only the last waits, till that
+folder gets the link.
+
+### Links
+
+A link is a folder and a profile id it has counted with here, with that profile id's label, made the
+first time the folder counts with it, in the order made. It is what ties a handshake to a profile id,
+since a handshake names only its giver's folder. A link stays because what was said stays said:
+without it, deleting a folder would stop every review and report about its person from counting,
+since their handshakes reach a profile id only through that folder.
+
+- **Kept while its folder counts with that profile id.** Once it does not, whatever stopped it (a
+  delete, a proof gone, a host no longer read), the folder's count writes when; counting with it
+  again clears that.
+- **Then kept while a review or a report hangs on it**: one held here whose handshake that folder
+  gave, about that profile id, counting or not, if the handshake's signature checks and it is the
+  entry's own: for its folder, or for a profile id its folder has a link with. A forged handshake, or
+  one copied from another's entry, keeps no link.
+- **Then it goes**, `linkYears` after the folder last counted with it, once nothing hangs on it.
+
+It is found without a walk. A link that stops gets its time to go. At the end of a count that leaves
+nothing touched, only the links whose time has come are read, by an index on that time: one that
+something still hangs on, found by one lookup by folder and profile id, sleeps, its time cleared; the
+others go. When the last review or report on a sleeping link goes, or stops naming it, its time is
+set again. When a link goes, what hangs on it and what names its folder as subject are judged again.
+
 ### First seen
 
 For each verifier key and profile id, the time of the count that first found a proof of it that
 holds: what a key's `until` needs, and what no host keeps. A proof made again, in a new entry, keeps
-that time. It lasts while some folder shows a proof of that profile id under that key that holds;
-once a count has counted every folder it had to, the times no folder shows go, so a profile id that
-moves from one folder to another in one pass keeps its time.
+that time. It lasts while some folder shows a proof of that profile id under that key that holds. A
+count that takes a proof away marks its time to check, in the same transaction; once a count leaves
+nothing touched, each time marked that no folder shows any more goes, so a profile id that moves from
+one folder to another in one pass keeps its time, and only what changed is read.
 
 ### What it keeps
 
-One SQLite file of its own, `DATA_DIR/index/index.sqlite`, thirteen tables, each column here in
-backticks. Nothing else in `DATA_DIR` is touched; `secure_delete` overwrites what it deletes, and a
-copy of the file taken at any moment opens. Its layout grows: a later step adds its tables at the
+One SQLite file of its own, `DATA_DIR/index/index.sqlite`, nineteen tables, each column here in
+backticks. Nothing else in `DATA_DIR` is touched; `secure_delete` overwrites what it deletes. A copy
+of the file taken with its journal at one moment, as a snapshot of the volume takes them, opens; the
+file copied alone while it writes may not. Its layout grows: a later step adds its tables at the
 end, and a file from before moves up on open, keeping what it holds, first seen included. A file
 with tables and no layout of its own, or a newer index's, is refused and left as it is; the shapes
 and its choices are loaded before the file is opened, so one that cannot be had leaves it as it was.
@@ -213,12 +326,30 @@ and its choices are loaded before the file is opened, so one that cannot be had 
 | `words` | The words of each listed listing, under its place in newest-first order: its text answers as written but its contact, and its choices in the shapes' words (`text`), held as SQLite's full-text index of every three characters, from which the words can be pieced together again, as the entry holds them whole | While listed |
 | `filters` | Each filter value a listed listing answers to (`filter`), under its place in newest-first order (`n`): its market and side, its side, its folder, each choice, the grid cells around each place, the weeks of each date | While listed |
 | `tally` | How many listings are `listed` in each `market` and `side` | While one is |
-| `shaped_with` | The shapes' commit (`shapes`) and the grid (`cells`) the listings are worked out with; while a move is worked out, where the listings still to work out again end (`at`), and the commits they were worked out with (`before`) | Till they move |
+| `shaped_with` | The shapes' commit (`shapes`) and the grid (`cells`) the listings are worked out with; while a move is worked out, where the listings still to work out again end (`at`), and the commits they, or reviews, reports and connections still to judge again, were worked out with (`before`) | Till they move |
+| `feedback` | Each current review, report and connection of a folder (`folder`, `path`): its `kind`, its entry's id (`entry`) and `time`; its folder's profile id while the folder counts (`writer`); the `subject` as given, and the folder it names (`named`); the profile id it is `about`; its `listing`, as its folder id and id; the folder that gave its handshake, when the handshake checks and is the entry's own (`giver`), and whether its signature checks (`signed`); the folder it waits on (`waits`); whether it passes every check before latest (`ranked`), and is its writer's newest (`newest`); whether it `counts`, a connection on its side, and if not `why`, with the shapes' or the handshake's words (`says`) | While its entry is current |
+| `links` | [Links](#links), in the order made (`n`): the `folder`, the profile id (`profile_id`) and its `label`; when the folder stopped counting with it (`ended`), and when it goes if nothing hangs on it then (`due`) | While its folder counts with it, then till `linkYears` have passed since and nothing hangs on it |
+| `reported` | How many reports count about each profile id (`profile_id`, `reports`) | While one does |
+| `rejudge` | Each review, report or connection to judge again (`folder`, `path`): what it waited on changed, or its link went | Till it is judged |
+| `judged_with` | The shapes' commit the reviews, reports and connections are judged with (`shapes`); while a move is judged, where those still to judge again end (`at`) | Till they move |
+| `seen_check` | Each first-seen time to check (`key`, `profile_id`): a count took a proof of it away | Till a count leaves nothing touched |
 
 A listing's body is read from `entries` when shown, never copied. The words index keeps its own
 tables, `words_config`, `words_data`, `words_docsize` and `words_idx`; a listing's rows go from them
 at once (FTS5's `secure-delete`), and a three-character piece no listing has any more goes when
 SQLite next merges that part of the index.
+
+**Reviews, reports and connections** are kept as their host served them, like every entry, and go when
+their writer deletes them, or their folder or its host goes. What a person cannot remove here:
+
+- a review or a report about them, since it is in its writer's folder;
+- the handshake it carries, public in it, which shows who dealt with whom, and when;
+- the [link](#links) it hangs on: their folder, and the profile id and label it counted with, kept
+  while it counts with them, then till `linkYears` have passed since and nothing hangs on it.
+
+Nothing they do later undoes a handshake once given: no key's end, no new start, no delete of the
+folder. A deleted folder's own reviews, reports and connections go with it, and its connections stop
+counting on both sides.
 
 A host that leaves the list takes its entries with it, and the folders and paths they were at are
 counted again. A change to the paths it keeps reads every host again from its start, each entry held
@@ -247,15 +378,29 @@ name it. Times are ms since 1970. Errors are `{ error }`: 400 `bad_request` (a s
 the parameter and what it takes), 404 `unknown` (a route, or an id it holds nothing of), 405
 `method`, and 500 `failed`, logged with its route and never the id or the search asked.
 
+Every list is a page. One newest first takes `after`, the `cursor` a page gave, `<time>.<entry id>`,
+and gives `null` at the end; it shows each writer once, at their newest. A review, a report or a
+connection, `<said>`, is `{ folder, path, kind, entry, time, writer, subject, about, listing, giver,
+counts, why, says, body }`: `writer` its folder's profile id while the folder counts, `about` the
+profile id it is about, `listing` `{ folder, id }`, `giver` the folder that gave its handshake, when
+the handshake checks and is the entry's own ([Links](#links)), as
+[Reviews, reports and connections](#reviews-reports-and-connections) works them out, and `body` as
+held, `null` when locked; a connection's `counts` and `why` take in `back`.
+
 | Request | Answer |
 |---|---|
-| `GET /` | `{ about, url, hosts: [{ host, cursor, read, failed }], verifiers: [{ key, name, confidence, until? }], shapes, shapesMove, paths, remembers, readSeconds, folders, counted, profileIds, listings }`: its lists; the shapes' commit the listings were worked out with, `null` while a move is worked out, and then `shapesMove`, `{ to, from }`, the commit it moves to and those some listings still come from; how far it read each host, how many folders it holds, how many count, how many profile ids they give, and how many listings are listed; and `remembers`, the routes where what it remembers is published whole |
+| `GET /` | `{ about, url, hosts: [{ host, cursor, read, failed }], verifiers: [{ key, name, confidence, until? }], shapes, shapesMove, paths, remembers, readSeconds, folders, counted, profileIds, listings }`: its lists; the shapes' commit the listings were worked out with, `null` while a move is worked out, and then `shapesMove`, `{ to, from }`, the commit it moves to and those some listings still come from; how far it read each host, how many folders it holds, how many count, how many profile ids they give, and how many listings are listed; and `remembers`, the routes where what it remembers is published whole. `folders` is how many it has counted: one read and not counted yet answers `uncounted` at its own route |
 | `GET /v1/folders/<folder id>` | `{ folder, counts, why, profileId, profile: { entry, time, label, hosts } \| null, proofs: [{ key, entry, time, name, profileId, seen, why }], ignored: [{ entry, path, why }], listings: { listed, notListed: [{ id, entry, why, says }] } }`: a folder as [Which folders count](#which-folders-count) works it out, `why` `uncounted` and the rest empty between its read and its count; `profileId` when it counts, and each proof's own; `ignored`, what it holds that does not count; how many of its listings are listed, and the first `folderListings` of the others, by id, with why |
+| `GET /v1/folders/<folder id>/feedback?after=<path>` | `{ folder, feedback: [<said>], cursor }`: every review, report and connection the folder holds, `feedbackPage` a page by path, after the path given; `cursor` the last path of a page, `null` at the end |
 | `GET /v1/profiles/<profile id>` | `{ profileId, counts, folders: [{ folder, counts, why }] }`: every folder with a proof that counts and gives this profile id; it counts when one of them does |
+| `GET /v1/profiles/<profile id>/reviews?after=<cursor>` | `{ profileId, reports, reviews: [<said>], cursor }`: how many reports about it count, and each writer's newest review about it, newest first, `feedbackPage` a page; none yet is an empty page |
+| `GET /v1/profiles/<profile id>/connections?after=<cursor>` | `{ profileId, connections: [<said>], cursor }`: its newest connection about each profile id, newest first, `feedbackPage` a page |
 | `GET /v1/seen?after=<n>` | `{ seen: [{ key, profileId, first }], cursor }`: [first seen](#first-seen), as `seen` keeps it, `seenPage` a page in its order, after the cursor given (0 when none); a page with none is the end |
+| `GET /v1/links?after=<n>` | `{ links: [{ folder, profileId, label, ended }], cursor }`: each [link](#links) kept, `ended` `null` while its folder counts with it, `seenPage` a page in the order made, as `GET /v1/seen` pages |
 | `GET /v1/markets` | `{ shapes, shapesMove, markets: [{ name, summary, status, icon, roles: [{ role, listings }], offers, requests }] }`: each market the shapes hold, as their directory gives it, with how many of its listings are listed on each side |
 | `GET /v1/listings?<filters>` | `{ order, listings: [<listing>], cursor }`: a page of a [search](#search), its filters `market`, `side`, `q`, `where`, `when`, `f.<field>` and `folder`, with `order` (`newest`, the only one) and `after` (the cursor a page gave) |
 | `GET /v1/listings/<folder id>/<listing id>` | `<listing>`: `{ folder, id, entry, time, label, market, role, side, profileId, listed, why, says, body, files: [{ sha256, type, size, urls }] }`, listed or not; `market`, `role` and `side` null where the label names no role the shapes hold, `profileId` its folder's when it counts, `body` null and `files` empty when locked, and `urls` where each file is fetched, one a host its folder names that this index reads |
+| `GET /v1/listings/<folder id>/<listing id>/reviews?after=<cursor>` | `{ folder, id, reviews: [<said>], cursor }`: each writer's newest review that names this listing, newest first, `feedbackPage` a page, whether the listing is held or not |
 
 ## How we run it
 
@@ -278,6 +423,8 @@ All in `src/choices.ts`.
 | Time a search takes at most a page | `searchMs` | 100 ms |
 | Side of a grid cell of the place index | `cellDegrees` | 0.5 degrees of latitude and of longitude, about 55 km north to south; one that does not divide 360 stops the start |
 | Listings not listed a folder's answer shows | `folderListings` | 1,000 |
+| Reviews, reports or connections a page of their routes | `feedbackPage` | 100 |
+| Years a link is kept once its folder no longer counts with its profile id and nothing hangs on it | `linkYears` | 5, as calendar years in UTC |
 
 ### Its shapes
 
@@ -316,9 +463,10 @@ npm run check && npm test
 PUBLIC_URL=https://index.example npm start
 ```
 
-`test/` runs it on loopback against the real host and against hosts that lie, with real proofs and
-listings in markets picked from the shapes by what they ask, over several passes, and holds this
-README's tables and three of its promises to the code.
+`test/` runs it on loopback against the real host and against hosts that lie, with real proofs,
+listings in markets picked from the shapes by what they ask, and reviews, reports and connections
+with real handshakes, over several passes, and holds this README's tables and three of its promises
+to the code.
 
 ## Promises
 
@@ -345,13 +493,25 @@ README's tables and three of its promises to the code.
   path stays: a listed host that lies can grow the file.
 - A host taken off the list takes the deletes it served with it, so another listed host that lies
   could show a deleted folder or listing again.
-- It cannot tell that two profile ids are one person with two seeds.
+- It cannot tell that two profile ids are one person with two seeds, nor two roles of one seed: a
+  person can review their own profile in another role of the same market, with a handshake they
+  gave themselves.
+- A handshake never runs out and cannot be taken back: once given, its receiver can review and
+  report its giver at any later time, one of each.
+- A review or a report shows its handshake in its body, about 23,000 characters, so a page of 100
+  reviews is about 2.3 MB.
 - The platform in front of it can log each request's network address and path, and with them the
   folder id or profile id asked about, and what a search asked.
-- Checking runs in JavaScript on one core: about 6 ms a profile entry, 1.3 ms any other entry and
-  17 ms a proof, so a first read of a large host takes a while, and a new profile entry that changes
-  its keys, `start` or hosts, which views its whole folder again, takes about 1.3 s in a folder of
-  1,000 listings.
+- Checking runs in JavaScript on one core: about 6 ms a profile entry, 1.3 ms any other entry, 6 ms
+  a handshake and 17 ms a proof, so a first read of a large host takes a while, and a new profile
+  entry that changes its keys, `start` or hosts, which views its whole folder again, takes about 1.3
+  s in a folder of 1,000 listings. A folder whose count changes whether it counts, its profile id or
+  its label judges again its own reviews, reports and connections as well as its listings, from
+  what is held.
+- After its lists change, its answers follow the old lists till the next count ends, while `GET /`
+  shows the new ones at once.
+- If its clock steps back, an entry it counted while up to ten minutes ahead keeps counting till its
+  path is counted again.
 - Newest is the writer's own time, so writing a listing again moves it up; there is no other order
   yet.
 - A word under three characters has no index of its own, so two-character words, common in Chinese
@@ -369,9 +529,10 @@ README's tables and three of its promises to the code.
 
 ## FAQ
 
-**Why does it remember first seen, and nothing else of its own?** Everything else it says comes
-from what the hosts serve and its two lists, so anyone can work it out again. First seen is what a
-key's `until` needs, and no host keeps it; so it is published whole.
+**Why does it remember first seen and links, and nothing else of its own?** Everything else it says
+comes from what the hosts serve, its two lists and the shapes, so anyone can work it out again. First
+seen is what a key's `until` needs, and a link is what ties a handshake to a profile id once its
+giver's folder is gone. No host keeps either, so both are published whole.
 
 **Why is first seen kept by verifier key and profile id, and only while a folder shows it?** A
 proof's bytes change each time it is made again, so kept by its bytes the table would grow with every
