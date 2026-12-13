@@ -12,6 +12,16 @@ export const CHOICES = {
   pages: 10,
   /** Rows a page of `GET /v1/seen` holds. */
   seenPage: 1000,
+  /** Listings a page of search holds at most. */
+  searchPage: 20,
+  /** Listings a search looks at, at most, before it answers with what it found and a cursor. */
+  searchScan: 2000,
+  /** Milliseconds a search runs, at most, before it answers the same way. */
+  searchMs: 100,
+  /** Degrees of latitude and longitude a grid cell of the place index spans. */
+  cellDegrees: 0.5,
+  /** Listings not listed a folder's answer shows, at most, by id: each says why at its own route too. */
+  folderListings: 1000,
 } as const
 
-export type Choices = typeof CHOICES
+export type Choices = { [K in keyof typeof CHOICES]: number }

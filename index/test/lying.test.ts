@@ -4,9 +4,9 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import { type Body, type Entry, entry, listKey, lockedEntry, profileEntry, readEntry } from '@foundationforest/hosts'
-import { accessKey, folderKey, newAccessKeyId } from '@foundationforest/keys'
+import { folderKey } from '@foundationforest/keys'
 import { PROOFS } from '../src/paths.ts'
-import { type Person, concat, face, fakeHost, get, ownProof, pagesOf, person, profileOf, proofBody, rows, startIndex, stopCurve } from './world.ts'
+import { PINNED, type Person, another, concat, face, fakeHost, fieldOf, get, ownProof, pagesOf, person, profileOf, proofBody, roleAsking, rows, startIndex, stopCurve } from './world.ts'
 
 after(stopCurve)
 
@@ -61,13 +61,6 @@ test('a bad signature counts for nothing, and a good copy from another host coun
   await honestFirst.index.pass()
   assert.equal((await get(honestFirst.url, `/v1/folders/${a.folder}`)).body.counts, true)
 })
-
-/** Another access key of a person's folder, and its writer. */
-async function another(p: Person) {
-  const id = newAccessKeyId()
-  const key = await accessKey(p.main.secret, id)
-  return { key, id, writer: { folder: p.folder, id, key } }
-}
 
 test('an entry whose key is not listed waits for a profile entry that lists it, till its host\'s feed ends; a key that ended rules it out at once', async (t) => {
   const [a, b, c] = [await person(21), await person(27), await person(28)]
@@ -301,4 +294,43 @@ test('a host can serve bytes that are no entry: they are refused and passed over
   await index.pass()
   assert.equal((await get(url, `/v1/folders/${a.folder}`)).body.counts, true)
   assert.equal((await get(url, '/')).body.hosts[0].failed, null)
+})
+
+test('a lying host lists nothing: not a forged listing, nor one from a host the folder does not name, nor one deleted at a host it names; one that does not fit says why', async (t) => {
+  const { label } = roleAsking(['text', 'choice'])
+  const [text, choice] = [fieldOf(label, 'text'), fieldOf(label, 'choice')]
+  const a = await person(58, label)
+  let [named, liar]: Entry[][] = [[], []]
+  const honest = await fakeHost((after) => pagesOf(named)(after))
+  const lying = await fakeHost((after) => pagesOf(liar)(after))
+  const { index, url } = await startIndex([honest.url, lying.url], { now })
+  t.after(async () => {
+    await index.close()
+    honest.server.close()
+    lying.server.close()
+  })
+  const profile = profileOf(a, [honest.url], T)
+  const good = entry(a.writer, 'listing/good', { [text.name]: 'a listing that fits' }, T + 2)
+  named = [profile, await ownProof(a, T + 1), good]
+  liar = [profile, badSignature(entry(a.writer, 'listing/forged', { [text.name]: 'forged' }, T + 3)), entry(a.writer, 'listing/elsewhere', { [text.name]: 'from a host not named' }, T + 4)]
+  await index.pass()
+  const listed = async () => (await get(url, '/v1/listings')).body.listings.map((l: { id: string }) => l.id)
+  assert.deepEqual(await listed(), ['good'])
+  for (const id of ['forged', 'elsewhere']) assert.equal((await get(url, `/v1/listings/${a.folder}/${id}`)).status, 404, id)
+  // Of what the liar served, only its copy of the current profile entry stays.
+  assert.deepEqual(rows(index, 'entries').filter((r) => r.host === lying.url).map((r) => r.id), [profile.id])
+
+  // Deleted at the host it names, while the liar serves the old copy as new: it goes within the pass.
+  named = [...named, entry(a.writer, 'listing/good', null, T + 5)]
+  liar = [...liar, good]
+  await index.pass()
+  assert.deepEqual([await listed(), (await get(url, `/v1/listings/${a.folder}/good`)).status, rows(index, 'tally')], [[], 404, []])
+
+  // One that does not fit is held, not listed, and says why in the shapes' words.
+  const bad = entry(a.writer, 'listing/bad', { [choice.name]: 'no such value' }, T + 6)
+  named = [...named, bad]
+  await index.pass()
+  const shown = (await get(url, `/v1/listings/${a.folder}/bad`)).body
+  assert.deepEqual([shown.listed, shown.why, shown.says], [false, 'fits', PINNED.shapes.checkEntry(label, 'listing', bad.fields.body)])
+  assert.deepEqual(await listed(), [])
 })

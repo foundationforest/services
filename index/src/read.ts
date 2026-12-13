@@ -11,11 +11,13 @@
 // checked yet. Which entry counts, and what goes, is for the count (count.ts), once the folder is
 // viewed with every signature checked.
 //
-// When a read reaches the end of a feed, the folders of what that host served since its feed last
-// ended are counted again: an entry still waiting there for a profile entry that lists its key is
-// then dropped, since the host has served all it holds.
+// A new entry touches its path in its folder, to be counted again alone; a new profile entry touches
+// its whole folder, since every path turns on it (count.ts). When a read reaches the end of a feed,
+// the paths of what that host served since its feed last ended are counted again: an entry still
+// waiting there for a profile entry that lists its key is then dropped, since the host has served
+// all it holds. A profile entry never waits, so its path is not touched then.
 
-import { type Entry, readPage } from '@foundationforest/hosts'
+import { type Entry, PROFILE_PATH, readPage } from '@foundationforest/hosts'
 import { CHOICES } from './choices.ts'
 import { KEPT, isKept } from './paths.ts'
 import type { Store } from './store.ts'
@@ -55,7 +57,7 @@ export async function readHost(c: ReadContext, host: string, pages: number = CHO
     }
     if (!page.entries.length && !page.refused.length) {
       store.tx(() => {
-        store.run('INSERT OR IGNORE INTO touched (folder) SELECT DISTINCT folder FROM entries WHERE host = ? AND cursor > ?', host, row.ended ?? -1)
+        store.run('INSERT OR IGNORE INTO touched_at (folder, path) SELECT DISTINCT folder, path FROM entries WHERE host = ? AND cursor > ? AND path != ?', host, row.ended ?? -1, PROFILE_PATH)
         store.run('UPDATE hosts SET read = ?, ended = ?, failed = NULL WHERE host = ?', c.now(), cursor, host)
       })
       return false
@@ -63,7 +65,8 @@ export async function readHost(c: ReadContext, host: string, pages: number = CHO
     const next = page.cursor
     store.tx(() => {
       for (const e of page.entries) take(store, host, e, next)
-      store.run('UPDATE hosts SET cursor = ? WHERE host = ?', next, host)
+      // A page taken clears what the last failure said: the host is read again.
+      store.run('UPDATE hosts SET cursor = ?, failed = NULL WHERE host = ?', next, host)
     })
     cursor = next
     await c.afterPage?.(host, cursor)
@@ -75,5 +78,7 @@ function take(store: Store, host: string, e: Entry, cursor: number): void {
   const { folder, path, time } = e.fields
   if (!isKept(path)) return
   const added = store.run('INSERT OR IGNORE INTO entries (host, id, folder, path, time, bytes, cursor) VALUES (?, ?, ?, ?, ?, ?, ?)', host, e.id, folder, path, time, e.bytes, cursor)
-  if (added) store.run('INSERT OR IGNORE INTO touched (folder) VALUES (?)', folder)
+  if (!added) return
+  if (path === PROFILE_PATH) store.run('INSERT OR IGNORE INTO touched (folder) VALUES (?)', folder)
+  else store.run('INSERT OR IGNORE INTO touched_at (folder, path) VALUES (?, ?)', folder, path)
 }

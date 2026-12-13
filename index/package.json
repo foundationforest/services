@@ -16,6 +16,7 @@
   "dependencies": {
     "@foundationforest/hosts": "file:../standard/hosts",
     "@foundationforest/keys": "file:../standard/keys",
+    "@foundationforest/shapes": "file:../shapes/format",
     "@foundationforest/verifiers": "file:../standard/verifiers",
     "undici": "7.30.5"
   },

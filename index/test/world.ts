@@ -1,6 +1,7 @@
 // What the tests share: scratch directories, two verifier keys this index lists and one it does not,
 // persons with their folders and real verification proofs, the real host on loopback, a host that
-// serves whatever a test gives it, and an index reading through the guard with loopback allowed.
+// serves whatever a test gives it, an index reading through the guard with loopback allowed, and the
+// pinned shapes, from which a test picks a market by what its listings ask, never by its name.
 
 import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
@@ -9,8 +10,9 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { type Body, type Entry, type Writer, entry, folderIdOf, listKey, profileEntry, write } from '@foundationforest/hosts'
+import { type Body, type Entry, type Json, type Writer, entry, folderIdOf, listKey, profileEntry, write } from '@foundationforest/hosts'
 import { type AccessKey, type MainKey, accessKey, mainKey, newAccessKeyId, profileId, profileIdNumber, verifierNumber } from '@foundationforest/keys'
+import type { Asked, FieldType } from '@foundationforest/shapes'
 import { VERIFICATION_VERSION, factsNumber, madeForOf, signPerson, verifierKey } from '@foundationforest/verifiers'
 import { CHOICES as HOST_CHOICES } from '../../host/src/choices.ts'
 import { Host } from '../../host/src/host.ts'
@@ -20,6 +22,7 @@ import { prove } from '../../standard/verifiers/dist/proof.js'
 import { secretNumber, signatureFor, verificationInput } from '../../standard/verifiers/dist/verification.js'
 import { guardedFetch } from '../src/fetch.ts'
 import { Index, type IndexOptions } from '../src/index.ts'
+import { Pinned } from '../src/listings.ts'
 import type { Verifier } from '../src/lists.ts'
 import { PROOFS } from '../src/paths.ts'
 
@@ -57,6 +60,36 @@ export async function person(fill: number, label = LABEL, mainLabel = label): Pr
 export function profileOf(p: Person, hosts: string[], time: number, more: Body = {}): Entry {
   return profileEntry(p.main, { hosts, label: p.label, keys: [listKey(p.key, p.writer.id, ['write']) as unknown as Body], ...more }, time)
 }
+
+/** Another access key of a person's folder, with its writer: listed only where a test lists it. */
+export async function another(p: Person) {
+  const id = newAccessKeyId()
+  const key = await accessKey(p.main.secret, id)
+  return { key, id, writer: { folder: p.folder, id, key } }
+}
+
+/** The shapes the index reads: the checkout standard.sh fetched at the commit in SHAPES. */
+export const PINNED = Pinned.load()
+
+/**
+ * A market's role, picked by what its listings ask: the first in the directory's order, on `side`,
+ * whose listing asks a field of each type that holds whatever else is answered, and the market's role
+ * on the other side, if it has one.
+ */
+export function roleAsking(types: FieldType[], side: 'offers' | 'requests' = 'offers'): { market: string; label: string; other: string } {
+  for (const m of PINNED.shapes.directory.markets) {
+    const role = m.roles.find((r) => r.listings === side && types.every((type) => PINNED.fields(`${m.name}/${r.role}`)!.some((f) => f.type === type && !f.when)))
+    const other = m.roles.find((r) => r.listings !== side)
+    if (role && other) return { market: m.name, label: `${m.name}/${role.role}`, other: `${m.name}/${other.role}` }
+  }
+  throw new Error(`no market in the pinned shapes asks ${types.join(', ')} of its ${side}`)
+}
+
+/** The first field of a type a label's listing asks, one that holds whatever else is answered. */
+export const fieldOf = (label: string, type: FieldType): Asked => PINNED.fields(label)!.find((f) => f.type === type && !f.when)!
+
+/** An answer as a field takes it: in a list when it takes several. */
+export const answer = (f: Asked, v: Json): Json => (f.several ? [v] : v)
 
 const proofs = new Map<string, Body>()
 

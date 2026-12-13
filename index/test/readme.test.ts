@@ -1,5 +1,5 @@
 // This README says what the code does: its What it keeps names every table and every column of a
-// new file; its why tables are count.ts's, in order; its API is api.ts's routes; its choices are
+// new file; its why tables are count.ts's and listings.ts's, in order; its API is api.ts's routes; its choices are
 // choices.ts's; its lists are lists/'s; its settings are main.ts's; and it, like the code, keeps to
 // the words this directory uses.
 
@@ -10,6 +10,7 @@ import { ROUTES } from '../src/api.ts'
 import { CHOICES } from '../src/choices.ts'
 import { FOLDER_WHYS, PROOF_WHYS } from '../src/count.ts'
 import { Index } from '../src/index.ts'
+import { LISTING_WHYS } from '../src/listings.ts'
 import { readLists } from '../src/lists.ts'
 import { LISTED, scratch } from './world.ts'
 
@@ -29,8 +30,15 @@ const quoted = (cell: string) => [...cell.matchAll(/`([^`]+)`/g)].map((m) => m[1
 
 test('what it keeps: every table of a new file, and every column of each, named once', async () => {
   const index = new Index({ dataDir: scratch(), lists: { hosts: ['https://host.example'], verifiers: LISTED }, url: 'https://index.test', log: () => {} })
+  // The words index's own tables, words_*, are SQLite's: the README names them with it.
   const made = new Map(
-    index.store.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map((r) => [String(r.name), index.store.all(`PRAGMA table_info(${String(r.name)})`).map((c) => String(c.name)).sort()]),
+    index.store
+      .all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'words_%' ORDER BY name")
+      .map((r) => [String(r.name), index.store.all(`PRAGMA table_info(${String(r.name)})`).map((c) => String(c.name)).sort()]),
+  )
+  assert.deepEqual(
+    index.store.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'words_%'").map((r) => String(r.name).slice('words_'.length)).sort(),
+    ['config', 'data', 'docsize', 'idx'],
   )
   await index.close()
   const said = table('### What it keeps')
@@ -38,9 +46,10 @@ test('what it keeps: every table of a new file, and every column of each, named 
   for (const [name, what] of said) assert.deepEqual([...new Set(quoted(what!))].sort(), made.get(quoted(name!)[0]!), name)
 })
 
-test('why a folder or a proof does not count: count.ts\'s, in the order it checks', () => {
+test('why a folder or a proof does not count, and why a listing is not listed: in the order the code checks', () => {
   assert.deepEqual(table('### Which folders count', 0).map(([why]) => quoted(why!)[0]), [...FOLDER_WHYS])
   assert.deepEqual(table('### Which folders count', 1).map(([why]) => quoted(why!)[0]), [...PROOF_WHYS])
+  assert.deepEqual(table('### Which listings are listed').map(([why]) => quoted(why!)[0]), [...LISTING_WHYS])
 })
 
 test('its API is every route it answers, and no other', () => {
@@ -50,7 +59,7 @@ test('its API is every route it answers, and no other', () => {
 test('its choices are choices.ts\'s', () => {
   const said = new Map(table('### Its choices').map(([, key, value]) => [quoted(key!)[0]!, value!]))
   assert.deepEqual([...said.keys()].sort(), Object.keys(CHOICES).sort())
-  for (const [key, value] of Object.entries(CHOICES)) assert.equal(Number(/[\d,]+/.exec(said.get(key)!)![0].replaceAll(',', '')), value, key)
+  for (const [key, value] of Object.entries(CHOICES)) assert.equal(Number(/[\d,]+(\.\d+)?/.exec(said.get(key)!)![0].replaceAll(',', '')), value, key)
 })
 
 test('its lists are lists/\'s, and its settings main.ts\'s', () => {

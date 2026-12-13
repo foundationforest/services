@@ -1,5 +1,6 @@
-# The standard at the commit in STANDARD, fetched by standard.sh
+# The standard at the commit in STANDARD, and the shapes at the commit in SHAPES, fetched by standard.sh
 /standard/
+/shapes/
 
 node_modules/
 
