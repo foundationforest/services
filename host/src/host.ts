@@ -186,6 +186,10 @@ export class Host {
     if (size > this.choices.maxEntry && !owed) return { id: e.id, ...this.tooLarge() }
     const checked = checkEntryIn(e, here)
     if (checked) return checked
+    if (this.store.isRemoved('entry', e.id)) return { id: e.id, ok: false, error: 'refused', message: 'removed here by whoever runs this host' }
+    // A folder stopped writing here can still leave, keep an update that does not grow (the standard's
+    // MUST NOT), and take an entry down; anything else is refused with a code of its own.
+    if (!owed && !isDelete(e) && !(path === PROFILE_PATH && !this.names(e)) && this.store.isStopped(folder)) return { id: e.id, ok: false, error: 'stopped', message: 'this folder was stopped writing here by whoever runs this host: it can leave, and take entries down' }
     if (path === PROFILE_PATH) {
       // Its own choices, for a folder it does not hold: its first profile entry only when it names
       // this host; after that, only a delete at `profile`, or a profile entry that names this host
@@ -222,6 +226,7 @@ export class Host {
    */
   private fileAsk(sha256: string, type: string, declared: number | undefined): { read: number } | Answer {
     if (!isMediaType(type)) return { ok: false, error: 'shape', message: 'content-type is a media type, type/subtype in lower case' }
+    if (this.store.isRemoved('file', sha256)) return { ok: false, error: 'refused', message: 'removed here by whoever runs this host' }
     const names = this.store.names(sha256)
     if (!names.length) return { ok: false, error: 'unnamed', message: 'no current entry or item here names these bytes' }
     const sizes = names.filter((n) => n.type === type && (declared === undefined || n.size === declared)).map((n) => n.size)
@@ -332,6 +337,7 @@ export class Host {
     } catch (err) {
       return refusal(err)
     }
+    if (this.store.isRemoved('conversation', item.fields.address)) return { ok: false, error: 'refused', message: 'this conversation was deleted here by whoever runs this host' }
     const hash = sha256Hex(item.bytes)
     const number = this.store.itemNumber(hash)
     if (number !== undefined) return { number, ok: true, message: 'already here' }
