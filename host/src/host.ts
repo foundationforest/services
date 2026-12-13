@@ -195,7 +195,7 @@ export class Host {
       if (!naming && !isDelete(e) && !this.names(profile!.entry)) return { id: e.id, ok: false, error: 'refused', message: 'of a folder this host does not hold, it takes only a delete at profile, or a profile entry that names this host' }
       if (!owed) {
         const take = this.hooks.entry({ entry: e, size }, payment)
-        if (!take.take) return { id: e.id, ok: false, error: 'refused', message: take.reason }
+        if (!take.take) return { id: e.id, ok: false, error: 'refused', message: take.reason, ...(take.payment !== undefined && { payment: take.payment }) }
       }
       this.store.takeEntry(e, naming)
       this.pushes?.held(e)
@@ -203,7 +203,7 @@ export class Host {
       return { id: e.id, ok: true }
     }
     const take = this.hooks.entry({ entry: e, size }, payment)
-    if (!take.take) return { id: e.id, ok: false, error: 'refused', message: take.reason }
+    if (!take.take) return { id: e.id, ok: false, error: 'refused', message: take.reason, ...(take.payment !== undefined && { payment: take.payment }) }
     this.store.takeEntry(e, true)
     return { id: e.id, ok: true }
   }
@@ -254,7 +254,7 @@ export class Host {
         else if (!names.some((n) => n.type === type && n.size === size)) out = { ok: false, error: 'shape', message: 'no current entry or item here names these bytes with this type and size' }
         else {
           const take = this.hooks.file({ sha256, type, size, ...this.store.namedBy(sha256, type, size) }, payment)
-          out = take.take ? { ok: true } : { ok: false, error: 'refused', message: take.reason }
+          out = take.take ? { ok: true } : { ok: false, error: 'refused', message: take.reason, ...(take.payment !== undefined && { payment: take.payment }) }
         }
         if (out.ok) this.store.keep(sha256, type, size)
         else this.store.doom(sha256)
@@ -336,7 +336,7 @@ export class Host {
     const number = this.store.itemNumber(hash)
     if (number !== undefined) return { number, ok: true, message: 'already here' }
     const take = this.hooks.item({ item, size: bytes.length }, payment)
-    if (!take.take) return { ok: false, error: 'refused', message: take.reason }
+    if (!take.take) return { ok: false, error: 'refused', message: take.reason, ...(take.payment !== undefined && { payment: take.payment }) }
     return { number: this.store.addItem(item, hash, now), ok: true }
   }
 
@@ -362,7 +362,7 @@ export class Host {
     const k = checkKnockIn(bytes, here)
     if ('ok' in k) return k
     const take = this.hooks.knock({ knock: k, size: bytes.length, i }, payment)
-    if (!take.take) return { ok: false, error: 'refused', message: take.reason }
+    if (!take.take) return { ok: false, error: 'refused', message: take.reason, ...(take.payment !== undefined && { payment: take.payment }) }
     this.store.addKnock(k, here.now)
     taken.push(k.fields.to)
     return { ok: true }
