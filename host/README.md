@@ -75,10 +75,11 @@ npm run remove -- unstop <folder id>       # let it write again
   whatever names them; an item at a deleted conversation's address, `refused`. Each is kept for good
   in `removed`, by its id, hash or address alone.
 - **A stopped folder** gets `stopped` for every entry it writes, so its owner sees why, but leaving
-  stays free and is never refused: a profile entry that no longer names this host, or a delete at
-  `profile`. A delete over a live entry is taken too, and so is an update of its profile entry no
-  larger than the one held, which the standard's MUST NOT keeps from any refusal. Items and knocks
-  name no writer's folder outside, so stopping a folder stops neither.
+  stays free and is never refused: a delete at `profile`, or a profile entry that no longer names
+  this host, no larger than the one held and `leavingRoom` ([Its choices](#its-choices)). A delete
+  over a live entry is taken too, and so is an update of its profile entry no larger than the one
+  held, which the standard's MUST NOT keeps from any refusal. Items and knocks name no writer's
+  folder outside, so stopping a folder stops neither.
 - **What stays:** a deleted conversation's balance, as no balance is refunded; a folder's balance
   and mark when its profile entry is removed.
 
@@ -271,7 +272,7 @@ All in `src/choices.ts`.
 | Pieces a buy | `maxBuy` | 100, 5 credits |
 | Pieces a spend | `maxSpend` | 100 |
 | Knocks a request, each with its piece | `maxPaidKnocks` | 8, so the header stays under 4 KB; more are `batch` |
-| Bytes a profile entry that leaves may add, free, above its folder's mark | `leavingRoom` | 2,160: a full list of hosts, the standard's eight, each at most 270 bytes in the entry's text (`https://`, a 253-character name, `:65535`, its quotes and a comma) |
+| Bytes a profile entry that leaves may add, free, above its folder's mark | `leavingRoom` | 2,160: a full list of hosts, the standard's eight, each at most 270 bytes in the entry's text (`https://`, a 253-character name, `:65535`, its quotes and a comma). Up to the one held and these, leaving is never refused, even past `maxEntry`, and never charged |
 | Closed ids of knocks it never held, kept a folder | `maxClosed` | 1,000, the latest: a knock under an older one is taken again. Every id of a knock it held stays closed |
 | Push subscriptions a folder | `maxPushes` | 5, one a key |
 | Between two pings of one folder, at least | `pushSeconds` | 10 seconds |
@@ -416,6 +417,9 @@ beside the standard's test host, and this README's tables against the code.
 
 - **A removal reaches only this host:** a reader or an index that copied an entry or a file keeps
   its copy, and a folder whose profile entry names other hosts keeps what it wrote there.
+- **A removed profile entry keeps only its own id from coming back:** it takes the folder's other
+  entries, knocks and push subscriptions too, but if the folder joins again, those entries can come
+  back.
 - **Nothing limits how often anyone may call it:** a flood can make it busy for everyone, as its caps
   answer 503 past them, and make Stripe answer for nothing (`POST /credits/payment`, and
   `POST /credits/redeem` with a payment). A shield for that sits in front of the service, not in it.

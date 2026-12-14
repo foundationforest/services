@@ -8,6 +8,7 @@ import { describe, test } from 'node:test'
 import { startItem } from '@foundationforest/conversations'
 import { entry, fileOf } from '@foundationforest/hosts'
 import { newKey } from '@foundationforest/keys'
+import { CHOICES, FREE, type Hooks } from '../src/choices.ts'
 import { body, first, folderOf, post, profile, put, read, scratch, startHost } from './world.ts'
 
 const sha256Hex = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
@@ -77,6 +78,82 @@ describe('removals by whoever runs the host', () => {
       assert.ok((await post(host.url, '/v1/entries', Buffer.concat([joinedC.bytes, entry(c.writer, 'listing/a', body('a'), t + 1).bytes]))).every((r) => r.ok))
       assert.equal(remove(dataDir, 'entry', joinedC.id).status, 0)
       assert.equal((await read(host.url, '/v1/folder', { folder: c.id })).bytes.length, 0, 'nothing of it held')
+    } finally {
+      await host.close()
+    }
+  })
+
+  test('a file removed while its upload is under way is not kept, though another entry names it meanwhile', async () => {
+    const dataDir = scratch()
+    const host = await startHost({ dataDir })
+    try {
+      const f = await folderOf(random(32), 'removals/upload')
+      const t = Date.now()
+      const photo = random(600)
+      const sha256 = sha256Hex(photo)
+      const named = (path: string, time: number) => entry(f.writer, path, body(path), time, [fileOf(photo, 'image/png')]).bytes
+      assert.ok((await post(host.url, '/v1/entries', Buffer.concat([(await first(f, [host.origin], t)).bytes, named('listing/a', t + 1)]))).every((r) => r.ok))
+      // The bytes' write held until the removal lands and another entry names them again.
+      const write = host.files.put.bind(host.files)
+      let writing!: () => void
+      let go!: () => void
+      const started = new Promise<void>((resolve) => (writing = resolve))
+      const held = new Promise<void>((resolve) => (go = resolve))
+      host.files.put = async (...args) => {
+        writing()
+        await held
+        return write(...args)
+      }
+      const upload = put(host.url, photo, 'image/png')
+      await started
+      assert.equal(remove(dataDir, 'file', sha256).status, 0)
+      assert.deepEqual((await post(host.url, '/v1/entries', named('listing/b', t + 2))).map((r) => r.ok), [true], 'named again')
+      go()
+      assert.deepEqual((await upload).answer.error, 'refused')
+      await host.idle()
+      assert.equal(host.store.file(sha256), undefined)
+      assert.equal((await read(host.url, `/v1/files/${sha256}`)).status, 404)
+    } finally {
+      await host.close()
+    }
+  })
+
+  test('leaving, up to the profile entry held and a full list of hosts, is never refused and never put to the hook, at any size; a stopped folder writes no larger one', async () => {
+    let open = true
+    const hooks: Hooks = { ...FREE, entry: () => (open ? { take: true } : { take: false, reason: 'no credits' }) }
+    const choices = { ...CHOICES }
+    const host = await startHost({ hooks, choices })
+    try {
+      const t = Date.now()
+      const room = CHOICES.leavingRoom
+      const [f, g] = await Promise.all([folderOf(random(32), 'removals/f'), folderOf(random(32), 'removals/g')])
+      const [joinedF, joinedG] = [await first(f, [host.origin], t), await first(g, [host.origin], t)]
+      assert.ok((await post(host.url, '/v1/entries', Buffer.concat([joinedF.bytes, joinedG.bytes]))).every((r) => r.ok))
+      const [hereF, hereG] = [f.body, g.body]
+      /** Leaving, padded with a field of its own to exactly `size` bytes. */
+      const leaving = async (folder: typeof f, here: typeof hereF, size: number, time: number) => {
+        const at = (n: number) => profile(folder, { ...here, hosts: ['https://elsewhere.example'], about: 'x'.repeat(n) }, time)
+        const e = await at(size - (await at(0)).bytes.length)
+        assert.equal(e.bytes.length, size)
+        return e
+      }
+      const results = async (bytes: Uint8Array) => (await post(host.url, '/v1/entries', bytes)).map((r) => r.ok || r.error)
+      open = false
+      host.store.stop(f.id)
+
+      // A folder not stopped, its hook refusing everything: above the bound it is asked, and refused;
+      // at the bound it is taken unasked.
+      assert.deepEqual(await results((await leaving(g, hereG, joinedG.bytes.length + room + 1, t + 1)).bytes), ['refused'])
+      assert.deepEqual(await results((await leaving(g, hereG, joinedG.bytes.length + room, t + 2)).bytes), [true])
+
+      // A stopped folder: above the bound, stopped, so nothing it adds goes in.
+      assert.deepEqual(await results((await leaving(f, hereF, joinedF.bytes.length + room + 1, t + 1)).bytes), ['stopped'])
+      // Its profile entry at the largest entry this host takes: leaving to a full list of hosts is larger, and taken.
+      choices.maxEntry = joinedF.bytes.length
+      const away = await profile(f, { ...hereF, hosts: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => `https://${'a'.repeat(60)}-${i}.example.org`) }, t + 2)
+      assert.ok(away.bytes.length > choices.maxEntry && away.bytes.length <= joinedF.bytes.length + room)
+      assert.deepEqual(await results(away.bytes), [true])
+      assert.equal(host.store.profile(f.id)?.entry.id, away.id)
     } finally {
       await host.close()
     }
