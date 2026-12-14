@@ -3562,6 +3562,22 @@ test('the ID check refuses a birth date under 18 on either way, ends the payment
     assert.deepEqual((await h.post('/delete/undo', { number: k.toString() })).body, { error: 'nothing_to_undo' }, 'and no undo')
     await h.verifier.sweep()
     assert.equal((await signatureBack(h, k)).body.deletion.state, 'done', 'run at the next sweep')
+    assert.deepEqual(await h.post('/face/session', { number: k.toString() }), { status: 409, body: { error: 'face_tries_used' } }, 'no new face check')
+
+    // A number whose face came with an adult ID check used no face try: on that face under 18, its
+    // free face tries count as used then, the same counter, so it opens no new face check either.
+    const j = await aNumber()
+    const grown = await h.idSession(passedId('rue', doc('Rue', { date_of_birth: yearsAgo(30) })), j)
+    assert.equal((await idSignature(h, grown, j)).status, 200)
+    assert.equal((await signatureBack(h, j)).body.faceTriesLeft, FACE_TRIES, 'its face came with the ID check, no try used')
+    h.later(SIGNED_FOR_MS)
+    await h.verifier.sweep()
+    const young = await h.idSession(passedId('rue', doc('Roe', { date_of_birth: yearsAgo(17) })), j)
+    assert.deepEqual(await idSignature(h, young, j), { status: 403, body: { error: 'under_18' } })
+    const after = (await signatureBack(h, j)).body
+    assert.deepEqual([after.face, after.faceTriesLeft, after.deletion.state], [null, 0, 'requested'], 'face gone, its tries counted as used')
+    await h.verifier.sweep()
+    assert.deepEqual(await h.post('/face/session', { number: j.toString() }), { status: 409, body: { error: 'face_tries_used' } }, 'no new face check, though Didit keeps no face')
   } finally {
     await h.verifier.close()
   }

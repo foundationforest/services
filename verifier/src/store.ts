@@ -29,7 +29,8 @@
 //                  still gets its code when it asks, for that number only; it goes with its `opened`
 //                  row, a day after the session opened
 //   face_tries     for each number: how many of its face sessions Didit finished, signed or refused,
-//                  so it opens no face session after FACE_TRIES; it goes when the face signature they
+//                  or all FACE_TRIES once its own face is deleted after an ID check refused
+//                  `under_18` (server.ts), so it opens no face session after FACE_TRIES; it goes when the face signature they
 //                  gave is forgotten at start (`dropUnsigned`)
 //   gifts          each number given its face signature's gift (gift.ts), so a person gets one; with
 //                  a hash of the reference it was given for and when its session was first signed, so
@@ -201,6 +202,7 @@ export class Store {
   readonly #deletion: StatementSync
   readonly #deleteNow: StatementSync
   readonly #forgetFace: StatementSync
+  readonly #useFaceTries: StatementSync
   readonly #undo: StatementSync
   readonly #deletionsDue: StatementSync
   readonly #ran: StatementSync
@@ -312,6 +314,7 @@ export class Store {
     this.#deletion = this.#db.prepare('SELECT runs_at, done_at FROM deletions WHERE owner = ?')
     this.#deleteNow = this.#db.prepare('INSERT INTO deletions (owner, runs_at, done_at) VALUES (?, ?, NULL) ON CONFLICT (owner) DO UPDATE SET runs_at = excluded.runs_at, done_at = NULL')
     this.#forgetFace = this.#db.prepare("DELETE FROM signatures WHERE number = ? AND key = 'face'")
+    this.#useFaceTries = this.#db.prepare('INSERT INTO face_tries (number, tries) VALUES (?, ?) ON CONFLICT (number) DO UPDATE SET tries = MAX(tries, excluded.tries)')
     // Only before its day: from then the sweep may be running it, and a purge can't be taken back.
     this.#undo = this.#db.prepare('DELETE FROM deletions WHERE owner = ? AND done_at IS NULL AND runs_at > ?')
     this.#deletionsDue = this.#db.prepare('SELECT owner FROM deletions WHERE done_at IS NULL AND runs_at <= ? ORDER BY runs_at')
@@ -537,6 +540,15 @@ export class Store {
   /** The file's copy of the number's face signature forgotten, so `POST /signature` never hands it back. Its ID and strong signatures stay. */
   forgetFaceSignature(number: bigint): void {
     this.#forgetFace.run(toBytes32(number))
+  }
+
+  /**
+   * The number's free face tries counted as used, for a minor's own face deleted (server.ts), so it
+   * opens no new face check; the same counter as any try, and nothing about age. A number with no try
+   * left keeps its count.
+   */
+  useFaceTries(number: bigint): void {
+    this.#useFaceTries.run(toBytes32(number), FACE_TRIES)
   }
 
   /**

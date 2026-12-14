@@ -1221,10 +1221,12 @@ export function handler(deps: VerifierDeps): Handler {
     if (minor && !again) {
       // A minor's own face: deleted at the next sweep, as a deletion due now (none waits 28 days, and
       // none can be undone), and the file's copy of its face signature gone, so it is never handed
-      // back. Nothing says the number is a minor's: its tries and its gifts stay as they are.
+      // back. Its free face tries count as used, so it opens no new face check: the counter every
+      // try moves, and nothing that says the number is a minor's. Its gifts stay as they are.
       if (held) {
         store.deleteFaceNow(decision.vendorData, now())
         store.forgetFaceSignature(number)
+        store.useFaceTries(number)
       }
       // Refused, and the payment ended, its hold cancelled (idSignature).
       throw refuse(sessionId, decision, 'under_18')
