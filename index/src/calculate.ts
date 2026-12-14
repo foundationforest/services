@@ -24,7 +24,7 @@ export type Finish = { settled: boolean; rounds: number; due: number | null; sig
 type Value = string | number | null
 export type Batch = { table: 'numbers' | 'ratings' | 'top'; values: Value[][] }
 type Proof = { entry: string; expires: number; total?: number; numbers?: [number, number, number] }
-type Profile = { id: string; label: string; keys: CountedKey[]; proof?: Proof }
+type Profile = { id: string; label: string; keys: CountedKey[]; proof?: Proof; outdated?: boolean }
 
 function inputs(db: DatabaseSync, job: Job) {
   const profiles = new Map<string, Profile>()
@@ -44,9 +44,13 @@ function inputs(db: DatabaseSync, job: Job) {
       due = Math.min(due, Number(p.signing))
       continue
     }
-    if (Number(p.expires) < job.time) continue
     const profile = profiles.get(String(p.profile_id))
     if (!profile || profile.proof) continue
+    // Only a checked proof still held can make a profile Outdated. A fresh one wins.
+    if (Number(p.expires) < job.time) {
+      profile.outdated = true
+      continue
+    }
     due = Math.min(due, Number(p.expires) + 1)
     profile.proof = { entry: String(p.entry), expires: Number(p.expires), ...JSON.parse(String(p.answer)) }
   }
@@ -107,12 +111,13 @@ function* calculate(job: Job): Generator<Batch, Finish> {
 
   const trust: Line[] = []
   let values: Value[][] = []
-  for (const { id, label, proof } of profiles.values()) {
+  for (const { id, label, proof, outdated } of profiles.values()) {
     const n = numbers.get(id)
     const three = n ? [shown(n.trust), shown(n.voice), Number(n.isNew)] : proof?.numbers
     if (n) trust.push({ profileId: id, numbers: three! })
+    const tag = three ? (three[2] ? 'new' : null) : (outdated ? 'outdated' : null)
     values.push([id, proof?.entry ?? null, proof?.expires ?? null, confidenceShown(confidence.get(id)!), three?.[0] ?? null, three?.[1] ?? null,
-      !three ? 'outdated' : three[2] ? 'new' : null, Number(label === PEOPLE), n?.connections ?? null,
+      tag, Number(label === PEOPLE), n?.connections ?? null,
       n ? proof!.total! / TRUST.reportUnit : null, n ? shown(n.judgment) : null])
     if (values.length === 500) {
       yield { table: 'numbers', values }

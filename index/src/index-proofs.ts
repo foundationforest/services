@@ -6,7 +6,7 @@ import { type Entry, isDelete, readEntry } from '@foundationforest/hosts'
 import { checkReportsProof, checkTrustProof } from '@foundationforest/indexes'
 import { PEOPLE } from '@foundationforest/shapes'
 import type { WriterState } from './feedback.ts'
-import { proofKind } from './paths.ts'
+import { REPORTS, TRUST_PROOFS, proofKind } from './paths.ts'
 import type { Store } from './store.ts'
 import { TRUST } from './trust.ts'
 
@@ -25,7 +25,8 @@ export function keepIndexProofs(s: Store, key: string, folder: string, paths: st
   const { label, profileId } = state
   const touched = new Set(paths.filter(proofKind))
   if (again) {
-    for (const r of s.all('SELECT path, entry FROM index_proofs WHERE folder = ?', folder)) {
+    // A folder can hold any number of other keys. Only these two paths depend on its identity.
+    for (const r of s.all('SELECT path, entry FROM index_proofs WHERE folder = ? AND path IN (?, ?)', folder, REPORTS + key, TRUST_PROOFS + key)) {
       const path = String(r.path)
       if (touched.has(path)) continue
       const held = s.get('SELECT bytes FROM entries WHERE folder = ? AND path = ? AND id = ? LIMIT 1', folder, path, r.entry)

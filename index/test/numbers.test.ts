@@ -11,15 +11,17 @@ import { reportsInput } from '../../standard/indexes/dist/reports.js'
 import { prove } from '../../standard/verifiers/dist/proof.js'
 import { secretNumber } from '../../standard/verifiers/dist/verification.js'
 import { DAY } from '../src/index-proofs.ts'
-import { REPORTS, TRUST_PROOFS } from '../src/paths.ts'
+import { Pinned } from '../src/listings.ts'
+import { PROOFS, REPORTS, TRUST_PROOFS } from '../src/paths.ts'
 import {
-  LISTED, PINNED, type Person, fakeHost, fieldOf, get, handshake, id, ownProof, pagesOf, person, profileOf,
+  LISTED, PINNED, type Person, face, fakeHost, fieldOf, get, handshake, id, ownProof, pagesOf, person, profileOf,
   put, roleAsking, scratch, startHost, startIndex, stopCurve, testSecret,
 } from './world.ts'
 
 after(stopCurve)
 const market = roleAsking(['text'])
 const key = indexKey(testSecret).key
+const top = '/v1/listings?market=' + market.market + '&order=top'
 const artifacts = (kind: string) => {
   const path = fileURLToPath(new URL(`../../standard/indexes/proof/${kind}/setup/${kind}`, import.meta.url))
   return { wasm: path + '.wasm', zkey: path + '.zkey' }
@@ -44,7 +46,9 @@ test('empty lists, one signing for everyone, renewal without a change, restart a
   const a = await open()
   t.after(() => a.index.close())
   assert.equal((await get(a.url, '/v1/reports')).status, 503)
+  assert.deepEqual(await get(a.url, top), { status: 503, body: { error: 'not_ready' } })
   await a.index.pass()
+  assert.equal((await get(a.url, top)).status, 200)
   assert.equal((await get(a.url, '/')).body.indexKey, key)
   const first = await list(a.url, 'reports')
   assert.deepEqual(first.taken.labels, PINNED.shapes.labels)
@@ -59,6 +63,7 @@ test('empty lists, one signing for everyone, renewal without a change, restart a
   const b = await open()
   t.after(() => b.index.close())
   assert.deepEqual((await list(b.url, 'trust')).bytes, trust.bytes)
+  assert.equal((await get(b.url, top)).status, 200)
   time++
   await b.index.pass()
   const next = await list(b.url, 'reports')
@@ -69,6 +74,7 @@ test('empty lists, one signing for everyone, renewal without a change, restart a
   const c = await open(crypto.getRandomValues(new Uint8Array(32)))
   t.after(() => c.index.close())
   assert.equal((await fetch(c.url + '/v1/trust')).status, 503)
+  assert.equal((await get(c.url, top)).status, 503)
   await c.index.pass()
   const fresh = (await get(c.url, '/')).body.indexKey
   assert.notEqual(fresh, key)
@@ -98,7 +104,7 @@ test('a voice goes from People to a review and report, the report comes back to 
   for (const p of [a, b, buyer, seller, other, unknown]) await put(host.url, profileOf(p, [host.url], now), await ownProof(p, now))
   await write(entry(seller.writer, 'listing/high', { [text]: 'Green' }, now), entry(other.writer, 'listing/low', { [text]: 'Blue' }, now + 1))
   const initial = await list(url, 'reports')
-  assert.equal((await profile(a)).tag, 'outdated')
+  assert.equal((await profile(a)).tag, null)
   assert.equal((await profile(a)).trust, null)
   assert.equal((await list(url, 'trust')).taken.lookup(profileIdNumber(a.profileId)).listed, false)
   const zero = await reportsProof({ seed: a.seed, label: a.label, list: initial.taken, artifacts: artifacts('reports') })
@@ -120,6 +126,7 @@ test('a voice goes from People to a review and report, the report comes back to 
     entry(other.writer, copied.path, copied.body, now),
   )
   assert.equal((await proofs(b))[0].why, 'proof')
+  assert.equal((await profile(b)).tag, null, 'a failed proof gives no tag')
   assert.equal((await proofs(other))[0].why, 'proof')
   assert.equal((await proofs(buyer))[0].used, true)
   assert.equal((await profile(buyer)).voice, 40)
@@ -129,16 +136,15 @@ test('a voice goes from People to a review and report, the report comes back to 
   assert.deepEqual(reported.line(seller), [40])
   assert.equal((await profile(a)).voice, 40, 'the earlier reports signing still counts')
   assert.deepEqual((await profile(seller)).rating, { value: 9.2, count: 1 })
-  const path = '/v1/listings?market=' + market.market + '&order=top'
-  const high = (await get(url, path)).body
+  const high = (await get(url, top)).body
   assert.equal(high.order, 'top')
   assert.equal(high.listings[0].id, 'high')
-  assert.deepEqual(high.listings[0].by, { confidence: 75, tag: 'outdated', voice: null, trust: null, rating: { value: 9.2, count: 1 } })
+  assert.deepEqual(high.listings[0].by, { confidence: 75, tag: null, voice: null, trust: null, rating: { value: 9.2, count: 1 } })
   assert.deepEqual((await get(url, '/v1/listings/' + seller.folder + '/high')).body.by, high.listings[0].by)
-  assert.equal((await get(url, path + '&after=' + high.cursor)).body.listings[0].id, 'low')
-  assert.equal((await get(url, path + '&q=Blue')).body.listings[0].id, 'low')
+  assert.equal((await get(url, top + '&after=' + high.cursor)).body.listings[0].id, 'low')
+  assert.equal((await get(url, top + '&q=Blue')).body.listings[0].id, 'low')
   assert.equal((await get(url, '/v1/listings?order=top')).status, 400)
-  assert.equal((await get(url, path + '&after=23')).status, 400)
+  assert.equal((await get(url, top + '&after=23')).status, 400)
   assert.equal((await get(url, '/v1/listings?after=' + high.cursor)).status, 400)
 
   const total = await reportsProof({ seed: b.seed, label: b.label, list: reported.taken, artifacts: artifacts('reports') })
@@ -172,27 +178,47 @@ test('a voice goes from People to a review and report, the report comes back to 
   assert.equal((await get(cut.url, '/')).body.profileIds, 5)
   await cut.index.close()
 
+  const connected = await profile(b)
+  const rated = (await get(url, top)).body.listings[0]
   now = first.taken.time + 30 * DAY
-  await index.pass()
-  assert.equal((await profile(buyer)).voice, 40, 'the last ms counts')
   assert.equal((await profile(a)).tag, 'outdated')
-  assert.equal((await profile(b)).connections, 0)
-  now++
-  // Even before the count runs, a request cannot keep the expired voice alive.
+  assert.equal((await profile(a)).trust, null)
+  assert.deepEqual(await profile(b), connected, 'the previous publication still shows')
+  assert.equal((await profile(buyer)).voice, 40, 'the last ms counts')
+  assert.equal((await proofs(buyer))[0].used, true)
+  assert.deepEqual((await get(url, top)).body.listings[0], rated)
+
+  // Let the buyer's proof expire after the calculation has read it, before publication.
+  const run = index.store.run.bind(index.store)
+  index.store.run = (sql, ...params) => {
+    if (sql.startsWith('INSERT INTO numbers')) {
+      index.store.run = run
+      now++
+    }
+    return run(sql, ...params)
+  }
+  await index.count()
+  assert.equal(index.store.get('SELECT dirty FROM worked_out')!.dirty, 1)
+  assert.equal((await profile(b)).connections, 0, 'the calculation still published')
+  assert.equal((await list(url, 'reports')).taken.time, now - 1)
+  assert.equal((await profile(buyer)).tag, 'outdated')
   assert.equal((await profile(buyer)).voice, null)
   assert.equal((await profile(buyer)).confidence, 75)
-  assert.equal((await profile(seller)).rating, null)
-  assert.equal((await get(url, path)).status, 503)
+  assert.deepEqual((await profile(seller)).rating, { value: 9.2, count: 1 })
+  assert.deepEqual((await get(url, top)).body.listings[0], rated)
   await index.pass()
+  assert.equal(index.store.get('SELECT dirty FROM worked_out')!.dirty, 0)
+  assert.equal((await profile(buyer)).tag, 'outdated')
   assert.equal((await proofs(buyer))[0].why, 'outdated')
   assert.equal((await profile(buyer)).voice, null)
   assert.equal((await profile(seller)).rating, null)
   assert.deepEqual((await list(url, 'reports')).line(seller), [0])
-  assert.equal((await get(url, path)).body.listings[0].id, 'low', 'no weights, newest first')
+  assert.equal((await get(url, top)).body.listings[0].id, 'low', 'no weights, newest first')
   assert.equal((await get(url, '/v1/profiles/' + seller.profileId + '/reviews')).body.reports, 1)
   assert.equal((await profile(b)).reports, 0.4, 'the reports proof has a signing of its own')
   await write(entry(buyer.writer, copied.path, null, now - 30 * DAY))
   assert.deepEqual(await proofs(buyer), [])
+  assert.equal((await profile(buyer)).tag, null, 'removing the expired proof removes Outdated')
 })
 
 // Drive one slice for a second folder of the same profile id, as for verification in world.ts.
@@ -226,6 +252,7 @@ test('one confidence across folders, the newest signing still shown, no publicat
   await limited.index.pass()
   assert.deepEqual((await get(limited.url, '/')).body.numbers, { time: now, rounds: 1, settled: false })
   assert.deepEqual((await list(limited.url, 'trust')).bytes, prior.bytes)
+  assert.equal((await get(limited.url, top)).status, 200)
   assert.equal(limited.index.store.get('SELECT chosen FROM numbers LIMIT 1')!.chosen, null)
   await limited.index.close()
 
@@ -248,7 +275,8 @@ test('one confidence across folders, the newest signing still shown, no publicat
   await index.pass()
   assert.equal((await proofs(a))[0].why, 'version')
   assert.deepEqual((await proofs(b)).map((p: { why: string }) => p.why), ['key', 'label'])
-  assert.equal((await profile()).tag, 'outdated')
+  assert.equal((await profile()).tag, null)
+  assert.equal((await profile()).trust, null)
 })
 
 test('a failed write and a restart never show half a calculation, even while a large folder is being read', async (t) => {
@@ -285,4 +313,50 @@ test('a failed write and a restart never show half a calculation, even while a l
   assert.equal((await get(b.url, path)).body.confidence, 95)
   assert.equal(b.index.store.get('SELECT count(*) AS n FROM numbers')!.n, 1)
   assert.deepEqual((await list(b.url, 'trust')).bytes, initial.bytes)
+})
+
+test('which proof paths a change of profile id, shapes or index key checks again', async (t) => {
+  const entries: Entry[] = []
+  const host = await fakeHost(pagesOf(entries, 100))
+  t.after(() => host.server.close())
+  const dataDir = scratch()
+  const p = await person(187, market.label)
+  const secret = crypto.getRandomValues(new Uint8Array(32))
+  const own = TRUST_PROOFS + key
+  const other = TRUST_PROOFS + indexKey(secret).key
+  entries.push(profileOf(p, [host.url], 1), await ownProof(p, 2),
+    entry(p.writer, own, { version: 'unknown' }, 3), entry(p.writer, other, { version: 'unknown' }, 3))
+  const a = await startIndex([host.url], { dataDir })
+  t.after(() => a.index.close())
+  await a.index.pass()
+
+  // Losing the profile id rechecks this index's path alone, however many others are held.
+  const read: string[] = []
+  const getRow = a.index.store.get.bind(a.index.store)
+  a.index.store.get = (sql, ...params) => {
+    if (sql.startsWith('SELECT bytes FROM entries') && String(params[1]).startsWith(TRUST_PROOFS)) read.push(String(params[1]))
+    return getRow(sql, ...params)
+  }
+  entries.push(entry(p.writer, PROOFS + face.key, null, 4))
+  await a.index.pass()
+  assert.deepEqual(read, [own])
+  assert.equal(getRow('SELECT why FROM index_proofs WHERE path = ?', own)!.why, 'folder')
+  entries.push(await ownProof(p, 5))
+  await a.index.pass()
+  assert.equal(getRow('SELECT why FROM index_proofs WHERE path = ?', own)!.why, 'version')
+  await a.index.close()
+
+  const shapes = new Pinned(PINNED.shapes, 'a'.repeat(40))
+  const viewed: string[] = []
+  const b = await startIndex([host.url], { dataDir, shapes, afterCount: (folder) => viewed.push(folder) })
+  t.after(() => b.index.close())
+  await b.index.pass()
+  assert.deepEqual(viewed, [], 'a shapes move needs no whole count for an index proof')
+  await b.index.close()
+
+  const c = await startIndex([host.url], { dataDir, shapes, secret })
+  t.after(() => c.index.close())
+  await c.index.pass()
+  assert.equal(c.index.store.get('SELECT why FROM index_proofs WHERE path = ?', own)!.why, 'key')
+  assert.equal(c.index.store.get('SELECT why FROM index_proofs WHERE path = ?', other)!.why, 'version')
 })

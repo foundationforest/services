@@ -232,9 +232,9 @@ const FOURTH = `
     kind TEXT PRIMARY KEY, time INTEGER, days INTEGER, lines INTEGER, digest TEXT, bytes BLOB
   ) WITHOUT ROWID;
   CREATE TABLE worked_out (
-    generation INTEGER, key TEXT, dirty INTEGER, time INTEGER, due INTEGER, valid INTEGER, rounds INTEGER, settled INTEGER
+    generation INTEGER, key TEXT, dirty INTEGER, time INTEGER, due INTEGER, rounds INTEGER, settled INTEGER
   );
-  INSERT INTO worked_out VALUES (0, NULL, 1, NULL, NULL, NULL, NULL, NULL);
+  INSERT INTO worked_out VALUES (0, NULL, 1, NULL, NULL, NULL, NULL);
   DELETE FROM judged_with;
 `
 
@@ -247,11 +247,9 @@ export class Store {
   readonly db: DatabaseSync
   private readonly statements = new Map<string, StatementSync>()
 
-  // A late calculation must never let an expired voice keep counting.
   now: () => number = Date.now
   generation(): number {
-    const r = this.get('SELECT generation, valid FROM worked_out')!
-    return r.valid !== null && this.now() >= Number(r.valid) ? -1 : Number(r.generation)
+    return Number(this.get('SELECT generation FROM worked_out')!.generation)
   }
 
   readonly file: string

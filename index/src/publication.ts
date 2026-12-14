@@ -5,6 +5,7 @@ import { Worker } from 'node:worker_threads'
 import { indexKey, type Kind } from '@foundationforest/indexes'
 import type { Batch, Finish, Job } from './calculate.ts'
 import { DAY } from './index-proofs.ts'
+import { REPORTS, TRUST_PROOFS } from './paths.ts'
 import type { Store } from './store.ts'
 
 const insert = {
@@ -40,8 +41,10 @@ export class Publication {
       s.tx(() => {
         s.run('DELETE FROM signed_lists')
         // Skip the next generation too. A stop may have left part of it in the file.
-        s.run('UPDATE worked_out SET generation = generation + 2, key = ?, dirty = 1, valid = NULL, time = NULL, due = NULL, settled = NULL, rounds = NULL', this.key)
-        s.run('INSERT OR IGNORE INTO touched SELECT folder FROM index_proofs')
+        s.run('UPDATE worked_out SET generation = generation + 2, key = ?, dirty = 1, time = NULL, due = NULL, settled = NULL, rounds = NULL', this.key)
+        // Revisit the paths checked under the previous key and those for the new one.
+        s.run(`INSERT OR IGNORE INTO touched_at SELECT folder, path FROM index_proofs
+          WHERE why IS NOT 'key' OR path IN (?, ?)`, REPORTS + this.key, TRUST_PROOFS + this.key)
       })
     }
     for (const r of s.all('SELECT kind, bytes FROM signed_lists')) this.lists.set(r.kind as Kind, r.bytes as Uint8Array)
@@ -63,17 +66,15 @@ export class Publication {
     const result = await this.calculate(s, generation, { ...job, file: s.file, secret: this.secret }, stop)
     if (!result || stop.aborted) return
     const { settled, rounds, due, signed } = result
-    // A deadline crossed mid-calculation. The work was for a time that has passed.
-    if (due !== null && due <= now()) {
-      s.run('UPDATE worked_out SET dirty = 1')
-      return
-    }
     s.tx(() => {
       if (settled) {
         for (const l of signed) s.run('INSERT OR REPLACE INTO signed_lists VALUES (?, ?, ?, ?, ?, ?)', l.kind, l.time, l.days, l.lines, l.digest, l.bytes)
-        s.run('UPDATE worked_out SET generation = ?, valid = ?', generation, due)
+        s.run('UPDATE worked_out SET generation = ?', generation)
       }
-      s.run('UPDATE worked_out SET dirty = 0, time = ?, due = ?, settled = ?, rounds = ?', job.time, due, Number(settled), rounds)
+      // A signing can outlast the gap between expiries. Publish this count and take up
+      // any deadline it crossed on the next one.
+      const dirty = due !== null && due <= now()
+      s.run('UPDATE worked_out SET dirty = ?, time = ?, due = ?, settled = ?, rounds = ?', Number(dirty), job.time, due, Number(settled), rounds)
     })
     for (const l of signed) this.lists.set(l.kind, l.bytes)
     await discard(s, stop)
@@ -127,19 +128,16 @@ export class Publication {
 
 /** One indexed lookup, shared by the two listing routes and the profile itself. */
 export function by(s: Store, id: string | null, detail = false) {
-  const r = id === null ? null : s.get(`SELECT n.*, r.value, r.count, w.valid FROM worked_out w
+  const r = id === null ? null : s.get(`SELECT n.*, r.value, r.count FROM worked_out w
     JOIN numbers n ON n.generation = w.generation AND n.profile_id = ?
     LEFT JOIN ratings r ON r.generation = n.generation AND r.profile_id = n.profile_id`, id)
-  // A late count must never let an expired voice keep weighing on a rating or a connection.
-  // Confidence has no such deadline. Neither does a market's own still fresh trust proof.
-  const now = s.now()
-  const late = r?.valid != null && now >= Number(r.valid)
-  const expired = r?.expires != null && now > Number(r.expires)
-  const show = r && !expired && (!late || r.people === 0)
+  // The profile's own proof expires at once. Other voices weighed in at publication.
+  const expired = r?.expires != null && s.now() > Number(r.expires)
+  const show = r && !expired
   return {
     confidence: r?.confidence ?? null, trust: show ? r.trust : null, voice: show ? r.voice : null,
-    tag: expired || r?.tag === 'outdated' ? 'outdated' : show ? r.tag : null,
-    rating: !late && r?.count ? { value: r.value, count: r.count } : null,
+    tag: expired ? 'outdated' : r?.tag ?? null,
+    rating: r?.count ? { value: r.value, count: r.count } : null,
     ...(detail && r?.people === 1 && { connections: show ? r.connections : null, reports: show ? r.reports : null, judgment: show ? r.judgment : null }),
   }
 }

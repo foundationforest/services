@@ -409,7 +409,7 @@ function listing(index: Index, folder: string, id: string): Answer {
 function listings(index: Index, params: URLSearchParams): Answer {
   const q = parseQuery(index.pinned, index.choices, params)
   if ('why' in q) return fail(400, 'bad_request', q.why)
-  if (q.order === 'top' && index.store.generation() < 0) return fail(503, 'not_ready')
+  if (q.order === 'top' && !index.publication.lists.size) return fail(503, 'not_ready')
   try {
     return ok({ order: q.order, ...search(index.store, index.pinned, index.choices, q, index.now(), index.lists.hosts) })
   } catch (err) {

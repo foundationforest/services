@@ -168,7 +168,6 @@ export class Index {
         s.run('UPDATE worked_out SET dirty = 1')
         // The list of known market labels can grow. Revisit a trust proof on a label it added.
         s.run("UPDATE index_proofs SET why = 'pending' WHERE why = 'label' AND path LIKE 'proof/trust/%' AND label <> 'people'")
-        s.run('INSERT OR IGNORE INTO touched SELECT folder FROM index_proofs')
         s.run('DELETE FROM judged_with')
         s.run('INSERT INTO judged_with (shapes, at) SELECT ?, max(rowid) + 1 FROM feedback', this.pinned.commit)
       }

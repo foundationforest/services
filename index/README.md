@@ -382,7 +382,9 @@ gives the bytes and the checks.
    at `proof/trust/<index key>` without naming the People profile id. A writer's voice there is
    the copied voice divided by 100. Each market profile keeps its own confidence from its checks.
 
-**The first count** can sign two empty lists. No proof means Outdated and no assumed trust.
+**The first count** can sign two empty lists. With no proof that passed its check, the profile
+has no trust, voice or tag. It is Outdated only while it holds a checked proof past its last day
+and has no fresh one that counts.
 A device can already prove a total of 0 from an empty reports list. With confidence 75 and no
 connections, that gives trust 50, Judgment 100 and voice 40, New. Copied to a market profile,
 that voice gives a single report a weight of 0.4. Its subject's device can prove 40 hundredths
@@ -399,7 +401,9 @@ giving the folder, its label, the profile id from its verification and the entry
 It keeps the answer. A proof counts from its signing's time through that time plus its signed
 `days` of 24 hours, including the last ms. Of the current proofs that count for one profile id
 it uses the newest signing, breaking a tie by the greater entry id. Removing one can leave an
-earlier one in use. Entry time alone never refreshes a proof.
+earlier one in use. Entry time alone never refreshes a proof. When the index key changes,
+the index revisits the proof paths for the old and new keys. When the shapes add a market label,
+it checks trust proofs waiting on that label again.
 
 | `why` on an index proof | What happened |
 |---|---|
@@ -414,8 +418,9 @@ earlier one in use. Entry time alone never refreshes a proof.
 Inside one market, each review that counts gives its subject a score from 1 to 10. Both profiles
 must count there. One writer profile id gives one score to a subject. Weight it by the writer's
 voice in its fresh trust proof. A writer with no voice adds nothing, even to the count. Divide the
-weighted sum by the weights to give the rating, shown to one decimal. A writer's proof expiring
-takes its weight away from reviews and reports alike. The entries and their checks stay.
+weighted sum by the weights to give the rating, shown to one decimal. The first successful
+calculation started after a writer's proof expires drops that voice from reviews and reports
+alike. The entries and their checks stay.
 
 **Top rated** sorts by `searchOrder`. Add one more score, the market's weighted average with
 weight `marketWeight`, before dividing. This affects only the order. An unrated profile sorts at
@@ -425,11 +430,15 @@ the average, and a market with no scores sorts newest first.
 
 After counting, a worker reads the file and works out the numbers when their inputs change.
 It also runs when a proof comes due or a signing needs renewing, even on a quiet host. It sends
-answers at most 500 at a time, with turns for requests. Each request reads stored answers. One
-transaction makes the new numbers, ratings, order and signed lists current together. A stop before
-then leaves the previous ones in place. If `settle` hits `maxRounds` still moving, `GET /` says
+answers at most 500 at a time, with turns for requests. One transaction makes the new numbers,
+ratings, Top rated order and signed lists current together. Until then, requests get the last
+publication. A profile's own proof expires at once. The profile shows Outdated and its trust and
+voice go to `null`. Its confidence and any rating stay.
+
+Each calculation uses the proofs fresh at its start. If one expires while the worker runs, the
+index still publishes the result and leaves work for the next count. A stop before publication
+leaves the previous answers in place. If `settle` hits `maxRounds` still moving, `GET /` says
 `settled: false`. Nothing new is published. Changed inputs can start another calculation.
-An expired proof cannot keep an old weight in use while a calculation is late.
 
 **What settling costs.** Each round visits every person and goes through their connections
 for voices and Judgment. In three runs on Node 24 on two CPUs, with ten neighbours apiece,
@@ -438,6 +447,15 @@ at 10,000 People profile ids and 849 ms at 100,000. Loopback requests to `GET /`
 every run. These times are for `settle` alone. At a million, an estimate for twenty rounds is
 20 million visits to people and 400 million contributions from neighbours. The seven number arrays
 alone take about 56 MB, before the people, connections, maps and results.
+
+**What signing costs.** On Node 24 on an AMD EPYC 9V74, one run of `listBytes` on prepared
+lines, with 24 labels for reports, took the following times. The worker signs one list at a time
+and only the lists due.
+
+| Lines per list | Trust | Reports |
+|---|---|---|
+| 10,000 | 8.4 s | 5.1 s |
+| 100,000 | 74.3 s | 50.5 s |
 
 ### What it keeps
 
@@ -476,7 +494,7 @@ and its choices are loaded before the file is opened, so one that cannot be had 
 | `ratings` | Each `generation` and market `profile_id`, the rating's `value`, rater `count` and Top rated `score` | Till replaced |
 | `top` | For each `generation` and `market`, listed listings by `score` and place `n` | Till replaced or no longer listed |
 | `signed_lists` | Each `kind`, its signing's `time` and `days`, how many `lines`, the `digest` used to tell a change and the signed `bytes` | Till signed again or its key changes |
-| `worked_out` | The current `generation`, public `key`, whether work waits (`dirty`), the last calculation's `time`, when another is `due`, when the published answers stop being `valid`, how many `rounds` and whether they `settled` | Updated on each calculation |
+| `worked_out` | The current `generation`, public `key`, whether work waits (`dirty`), the last calculation's `time`, when another is `due`, how many `rounds` and whether they `settled` | Updated on each calculation |
 
 A listing's body is read from `entries` when shown, never copied. The words index keeps its own
 tables, `words_config`, `words_data`, `words_docsize` and `words_idx`; a listing's rows go from them
@@ -522,8 +540,8 @@ name it. Times are ms since 1970. Errors are `{ error }`: 400 `bad_request` (a s
 the parameter and what it takes), 404 `unknown` (a route, or an id it holds nothing of), 405
 `method`, and 500 `failed`, logged with its route and never the id or the search asked.
 
-A list has a 503 `not_ready` before the first signing. Top rated has the same while a proof has
-come due and fresh numbers are pending. `GET /` shows `numbers` as `{ time, settled, rounds }` for
+The two lists and Top rated give 503 `not_ready` only before the first publication under this
+index key. `GET /` shows `numbers` as `{ time, settled, rounds }` for
 the last calculation and each signing as `{ time, days, lines }`, each `null` until there is one.
 
 A listing's `by` is `{ confidence, trust, voice, tag, rating }`. Each unknown is `null`. The
@@ -689,11 +707,12 @@ this README's tables and three of its promises to the code.
 - The platform in front of it can log each request's network address and path, and with them the
   folder id or profile id asked about, and what a search asked.
 - Checking runs in JavaScript on one core: about 6 ms a profile entry, 1.3 ms any other entry, 6 ms
-  a handshake and 17 ms a proof, so a first read of a large host takes a while, and a new profile
+  a handshake and 17 ms a verification proof, so a first read of a large host takes a while, and a new profile
   entry that changes its keys, `start` or hosts, which views its whole folder again, takes about 1.3
   s in a folder of 1,000 listings. A folder whose count changes whether it counts, its profile id or
   its label judges again its own reviews, reports and connections as well as its listings, from
   what is held.
+- The [indexes standard](https://github.com/foundationforest/standards/blob/main/indexes/README.md) measured about 80 ms to check a reports proof for 24 labels and 17 ms to check a trust proof.
 - When a folder gets or loses a link, what waits on it is queued in one write, about 4 ms for
   10,000. A folder's own reviews, reports and connections are judged after its count, about 50 ms at
   a time, so 10,000 with handshakes take 15 to 20 s to show what changed. Its listings are worked
@@ -705,14 +724,16 @@ this README's tables and three of its promises to the code.
   path is counted again.
 - Newest uses the writer's own time, so writing a listing again moves it up.
 - A listing's place within one millisecond is the index's own choice.
+- Until the next publication, Top rated gives a new profile's listings a score of 0.
+- A folder that fails every count holds back everyone's numbers. The worker waits for all folders to finish counting.
 - A reporter who stops refreshing stops weighing down the one they reported.
 - A writer can spend their full voice on reports from each of their market profiles.
 - A tiny share can round to zero on the reports list.
 - Two proofs in turn can take nearly 60 days to carry a change to a market profile.
 - Unusual numbers copied together can suggest which profiles belong to one person.
 - A signing has at most 1,048,575 lines, each 36 bytes for reports or 44 for trust, before framing and signing.
-- A late calculation can leave People numbers, ratings and Top rated unavailable after a proof comes due.
-- The worker holds the graph in memory. A slow signing delays the next count.
+- An expired voice can still weigh on others until a calculation started after expiry publishes. Repeated failures can leave it there indefinitely.
+- The worker holds the graph in memory. At the measured times, signing both lists at 100,000 lines each delays the next count by about 125 s.
 - A word under three characters has no index of its own, so two-character words, common in Chinese
   and Japanese, find little alone; choices are searched in the shapes' words, which are English.
 - A number, a price or spots has no index: it narrows what another filter finds.
