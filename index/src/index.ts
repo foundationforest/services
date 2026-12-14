@@ -21,7 +21,7 @@ import { type CountContext, countTouched } from './count.ts'
 import { judgeMove, judgeQueued } from './feedback.ts'
 import { guardedFetch } from './fetch.ts'
 import { Pinned, relist } from './listings.ts'
-import type { Lists } from './lists.ts'
+import { type Lists, type Removal, type Removed, removedOf } from './lists.ts'
 import { PROOFS, isKept } from './paths.ts'
 import { KEPT_TEXT, type ReadContext, readHost } from './read.ts'
 import { Store } from './store.ts'
@@ -51,6 +51,9 @@ export const READ_SECONDS = 30
 export class Index {
   readonly store: Store
   readonly lists: Lists
+  /** removed.json's lines, in its order, and what they name. */
+  readonly removals: Removal[]
+  readonly removed: Removed
   readonly url: string
   readonly readSeconds: number
   readonly now: () => number
@@ -76,6 +79,8 @@ export class Index {
     mkdirSync(dir, { recursive: true })
     this.store = new Store(join(dir, 'index.sqlite'))
     this.lists = o.lists
+    this.removals = o.lists.removed ?? []
+    this.removed = removedOf(this.removals)
     this.url = o.url
     this.readSeconds = o.readSeconds ?? READ_SECONDS
     this.now = o.now ?? Date.now
@@ -95,7 +100,9 @@ export class Index {
    * every folder counted again, since whether a folder names a host this index reads may change; and
    * when the shapes or the grid moved, every listing is worked out again (listings.ts), and when the
    * shapes moved, every review, report and connection is judged again (feedback.ts), the move keeping
-   * the commits those not yet worked out come from.
+   * the commits those not yet worked out come from. What removed.json names that is still held is
+   * counted again, and its count drops it (count.ts): a folder named alone whole, an entry at its
+   * path. Once dropped, nothing of it is held, so a later start touches nothing for it.
    */
   private start(): void {
     const s = this.store
@@ -132,6 +139,13 @@ export class Index {
       }
       s.run('DELETE FROM counted_with')
       s.run('INSERT INTO counted_with (verifiers) VALUES (?)', JSON.stringify(this.lists.verifiers))
+
+      for (const folder of this.removed.folders) s.run('INSERT OR IGNORE INTO touched (folder) SELECT folder FROM entries WHERE folder = ? LIMIT 1', folder)
+      for (const [folder, ids] of this.removed.entries) {
+        const named = JSON.stringify([...ids])
+        s.run('INSERT OR IGNORE INTO touched (folder) SELECT folder FROM entries WHERE folder = ? AND path = ? AND id IN (SELECT value FROM json_each(?)) LIMIT 1', folder, PROFILE_PATH, named)
+        s.run('INSERT OR IGNORE INTO touched_at (folder, path) SELECT DISTINCT folder, path FROM entries WHERE folder = ? AND path != ? AND id IN (SELECT value FROM json_each(?))', folder, PROFILE_PATH, named)
+      }
 
       // A move: every listing and every review, report and connection held is worked out again; until
       // then, some come from the commits it moves from.
@@ -185,6 +199,7 @@ export class Index {
       store: s,
       hosts: this.lists.hosts,
       verifiers: this.lists.verifiers,
+      removed: this.removed,
       now,
       log: this.log,
       stop,

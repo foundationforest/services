@@ -26,11 +26,12 @@ run an index; the main way is this code, with lists of their own. It keeps what
 | feed | A host's `GET /v1/entries?after=<cursor>`: everything it holds, in the order it took it, a page at a time, each page with the cursor after it |
 | pass | One count of what is left to count, one read of every host it lists from its cursor, at most `pages` pages of each, then one count of what that read changed |
 
-Its two lists are its opinions, each a file anyone can read and replace: `lists/hosts.json`, the
-hosts it reads, each an https origin, and `lists/verifiers.json`, the verifier keys it counts, each
+Its lists are its opinions, each a file anyone can read and replace: `lists/hosts.json`, the
+hosts it reads, each an https origin; `lists/verifiers.json`, the verifier keys it counts, each
 with the name the verifier signs under, a confidence from 0 to 100, and, for a key that should no
-longer count, an optional `until` (ms since 1970). A list that is not exactly right stops the start,
-and says why: a verifier key that is no point of its curve, a typo, among them.
+longer count, an optional `until` (ms since 1970); and `lists/removed.json`, what it no longer shows
+([Removals](#removals)). A list that is not exactly right stops the start, and says why: a verifier
+key that is no point of its curve, a typo, among them.
 
 Its clock decides which entries are ahead of it, dated more than ten minutes past it (the standard's
 `MAX_FUTURE_MS`), held and counted when their time comes; which day a date filter calls today, the
@@ -76,6 +77,7 @@ holds, in this order; if one does not, `why` is the first that does not:
 | `why` | What does not hold |
 |---|---|
 | `uncounted` | It has been counted since its entries were first read: only its answer says this, between a read and its count |
+| `removed` | `lists/removed.json` does not name it alone: only its answer says this, since nothing of it is held ([Removals](#removals)) |
 | `profile` | It has a current profile entry, signed by its main key |
 | `deleted` | That profile entry is not a delete |
 | `elsewhere` | Its profile entry names a host this index reads |
@@ -103,15 +105,15 @@ every folder whose proofs name a key it changed.
 **Counted per path.** `viewFolder` decides each path from that path's entries and the profile entry
 alone, so a count views only the profile entry's copies and the entries at the paths that changed: a
 new listing in a folder of 1,000 views two entries. A folder is counted whole when a new profile
-entry or a change to either list touches it, or when its current profile entry is not the one it was
-counted with, as after a clock that stepped back. A whole count views its other paths again only
-when what they turn on changed between the profile entry counted before and the current one:
-whether there is one and whether it deletes, its `start`, its keys, and the hosts it names that this
-index reads. Else it views the paths that changed and those holding something that does not count,
-and checks its proofs again, from the entries held, for its label and the list: a forged or repeated
-profile entry, or the same keys written again, costs one profile check, not every listing's. It
-views 50 paths at a time, with requests answered between, and writes its answer in one transaction
-at the end.
+entry or a change to the hosts or the verifier keys touches it, or when its current profile entry is
+not the one it was counted with, as after a clock that stepped back. A whole count views its other
+paths again only when what they turn on changed between the profile entry counted before and the
+current one: whether there is one and whether it deletes, its `start`, its keys, and the hosts it
+names that this index reads. Else it views the paths that changed and those holding something that
+does not count, and checks its proofs again, from the entries held, for its label and the list: a
+forged or repeated profile entry, or the same keys written again, costs one profile check, not every
+listing's. It views 50 paths at a time, with requests answered between, and writes its answer in one
+transaction at the end.
 
 ### What the count drops
 
@@ -122,6 +124,7 @@ what its view says cannot count.
 |---|---|
 | A profile entry | It is current, every host's copy, so a host the folder left keeps its copy of the profile entry that left it, as the host does; or it is dated ahead of the clock and its main key signed it |
 | Any other entry | It is current, from a host the profile entry names, or dated ahead of the clock; or it is older, till its own host serves a newer entry at its path, so each named host's newest stays; or it waits |
+| An entry `lists/removed.json` names, or any entry of a folder it names alone | Never: it is never viewed, and goes at the count that finds it, from every host ([Removals](#removals)) |
 | An entry that waits | Its key is not listed yet, its host is one the profile entry does not name, or the profile entry deletes; kept till its host's feed has been read to its end after it, and while the folder holds a profile entry ahead of the clock, since a later profile entry can bring it back, many pages on when a folder moved or started again |
 
 So a bad signature goes, unless another copy of the same entry checks, as do an older profile entry,
@@ -295,6 +298,25 @@ others go. When the last review or report on a sleeping link goes, or stops nami
 set again. When a link goes, what hangs on it, what names its folder as subject, and its folder's
 own are judged again.
 
+### Removals
+
+`lists/removed.json` is what this index no longer shows: `{ "removed": [<line>, …] }`, in the order
+made, each line `{ date, reason, folder?, entry? }`, the day it was made (`YYYY-MM-DD`, in UTC) and
+why, in a few words:
+
+| The line names | What it does |
+|---|---|
+| A folder id and an entry id | That entry of that folder is never viewed, so a listing, a review, a report or a connection it holds is not shown and does not count |
+| A folder id alone | Every entry of that folder goes, and it never counts, so it makes no new [link](#links) |
+| Neither | Nothing here: it says that something no index holds, such as a host's file, was removed |
+
+Each folder, and each entry of a folder, is named once. It is read at the start, as the other lists
+are, and what it names that is still held is counted again then, and goes at that count, from every
+host; whatever a host serves of it later goes at the count that finds it. A folder's answer gives
+its lines, `{ entry, date, reason }`, `entry` `null` for the whole folder, and one named alone says
+`removed`. A removed folder's links follow the usual rule: kept while a review or a report about its
+person hangs on one, so what was said about a scam stays said.
+
 ### First seen
 
 For each verifier key and profile id, the time of the count that first found a proof of it that
@@ -392,14 +414,15 @@ where `giver` names its folder; a connection's `counts` and `why` take in `back`
 
 | Request | Answer |
 |---|---|
-| `GET /` | `{ about, url, hosts: [{ host, cursor, read, failed }], verifiers: [{ key, name, confidence, until? }], shapes, shapesMove, paths, remembers, readSeconds, folders, counted, profileIds, listings }`: its lists; the shapes' commit the listings were worked out with, `null` while a move is worked out, and then `shapesMove`, `{ to, from }`, the commit it moves to and those some listings still come from; how far it read each host, how many folders it holds, how many count, how many profile ids they give, and how many listings are listed; and `remembers`, the routes where what it remembers is published whole. `folders` is how many it has counted: one read and not counted yet answers `uncounted` at its own route |
-| `GET /v1/folders/<folder id>` | `{ folder, counts, why, profileId, profile: { entry, time, label, hosts } \| null, proofs: [{ key, entry, time, name, profileId, seen, why }], ignored: [{ entry, path, why }], listings: { listed, notListed: [{ id, entry, why, says }] } }`: a folder as [Which folders count](#which-folders-count) works it out, `why` `uncounted` and the rest empty between its read and its count; `profileId` when it counts, and each proof's own; `ignored`, what it holds that does not count; how many of its listings are listed, and the first `folderListings` of the others, by id, with why |
+| `GET /` | `{ about, url, hosts: [{ host, cursor, read, failed }], verifiers: [{ key, name, confidence, until? }], shapes, shapesMove, paths, remembers, readSeconds, removed, folders, counted, profileIds, listings }`: its lists, and how many lines `lists/removed.json` holds; the shapes' commit the listings were worked out with, `null` while a move is worked out, and then `shapesMove`, `{ to, from }`, the commit it moves to and those some listings still come from; how far it read each host, how many folders it holds, how many count, how many profile ids they give, and how many listings are listed; and `remembers`, the routes where what it remembers is published whole. `folders` is how many it has counted: one read and not counted yet answers `uncounted` at its own route |
+| `GET /v1/folders/<folder id>` | `{ folder, counts, why, profileId, profile: { entry, time, label, hosts } \| null, proofs: [{ key, entry, time, name, profileId, seen, why }], ignored: [{ entry, path, why }], listings: { listed, notListed: [{ id, entry, why, says }] }, removed: [{ entry, date, reason }] }`: a folder as [Which folders count](#which-folders-count) works it out, `why` `uncounted` and the rest empty between its read and its count, or `removed`, the rest empty, for one [removed](#removals) whole; its `removed` lines; `profileId` when it counts, and each proof's own; `ignored`, what it holds that does not count; how many of its listings are listed, and the first `folderListings` of the others, by id, with why |
 | `GET /v1/folders/<folder id>/feedback?after=<path>` | `{ folder, feedback: [<said>], cursor }`: every review, report and connection the folder holds, each `body` whole, `feedbackPage` a page by path, after the path given; `cursor` the last path of a page, `null` at the end |
 | `GET /v1/profiles/<profile id>` | `{ profileId, counts, folders: [{ folder, counts, why }] }`: every folder with a proof that counts and gives this profile id; it counts when one of them does |
 | `GET /v1/profiles/<profile id>/reviews?after=<cursor>` | `{ profileId, reports, reviews: [<said>], cursor }`: how many reports about it count, and each writer's newest review about it, newest first, `feedbackPage` a page; none yet is an empty page |
 | `GET /v1/profiles/<profile id>/connections?after=<cursor>` | `{ profileId, connections: [<said>], cursor }`: its newest connection about each profile id, newest first, `feedbackPage` a page |
 | `GET /v1/seen?after=<n>` | `{ seen: [{ key, profileId, first }], cursor }`: [first seen](#first-seen), as `seen` keeps it, `seenPage` a page in its order, after the cursor given (0 when none); a page with none is the end |
 | `GET /v1/links?after=<n>` | `{ links: [{ folder, profileId, label, ended }], cursor }`: each [link](#links) kept, `ended` `null` while its folder counts with it, `seenPage` a page in the order made, as `GET /v1/seen` pages |
+| `GET /v1/removed?after=<n>` | `{ removed: [{ n, date, reason, folder, entry }], cursor }`: `lists/removed.json`'s lines, each with its place in it from 1 (`n`), `seenPage` a page after the cursor given (0 when none); a page with none is the end |
 | `GET /v1/markets` | `{ shapes, shapesMove, markets: [{ name, summary, status, icon, roles: [{ role, listings }], offers, requests }] }`: each market the shapes hold, as their directory gives it, with how many of its listings are listed on each side |
 | `GET /v1/listings?<filters>` | `{ order, listings: [<listing>], cursor }`: a page of a [search](#search), its filters `market`, `side`, `q`, `where`, `when`, `f.<field>` and `folder`, with `order` (`newest`, the only one) and `after` (the cursor a page gave) |
 | `GET /v1/listings/<folder id>/<listing id>` | `<listing>`: `{ folder, id, entry, time, label, market, role, side, profileId, listed, why, says, body, files: [{ sha256, type, size, urls }] }`, listed or not; `market`, `role` and `side` null where the label names no role the shapes hold, `profileId` its folder's when it counts, `body` null and `files` empty when locked, and `urls` where each file is fetched, one a host its folder names that this index reads |
@@ -440,6 +463,11 @@ All in `src/choices.ts`.
 - **Verifier keys:** the foundation's verifier's three, each under the name
   `verifier.forest.foundation`, none with an `until`: its face key `26ef9ff0…2496`, at 75; its ID
   key `43af7181…ee01`, at 95; and its strong key `5e13f885…5d19`, at 99.
+- **Removals:** whoever removes something at the foundation's host adds the same removal to
+  `lists/removed.json` by pull request: an entry as its folder id and entry id, a profile entry
+  (which takes its folder) as its folder id alone, and a file or a conversation as a line with
+  neither, since naming one would show it again. Once merged, this index starts again from `main`
+  and drops what the line names.
 
 ### Settings
 
@@ -468,15 +496,15 @@ PUBLIC_URL=https://index.example npm start
 
 `test/` runs it on loopback against the real host and against hosts that lie, with real proofs,
 listings in markets picked from the shapes by what they ask, and reviews, reports and connections
-with real handshakes, over several passes, and holds this README's tables and three of its promises
-to the code.
+with real handshakes, over several passes, with and without lines in `lists/removed.json`, and holds
+this README's tables and three of its promises to the code.
 
 ## Promises
 
 - **A host can hold something back, but never make this index count something false.** Each entry
   is read with the standard's `readEntry` and viewed with `viewFolder`, and each proof under a key
   its list names is checked with `checkVerificationProof`, here, whatever a host says.
-- **It has no hidden input.** Its answers come from what the hosts have served, the two files in
+- **It has no hidden input.** Its answers come from what the hosts have served, the files in
   `lists/`, the shapes at the commit `GET /` names, what it remembers, published whole at the routes
   `GET /` lists, and the time.
 - **It keeps only what hosts serve publicly, and never a network address.**
@@ -535,11 +563,17 @@ to the code.
   shapes' `match` compares neither.
 - A date filter's today is this index's day in UTC, not the searcher's.
 - A market's counts are listings, not people: one person can raise them.
+- A removal names one entry: an older entry at its path that a listed host still serves can count in
+  its place.
+- A line taken out of `lists/removed.json` brings back only what hosts serve after: what went is not
+  read again.
+- A removal reaches only this index: another index, or a host that did not remove it, can still show
+  it.
 
 ## FAQ
 
 **Why does it remember first seen and links, and nothing else of its own?** Everything else it says
-comes from what the hosts serve, its two lists and the shapes, so anyone can work it out again. First
+comes from what the hosts serve, its lists and the shapes, so anyone can work it out again. First
 seen is what a key's `until` needs, and a link is what ties a handshake to a profile id once its
 giver's folder is gone. No host keeps either, so both are published whole.
 

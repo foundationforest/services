@@ -1,10 +1,11 @@
-# Each image fetches the standard itself (standard.sh) and installs its own dependencies; none takes
+# Each image that uses the standard fetches it itself (standard.sh) and installs its own dependencies; none takes
 # what a service keeps when run by hand.
 .git
 standard/
 **/node_modules
 host/data
 index/data
+notify/data
 verifier/data
 verifier/models
 verifier/test/faces

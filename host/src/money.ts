@@ -203,7 +203,7 @@ export class Money {
   // What each write costs: the hooks, inside the transaction that stores it.
 
   private short(price: number, from: string): Take {
-    return { take: false, reason: `costs ${credits(price)}, more than ${from} here holds; credits come in at ${PATHS.redeem}, and pieces are sold at ${DIRECTORY_PATH}` }
+    return { take: false, reason: `costs ${credits(price)}, more than ${from} here holds; credits come in at ${PATHS.redeem}, and pieces are sold at ${DIRECTORY_PATH}`, payment: creditsText(price) }
   }
 
   private entry(e: Parameters<Hooks['entry']>[0]['entry'], size: number): Take {

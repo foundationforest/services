@@ -60,6 +60,10 @@
 // Counting with it again clears the clock. A new
 // link judges again what waits on its folder.
 //
+// Removals (`lists/removed.json`, lists.ts): an entry it names is never viewed and goes at the
+// count, from every host; a folder it names alone has every entry go, as one with nothing left held
+// does, so it never counts and makes no new link. Each goes again whenever a host serves it again.
+//
 // First seen (`seen`): for each verifier key and profile id, the time of the count that first found
 // a proof of it that holds. A row lasts while some folder shows a proof of that profile id under that
 // key that holds. A folder's count puts each first-seen row whose proof it takes away in `seen_check`,
@@ -73,12 +77,15 @@ import { type Entry, MAX_FUTURE_MS, PROFILE_PATH, checkProfileSignature, hostsOf
 import { checkVerificationProof } from '@foundationforest/verifiers'
 import { type FeedbackContext, carriesHandshake, dueLinks, handshakeSigned, linkFolder, putFeedback, rejudgeFolder, writerOf } from './feedback.ts'
 import { type ListingContext, putListing, relistFolder } from './listings.ts'
-import type { Verifier } from './lists.ts'
+import type { Removed, Verifier } from './lists.ts'
 import { LISTINGS, PROOFS, isListing, kindOf } from './paths.ts'
 import type { Store } from './store.ts'
 
-/** Why a folder does not count, in the order checked; `uncounted` is the API's, for a folder held and not counted yet. */
-export const FOLDER_WHYS = ['uncounted', 'profile', 'deleted', 'elsewhere', 'unverified', 'profiles'] as const
+/**
+ * Why a folder does not count, in the order checked; `uncounted` and `removed` are the API's, for a
+ * folder held and not counted yet, and for one removed.json names alone, of which nothing is held.
+ */
+export const FOLDER_WHYS = ['uncounted', 'removed', 'profile', 'deleted', 'elsewhere', 'unverified', 'profiles'] as const
 /** Why a proof does not count, in the order checked. */
 export const PROOF_WHYS = ['key', 'version', 'proof', 'name', 'until'] as const
 export type FolderWhy = (typeof FOLDER_WHYS)[number]
@@ -101,6 +108,8 @@ export type CountContext = {
   /** The hosts this index reads. */
   hosts: string[]
   verifiers: Verifier[]
+  /** What removed.json names: none when not given. */
+  removed?: Removed
   now: number
   log: (line: string) => void
   /** Ends the count between two folders, or two views of one. */
@@ -178,9 +187,45 @@ function dependsOn(e: Entry | null, hosts: string[]): string {
   return JSON.stringify({ start: startOf(body), keys, hosts: hostsOf(body).filter((h) => hosts.includes(h)) })
 }
 
+/** What a folder with nothing held leaves: its listings, reviews, reports and connections go, its links end, and so do its proofs and its answer. Inside a transaction. */
+function forget(c: CountContext, folder: string): void {
+  const { store, now } = c
+  const state = writerOf(store, folder)
+  const ctx: ListingContext = { store, ...c.listings }
+  const fctx: FeedbackContext = { store, ...c.feedback }
+  for (const r of store.all('SELECT id FROM listings WHERE folder = ?', folder)) putListing(ctx, folder, String(r.id), null, state)
+  for (const r of store.all('SELECT path FROM feedback WHERE folder = ?', folder)) putFeedback(fctx, folder, String(r.path), null, state)
+  linkFolder(fctx, folder, null, null, now)
+  toCheck(store, folder, null)
+  store.run('DELETE FROM proofs WHERE folder = ?', folder)
+  store.run('DELETE FROM folders WHERE folder = ?', folder)
+  store.run('DELETE FROM touched WHERE folder = ?', folder)
+  store.run('DELETE FROM touched_at WHERE folder = ?', folder)
+}
+
 async function countFolder(c: CountContext, folder: string, listed: Map<string, Verifier>, ended: Map<string, number>): Promise<void> {
   const { store, now } = c
-  const load = (sql: string, ...params: string[]): Held[] => store.all(sql, ...params).map((r) => ({ host: String(r.host), cursor: Number(r.cursor), e: readEntry(r.bytes as Uint8Array) }))
+  // A folder removed.json names alone: every entry of it goes, from every host, and nothing is viewed.
+  if (c.removed?.folders.has(folder)) {
+    store.tx(() => {
+      store.run('DELETE FROM entries WHERE folder = ?', folder)
+      forget(c, folder)
+    })
+    c.afterCount?.(folder, 0)
+    return
+  }
+  const removed = c.removed?.entries.get(folder)
+  const dropped: Held[] = []
+  // An entry removed.json names is never viewed: it goes, from every host that holds it.
+  const load = (sql: string, ...params: string[]): Held[] => {
+    const out: Held[] = []
+    for (const r of store.all(sql, ...params)) {
+      const h = { host: String(r.host), cursor: Number(r.cursor), e: readEntry(r.bytes as Uint8Array) }
+      if (removed?.has(h.e.id)) dropped.push(h)
+      else out.push(h)
+    }
+    return out
+  }
   const row = store.get('SELECT profile, ignored FROM folders WHERE folder = ?', folder)
   /** The profile entry it was counted with, if any. */
   const counted = (row?.profile as string | null | undefined) ?? null
@@ -247,7 +292,6 @@ async function countFolder(c: CountContext, folder: string, listed: Map<string, 
         .map((r) => String(r.path))
     : [...new Set([...touched, ...(whole ? before.map((i) => i.path).filter((p) => p !== PROFILE_PATH) : [])])].sort()
 
-  const dropped: Held[] = []
   // One line an entry, however many hosts hold it: the view's reason over `unnamed`.
   const lines = new Map<string, Ignored>()
   const note = (e: Entry, why: string) => {
@@ -328,17 +372,8 @@ async function countFolder(c: CountContext, folder: string, listed: Map<string, 
     } else {
       store.run('DELETE FROM touched_at WHERE folder = ? AND path IN (SELECT value FROM json_each(?))', folder, workedText)
     }
+    if (!store.get('SELECT 1 FROM entries WHERE folder = ? LIMIT 1', folder)) return forget(c, folder)
     const state = writerOf(store, folder)
-    if (!store.get('SELECT 1 FROM entries WHERE folder = ? LIMIT 1', folder)) {
-      for (const r of store.all('SELECT id FROM listings WHERE folder = ?', folder)) putListing(ctx, folder, String(r.id), null, state)
-      for (const r of store.all('SELECT path FROM feedback WHERE folder = ?', folder)) putFeedback(fctx, folder, String(r.path), null, state)
-      linkFolder(fctx, folder, null, null, now)
-      toCheck(store, folder, null)
-      store.run('DELETE FROM proofs WHERE folder = ?', folder)
-      store.run('DELETE FROM folders WHERE folder = ?', folder)
-      store.run('DELETE FROM touched_at WHERE folder = ?', folder)
-      return
-    }
     toCheck(store, folder, whole ? null : workedText)
     if (whole) store.run('DELETE FROM proofs WHERE folder = ?', folder)
     else store.run('DELETE FROM proofs WHERE folder = ? AND path IN (SELECT value FROM json_each(?))', folder, workedText)
