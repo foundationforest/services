@@ -169,8 +169,8 @@ host its folder names that this index reads, `<host>/v1/files/<sha256>`, as host
 |---|---|---|
 | `market`, `side` | Listings of that market, on that side (`offers` or `requests`) | One list a market and side, and one a side |
 | `folder` | Listings of that folder | One list a folder |
-| `q` | Listings holding every word, at most 10 of at most 32 characters: text answers as written, choices in the shapes' words, never the contact, so no one finds every listing by a phone number. Case aside as SQLite folds it, Latin, Greek and Cyrillic among others. Accents aside on Latin letters, and, in a word of three characters or more, a common accent written apart from its letter in any script, as the stress in `па́рк`, which finds `парк`; outside Latin, a letter written with its accent as one character keeps it, so `ё` is not `е` | Every three characters of a listing's words (SQLite's FTS5, `trigram`); a shorter word, none: it is looked for in each listing another filter finds |
-| `where` | Listings with a place, in any market, that meets this one place: in JSON, `{ lat, lon, radiusKm }`, or a place's name, which becomes the place of the first town [Place names](#place-names) finds for it | Each place under the grid cells, `cellDegrees` a side, of the box around its circle, at most 16, else under one list for wider ones |
+| `q` | Listings holding every word, at most 10 of at most 32 characters: text answers as written, choices in the shapes' words, never the contact, so no one finds every listing by a phone number. Case aside as SQLite folds it, Latin, Greek and Cyrillic among others. Accents aside on Latin letters, and a common accent written apart from its letter in any script, as the stress in `па́рк`, which finds `парк`; outside Latin, a letter written with its accent as one character keeps it, so `ё` is not `е` | Every three characters of a listing's words (SQLite's FTS5, `trigram`); a shorter word, none: it is looked for in each listing another filter finds |
+| `where` | Listings with a place, in any market, that meets this one place: in JSON, `{ lat, lon, radiusKm }`, or a place's name, which becomes the place of the first town [Place names](#place-names) finds for it; anything that is no JSON object or list is read as a name | Each place under the grid cells, `cellDegrees` a side, of the box around its circle, at most 16, else under one list for wider ones |
 | `when` | Listings with a date, in any market, that shares a moment with this one date, as the shapes write a date | Each date under the weeks it holds, two days each side, at most 8, else under one list for longer ones |
 | `f.<field>` | With `market`: listings answering that field of the market, in JSON, that match it: one place or one date, else an answer or a list of 1 to 16 different ones, any of which may match | A choice, one list a value; a place or a date, as `where` and `when`; a number, a price or spots, none |
 
@@ -214,7 +214,7 @@ the index.
 
 | In the file | From GeoNames |
 |---|---|
-| Each town | Each populated place and city section in `cities500`, places of 500 people or more, but those no longer there: abandoned, historical or destroyed |
+| Each town | Each populated place and city section in `cities500`, GeoNames' file of places of more than 500 people and of seats of government down to its fourth level, however small, but those no longer there: abandoned, historical or destroyed |
 | Its size | A band by how many live there, below, which gives its radius |
 | Its context | Its district, state and country (`admin2Codes.txt`, `admin1CodesASCII.txt`, `countryInfo.txt`), each part once, and none that repeats its name |
 | Its other names | Each of its other names, in any language or script, once |
@@ -232,12 +232,13 @@ the index.
 A name is found by its words, each compared folded: accents and every script's vowel signs aside,
 case aside, a Greek word's last sigma as σ, split at anything that is not a letter or a digit. A
 town matches when each word typed starts a word of one of its names, its own or another, or of its
-name and context together. Fewer than 2 letters, all the words together, or more than 100
+name and context together. Fewer than 2 letters or digits, all the words together, or more than 100
 characters find nothing. The first 8 come back, in this order:
 
 1. a name holding every word, before a match that needs the context;
 2. a town of 200,000 people or more;
-3. the whole name typed;
+3. the name that matched typed whole; a town whose own name holds every word is matched by its
+   own, even when another of its names is what was typed whole;
 4. its own name before another;
 5. then by band, by how many live there, by name and by context.
 
@@ -254,7 +255,9 @@ Each runs on the index's own thread, bounded by how the file is laid out:
 - **Finding:** the file numbers its towns biggest first, and its text search lists each start of 1
   to 4 letters as a word of its own, so a question reads the first 8 of a few lists, never every
   town a short start matches; a question of 3 or more different words reads only names and contexts
-  of that many words or more.
+  of that many words or more. It also reads every name that is, whole, a run of the words typed,
+  with every namesake of each, and keeps the first 8 of each: the question's 100 characters bound
+  how many runs it holds.
 - **A caption:** the towns' points are kept in a quadtree, searched nearest first, so it reads the
   squares near the point and the towns in the few smallest, however far the nearest town is.
 
@@ -268,7 +271,8 @@ Each runs on the index's own thread, bounded by how the file is laid out:
 
 Measured on the file in [Its place names](#its-place-names), on one core, each question the best of
 3 runs: finding over every start of 1, 2 and 3 letters, the commonest of 4 and 5, pairs and triples
-of one-letter words, and 4,000 random mixes of common starts up to 100 characters; a caption over
+of one-letter words, 4,000 random mixes of common starts up to 100 characters, and questions
+filled with the commonest whole names; a caption over
 every point of a 1 degree grid, and 40,000 more points, at random and near towns; a page of 21
 captions at the 21 slowest points of the grid, 20 times. The slowest captions are for points far
 out at sea.
@@ -706,7 +710,7 @@ until one of the three files it copies changes; `GET /` dates it and each file i
 | Choice | In `places.ts` | Here |
 |---|---|---|
 | Towns a question gives at most | `MAX` | 8 |
-| Letters a question holds at least, all its words together | `MIN_LETTERS` | 2 |
+| Letters and digits a question holds at least, all its words together | `MIN_LETTERS` | 2 |
 | Characters a question holds at most | `MAX_LENGTH` | 100 |
 | Kilometres within which a section's city is | `NEAR_KM` | 30 |
 | Kilometres within which a caption's town is | `FAR_KM` | 3,336, 30 degrees of arc |
@@ -850,8 +854,9 @@ loopback, and holds this README's tables and three of its promises to the code.
 - Its place names are GeoNames' as of the image's build, and GeoNames keeps no old files, so no one
   can fetch the same ones again: two copies tell whether they hold the same names by the SHA-256s
   `GET /` gives.
-- It names towns of 500 people or more and city sections: a smaller village, a street, a postcode
-  or a region finds nothing by its name, and a country's or a state's finds its towns by context.
+- It names the towns and city sections in GeoNames' `cities500`: most villages of 500 people or
+  fewer, a street, a postcode or a region find nothing by their name, and a country's or a state's
+  finds its towns by context.
 - `where` by name takes the first town found, so of many towns with one name, the biggest: the
   answer says which, and the place picker shows the others.
 - A caption names a town near the place, not the place: one in the countryside takes the nearest

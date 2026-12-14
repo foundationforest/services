@@ -2,10 +2,12 @@
 // hold, picked by what their listings ask, and the index answering over HTTP.
 
 import assert from 'node:assert/strict'
+import { DatabaseSync } from 'node:sqlite'
 import { after, test } from 'node:test'
 import { type Entry, entry, lockedEntry } from '@foundationforest/hosts'
 import { folderKey } from '@foundationforest/keys'
 import { type Named, valuesOf } from '@foundationforest/shapes'
+import { fold } from '../src/listings.ts'
 import { PROOFS } from '../src/paths.ts'
 import { CREDIT } from '../src/places.ts'
 import { NO_PLACE } from '../src/search.ts'
@@ -266,6 +268,47 @@ test('a word in any script is found: a two-letter Korean one on the listing\'s o
   for (const word of ['서울', '아파트']) assert.deepEqual(ids((await get(url, q({ q: word }))).body), ['seoul'], word)
 })
 
+test('an accent written apart from its letter is no character to the words index: па́ is a short word, looked for on the text, and па́рк finds парк', async (t) => {
+  const host = await startHost()
+  const { index, url } = await startIndex([host.url])
+  t.after(async () => {
+    await index.close()
+    await host.close()
+  })
+  const a = await person(77, OFFER.label)
+  await put(
+    host.url,
+    profileOf(a, [host.url], T),
+    await ownProof(a, T),
+    entry(a.writer, 'listing/bar', { [text!.name]: 'кафе бар' }, T + 1),
+    entry(a.writer, 'listing/park', { [text!.name]: 'кафе парк' }, T + 2),
+  )
+  await index.pass()
+  const found = async (words: string) => ids((await get(url, q({ q: words, folder: a.folder }))).body)
+  assert.deepEqual(await found('кафе'), ['park', 'bar'])
+  // Left to the words index, `па́` would be two characters, too short for it, and so found in every listing.
+  assert.deepEqual(await found('кафе па\u0301'), ['park'])
+  assert.deepEqual(await found('па\u0301рк'), ['park'])
+})
+
+test("fold drops the accents SQLite's words index drops, and no other", () => {
+  // The words table's tokenizer, as store.ts makes it.
+  const db = new DatabaseSync(':memory:')
+  db.exec("CREATE VIRTUAL TABLE w USING fts5(text, tokenize = 'trigram remove_diacritics 1')")
+  const insert = db.prepare('INSERT INTO w (rowid, text) VALUES (?, ?)')
+  const marks: number[] = []
+  for (let c = 0x80; c <= 0x10ffff; c++) if ((c < 0xd800 || c > 0xdfff) && /\p{M}/u.test(String.fromCodePoint(c))) marks.push(c)
+  // Each mark between digits, which no mark joins into one character, composed as wordsOf composes a listing's words.
+  db.exec('BEGIN')
+  for (const c of marks) insert.run(c, `12${String.fromCodePoint(c)}34`.normalize('NFC'))
+  db.exec('COMMIT')
+  // A mark it drops leaves `1234` whole.
+  const dropped = db.prepare(`SELECT rowid FROM w WHERE w MATCH '"1234"' ORDER BY rowid`).all().map((r) => Number(r.rowid))
+  db.close()
+  assert.ok(dropped.includes(0x301), 'the stress mark')
+  assert.deepEqual(dropped, marks.filter((c) => fold(`2${String.fromCodePoint(c)}`) === '2'))
+})
+
 test('with no time to spare, a page visits one listing, and the next page starts after it', async (t) => {
   const host = await startHost()
   const { index, url } = await startIndex([host.url], { choices: { searchMs: 0 } })
@@ -381,7 +424,8 @@ test('place names: the picker gives circles as the shapes write them, where take
   assert.deepEqual([json.where, ids(json)], [named.where, ['near']])
   assert.deepEqual((await get(url, q({ where: { lat: '-50', lon: '-120', radiusKm: 2 } }))).body.where, { lat: '-50', lon: '-120', radiusKm: 2, caption: null })
   assert.equal((await get(url, q({}))).body.where, null)
-  for (const words of ['zzzz', 'm', 'a'.repeat(101)])
+  // Words that parse as JSON are words too: only an object or a list is a place in JSON.
+  for (const words of ['zzzz', 'm', 'a'.repeat(101), 'false', 'true', 'null', '12'])
     assert.deepEqual(await get(url, `/v1/listings?where=${words}`), { status: 400, body: { error: 'bad_request', why: NO_PLACE } }, words)
 
   // Captions beside each body, shaped like it, the body as written; none for no place, null where no town is near.

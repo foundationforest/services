@@ -152,10 +152,12 @@ export function parseQuery(pinned: Pinned, choices: Choices, params: URLSearchPa
   }
   const place = (v: unknown) => placeFilters(v, choices.cellDegrees)
   // where and when are checked as a place and a date, whatever a market names its own fields. A
-  // where that is no JSON is a place's name: the circle places.ts finds for it, as the shapes write one.
+  // where that is no JSON object or list is a place's name: the circle places.ts finds for it, as
+  // the shapes write one. So `true`, `null` or `12`, which parse as JSON, are words like any other.
   const WHERE: Named = { name: 'where', type: 'place' }
   const whereText = params.get('where')
-  const named = whereText !== null && json(whereText) === null ? places.where(whereText) : undefined
+  const whereJson = whereText === null ? null : json(whereText)
+  const named = whereText !== null && (whereJson === null || typeof whereJson.value !== 'object' || whereJson.value === null) ? places.where(whereText) : undefined
   if (named === null) return { why: NO_PLACE }
   const where = named
     ? { ...checked('where', WHERE, place, WIDE, { lat: String(named.lat), lon: String(named.lon), radiusKm: named.radiusKm }), caption: named.name }

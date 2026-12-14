@@ -37,8 +37,8 @@ export const BANDS = [
 /** A place in this band or above, 200,000 people or more, comes before the whole name typed. */
 const BIG = 3
 /**
- * The longest question, in UTF-16 code units (a string's length), and the fewest letters all its
- * words hold together: fewer finds nothing.
+ * The longest question, in UTF-16 code units (a string's length), and the fewest letters and digits
+ * all its words hold together, each counted once however many units it takes: fewer finds nothing.
  */
 export const MAX_LENGTH = 100
 export const MIN_LETTERS = 2
@@ -258,8 +258,11 @@ export function openPlaces(file: string) {
     kept: db.prepare('select key, value from about'),
   })
   let s: ReturnType<typeof statements>
+  // What the file says of itself, read once: it is opened read-only, so it never changes while open.
+  let about: About
   try {
     s = statements()
+    about = Object.fromEntries(s.kept.all().map((r) => [r.key as string, JSON.parse(r.value as string)])) as About
   } catch {
     db.close()
     throw new Error(`${file} is not a place file this index reads: npm run places makes one`)
@@ -294,7 +297,7 @@ export function openPlaces(file: string) {
    */
   function find(question: string): Place[] {
     const typedWords = words(question)
-    if (!typedWords.length || question.length > MAX_LENGTH || typedWords.join('').length < MIN_LETTERS) return []
+    if (!typedWords.length || question.length > MAX_LENGTH || [...typedWords.join('')].length < MIN_LETTERS) return []
     // Each word once, and none that starts another: a word that starts with "san" starts with "sa".
     const need = [...new Set(typedWords)].filter((w, _, all) => !all.some((v) => v !== w && v.startsWith(w)))
     const holds = (text: string) => {
@@ -422,9 +425,7 @@ export function openPlaces(file: string) {
       return captionOf(nearest(circle), circle.radiusKm)
     },
     /** When the file was built, from what, and how many places it holds. */
-    about(): About {
-      return Object.fromEntries(s.kept.all().map((r) => [r.key as string, JSON.parse(r.value as string)])) as About
-    },
+    about: (): About => about,
     /** Closes the file; once closed, nothing more. */
     close: () => {
       if (db.isOpen) db.close()

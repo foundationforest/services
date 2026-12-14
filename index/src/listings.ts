@@ -141,10 +141,20 @@ export function wordsOf(asked: Asked[], body: { [key: string]: unknown }): strin
 }
 
 /**
+ * The accents FTS5 drops wherever they stand, after a letter of any script (its
+ * sqlite3Fts5UnicodeIsdiacritic): 25 of the common ones written apart from their letter, the stress
+ * in `па́рк` among them. A test holds this list to what SQLite does.
+ */
+export const DROPPED = /[\u0300-\u0304\u0306-\u030c\u030f\u0311\u031b\u0323-\u0328\u032d\u032e\u0330\u0331]/g
+
+/**
  * Text as the words index compares it: case aside in every script with case, and accents aside on
- * Latin letters only, as FTS5's `trigram remove_diacritics 1` does; then composed again (NFC), so a
+ * Latin letters, as FTS5's `trigram remove_diacritics 1` does; then composed again (NFC), so a
  * Hangul syllable, a voiced kana or a letter with its mark counts as the one character the index
- * sees. Used to tell a word under three characters, which the index cannot find, and to look for one.
+ * sees; then without the accents it drops in any script (DROPPED), which it does not count either:
+ * `па́` is two characters to it, and a word it sees as shorter than three would be left out of its
+ * search and found in every listing. Used to tell a word under three characters, which the index
+ * cannot find, and to look for one.
  * JavaScript lowercases a final capital sigma to ς, which SQLite folds to σ, as it folds Σ: so ς is σ
  * here too.
  */
@@ -155,6 +165,7 @@ export const fold = (text: string): string =>
     .normalize('NFD')
     .replace(/(\p{Script=Latin})\p{Mn}+/gu, '$1')
     .normalize('NFC')
+    .replace(DROPPED, '')
 
 /** A filter value: what `filters` lists a listed listing under, and what search walks. */
 export const filter = {
