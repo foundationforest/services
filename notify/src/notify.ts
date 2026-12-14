@@ -317,12 +317,12 @@ export class Notify {
 
   private async round(): Promise<void> {
     const s = this.store
-    const now = this.now()
+    const start = this.now()
     s.tx(() => {
-      const old = now - CONFIRM_DAYS * DAY_MS
+      const old = start - CONFIRM_DAYS * DAY_MS
       s.run('DELETE FROM addresses WHERE email IN (SELECT email FROM emails WHERE confirmed IS NULL AND asked < ?)', old)
       s.run('DELETE FROM emails WHERE confirmed IS NULL AND asked < ?', old)
-      s.run('DELETE FROM asks WHERE asked <= ?', now - DAY_MS)
+      s.run('DELETE FROM asks WHERE asked <= ?', start - DAY_MS)
     })
     const due = `SELECT email, zone, lang, sent FROM emails e WHERE confirmed IS NOT NULL
       AND EXISTS (SELECT 1 FROM addresses a WHERE a.email = e.email AND a.news = 1)`
@@ -331,7 +331,9 @@ export class Notify {
       // Read again just before its send: one removed, seen or sent while an earlier send went is passed by.
       const row = s.get(`${due} AND e.email = ?`, email)
       if (!row) continue
-      const { day, hour } = localAt(String(row.zone), now)
+      // Its local day and hour now, not at the round's start: a round that runs past midnight there
+      // would otherwise mark the new day's email as the old day's, and send a second one that morning.
+      const { day, hour } = localAt(String(row.zone), this.now())
       if (hour < this.o.sendHour || row.sent === day) continue
       const t = textsFor(String(row.lang))
       const stop = `${this.o.publicUrl}/v1/stop?code=${lock(this.key, { k: 's', e: email })}`

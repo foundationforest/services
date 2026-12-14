@@ -7,7 +7,7 @@ import { createHmac, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, beforeEach, describe, test } from 'node:test'
-import { CONFIRM_DAYS, MAX_ADDRESSES, hashOf } from '../src/notify.ts'
+import { CONFIRM_DAYS, MAX_ADDRESSES, hashOf, localAt } from '../src/notify.ts'
 import { DAY, HOUR, NIGHT, World, ZONE } from './world.ts'
 
 let w: World
@@ -125,6 +125,33 @@ describe('notify', () => {
     await w.notify.tick()
     assert.equal(w.news(tokyo).length, 1, 'Tokyo had its one on the 15th')
     assert.equal(w.news(monterrey).length, 1, 'not yet 8 on the 15th in Monterrey')
+  })
+
+  test('a round that runs past midnight gives one email on the new day', async () => {
+    const x = await World.start()
+    try {
+      const first = 'a@example.com'
+      const second = 'b@example.com'
+      const a = await x.subscribed(first)
+      const b = await x.subscribed(second)
+      await x.ping(a.address)
+      await x.ping(b.address)
+      x.clock = Date.UTC(2026, 11, 15, 5, 59, 30) // 23:59:30 the 14th in Monterrey
+      x.resend.before = async (to) => {
+        if (to === first) x.clock = Date.UTC(2026, 11, 15, 6, 0, 30) // 00:00:30 the 15th, while its send goes
+      }
+      await x.notify.tick()
+      x.resend.before = undefined
+      await x.ping(a.address)
+      await x.ping(b.address)
+      x.clock = Date.UTC(2026, 11, 15, 14, 0) // 08:00 the 15th
+      await x.notify.tick()
+      const on15 = (email: string) => x.news(email).filter((m) => localAt(ZONE, m.at).day === '2026-12-15').length
+      assert.equal(on15(first), 1)
+      assert.equal(on15(second), 1, 'not one just past midnight, then another at 8')
+    } finally {
+      await x.close()
+    }
   })
 
   test('410 for an unknown address, and a ping with a body is refused', async () => {

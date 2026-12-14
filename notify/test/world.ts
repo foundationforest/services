@@ -8,32 +8,64 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Notify, type NotifyOptions, hashOf } from '../src/notify.ts'
 
-export type Sent = { to: string; subject: string; text: string; headers: Record<string, string>; key: string }
+export type Sent = { to: string; subject: string; text: string; headers: Record<string, string>; key: string; at: number }
 
-/** Resend, as far as this service uses it: `POST /emails`, every message kept; `refuse` makes it answer 500, and `before`, when set, runs before each answer. */
+/**
+ * Resend, as far as this service uses it.
+ *
+ * `POST /emails` keeps each message once a key, as Resend's idempotency keys do: the same key with
+ * the same body answers as before and sends nothing; with another body, 409
+ * `invalid_idempotent_request`. Each message is stamped with `clock` when it is taken.
+ * `POST /contacts` keeps each contact's whole body, by its email; an email already a contact is
+ * refused, 409.
+ *
+ * `refuse` makes it answer 500 to everything; `lose` takes the next message, then drops the
+ * connection before answering, as a lost answer; `before`, when set, runs before each message is
+ * taken.
+ */
 export class FakeResend {
   readonly sent: Sent[] = []
+  readonly contacts = new Map<string, Record<string, unknown>>()
   refuse = false
+  lose = false
   before: ((to: string) => Promise<void>) | undefined
+  clock: () => number = Date.now
   url = ''
   private server: Server | undefined
-  private readonly keys = new Set<string>()
+  /** Each idempotency key, with the body it came with. */
+  private readonly keys = new Map<string, string>()
 
   async start(): Promise<void> {
     this.server = createServer((req, res) => {
       const parts: Buffer[] = []
       req.on('data', (c: Buffer) => parts.push(c))
       req.on('end', async () => {
-        if (req.method !== 'POST' || req.url !== '/emails' || req.headers.authorization !== 'Bearer re_test') return void res.writeHead(401).end()
+        if (req.method !== 'POST' || req.headers.authorization !== 'Bearer re_test') return void res.writeHead(401).end()
         if (this.refuse) return void res.writeHead(500).end()
-        const key = String(req.headers['idempotency-key'])
-        const b = JSON.parse(Buffer.concat(parts).toString('utf8')) as { to: string[]; subject: string; text: string; headers?: Record<string, string> }
-        await this.before?.(b.to[0]!)
-        if (!this.keys.has(key)) {
-          this.keys.add(key)
-          this.sent.push({ to: b.to[0]!, subject: b.subject, text: b.text, headers: b.headers ?? {}, key })
+        const text = Buffer.concat(parts).toString('utf8')
+        const answer = (status: number, body: object) => void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+        if (req.url === '/contacts') {
+          const b = JSON.parse(text) as { email: string }
+          if (this.contacts.has(b.email)) return answer(409, { name: 'validation_error' })
+          this.contacts.set(b.email, b)
+          return answer(201, { object: 'contact', id: randomBytes(8).toString('hex') })
         }
-        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ id: key }))
+        if (req.url !== '/emails') return answer(404, { name: 'not_found' })
+        const key = String(req.headers['idempotency-key'])
+        const before = this.keys.get(key)
+        if (before !== undefined && before !== text) return answer(409, { name: 'invalid_idempotent_request' })
+        const b = JSON.parse(text) as { to: string[]; subject: string; text: string; headers?: Record<string, string> }
+        const at = this.clock()
+        await this.before?.(b.to[0]!)
+        if (before === undefined) {
+          this.keys.set(key, text)
+          this.sent.push({ to: b.to[0]!, subject: b.subject, text: b.text, headers: b.headers ?? {}, key, at })
+        }
+        if (this.lose) {
+          this.lose = false
+          return void req.socket.destroy()
+        }
+        answer(200, { id: key })
       })
     })
     await new Promise<void>((resolve) => this.server!.listen(0, '127.0.0.1', resolve))
@@ -65,6 +97,7 @@ export class World {
 
   static async start(o: Partial<NotifyOptions> = {}): Promise<World> {
     const w = new World()
+    w.resend.clock = () => w.clock
     await w.resend.start()
     w.dir = mkdtempSync(join(tmpdir(), 'forest-notify-'))
     w.open(o)
