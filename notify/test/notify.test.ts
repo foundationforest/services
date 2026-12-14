@@ -1,0 +1,403 @@
+// The service on loopback, with a stand-in Resend and a clock the tests set: asking and confirming,
+// what a secret can do, pings, seen, the morning send, stop links and their one-click POST, the
+// limits on confirmation messages, the 7 days, and Resend's webhook.
+
+import assert from 'node:assert/strict'
+import { createHmac, randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { after, before, beforeEach, describe, test } from 'node:test'
+import { CONFIRM_DAYS, MAX_ADDRESSES, hashOf } from '../src/notify.ts'
+import { DAY, HOUR, NIGHT, World, ZONE } from './world.ts'
+
+let w: World
+let n = 0
+/** A fresh email for each test. */
+const fresh = () => `person${++n}@example.com`
+
+const morning = async () => {
+  w.clock += 5 * HOUR // 09:00 in Monterrey
+  await w.notify.tick()
+}
+
+describe('notify', () => {
+  before(async () => {
+    w = await World.start()
+  })
+  after(() => w.close())
+  beforeEach(() => {
+    w.clock = NIGHT
+    w.resend.refuse = false
+  })
+
+  test('no email before confirming', async () => {
+    const email = fresh()
+    const { secret, res } = await w.ask(email)
+    assert.equal(res.status, 202)
+    assert.equal(w.resend.to(email).length, 1, 'the confirmation message alone')
+    const { address } = (await (await w.req('POST', '/v1/addresses', undefined, secret)).json()) as { address: string }
+    assert.equal(await w.ping(address), 201)
+    await morning()
+    assert.equal(w.news(email).length, 0)
+    const view = (await (await w.req('GET', '/v1/emails', undefined, secret)).json()) as { confirmed: boolean; addresses: number }
+    assert.deepEqual(view, { confirmed: false, zone: ZONE, lang: 'en', addresses: 1 })
+  })
+
+  test('a link opened by GET alone confirms nothing; its button confirms', async () => {
+    const email = fresh()
+    const { secret } = await w.ask(email)
+    const link = w.confirmLink(email)
+    const page = await w.req('GET', link)
+    assert.equal(page.status, 200)
+    const html = await page.text()
+    assert.match(html, /<form method="post" action="\/v1\/confirm">/)
+    assert.ok(html.includes(email))
+    await w.req('GET', link)
+    await w.req('HEAD', link)
+    let view = (await (await w.req('GET', '/v1/emails', undefined, secret)).json()) as { confirmed: boolean }
+    assert.equal(view.confirmed, false)
+    assert.equal((await w.press(link)).status, 200)
+    view = (await (await w.req('GET', '/v1/emails', undefined, secret)).json()) as { confirmed: boolean }
+    assert.equal(view.confirmed, true)
+  })
+
+  test('two pings and one morning give one email, saying only that there is news', async () => {
+    const email = fresh()
+    const { address, endpoint } = await w.subscribed(email)
+    assert.equal(endpoint, `https://notify.example/p/${address}`)
+    assert.equal(await w.ping(address), 201)
+    assert.equal(await w.ping(address), 201)
+    await w.notify.tick()
+    assert.equal(w.news(email).length, 0, 'not before the morning')
+    await morning()
+    await w.notify.tick()
+    const news = w.news(email)
+    assert.equal(news.length, 1)
+    const m = news[0]!
+    assert.equal(m.subject, 'You have news in Forest')
+    assert.ok(m.text.includes('https://app.example'))
+    assert.ok(!m.text.includes(address) && !m.text.includes(email), 'no address, no email')
+    assert.match(m.headers['List-Unsubscribe']!, /^<https:\/\/notify\.example\/v1\/stop\?code=[A-Za-z0-9_-]+>$/)
+    assert.equal(m.headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click')
+  })
+
+  test('seen before the morning gives none', async () => {
+    const email = fresh()
+    const { address } = await w.subscribed(email)
+    await w.ping(address)
+    assert.equal((await w.req('POST', '/v1/seen', { addresses: [address] })).status, 200)
+    await morning()
+    assert.equal(w.news(email).length, 0)
+  })
+
+  test('nothing twice on one local day; the next day, again', async () => {
+    const email = fresh()
+    const { address } = await w.subscribed(email)
+    await w.ping(address)
+    await morning()
+    assert.equal(w.news(email).length, 1)
+    await w.ping(address)
+    w.clock += 10 * HOUR // 19:00, the same day there
+    await w.notify.tick()
+    assert.equal(w.news(email).length, 1)
+    w.clock += 6 * HOUR // 01:00 the next day: before the morning
+    await w.notify.tick()
+    assert.equal(w.news(email).length, 1)
+    w.clock += 7 * HOUR // 08:00
+    await w.notify.tick()
+    assert.equal(w.news(email).length, 2)
+  })
+
+  test('the morning is the zone the app gave', async () => {
+    const tokyo = fresh()
+    const monterrey = fresh()
+    const t = await w.subscribed(tokyo, 'Asia/Tokyo')
+    const m = await w.subscribed(monterrey)
+    await w.ping(t.address)
+    await w.ping(m.address)
+    w.clock = Date.UTC(2026, 11, 14, 23, 30) // 08:30 the 15th in Tokyo, 17:30 the 14th in Monterrey
+    await w.notify.tick()
+    assert.equal(w.news(tokyo).length, 1)
+    assert.equal(w.news(monterrey).length, 1, 'past 8 in Monterrey too')
+    w.clock = Date.UTC(2026, 11, 15, 12, 0) // 06:00 the 15th in Monterrey, 21:00 in Tokyo
+    await w.ping(t.address)
+    await w.ping(m.address)
+    await w.notify.tick()
+    assert.equal(w.news(tokyo).length, 1, 'Tokyo had its one on the 15th')
+    assert.equal(w.news(monterrey).length, 1, 'not yet 8 on the 15th in Monterrey')
+  })
+
+  test('410 for an unknown address, and a ping with a body is refused', async () => {
+    assert.equal(await w.ping(randomBytes(32).toString('base64url')), 410)
+    assert.equal(await w.ping('nonsense'), 410)
+    const email = fresh()
+    const { address } = await w.subscribed(email)
+    const withBody = await fetch(`${w.base}/p/${address}`, { method: 'POST', body: 'hello' })
+    assert.equal(withBody.status, 400)
+    await morning()
+    assert.equal(w.news(email).length, 0, 'a refused ping marks nothing')
+    assert.equal((await fetch(`${w.base}/p/${address}`)).status, 405)
+  })
+
+  test("stop removes everything, and later pings answer 410", async () => {
+    const email = fresh()
+    const { secret, address } = await w.subscribed(email)
+    await w.ping(address)
+    await morning()
+    const stop = new URL(w.news(email)[0]!.headers['List-Unsubscribe']!.slice(1, -1))
+    const page = await w.req('GET', stop.pathname + stop.search)
+    assert.equal(page.status, 200)
+    assert.match(await page.text(), /<form method="post" action="\/v1\/stop">/)
+    assert.equal(await w.ping(address), 201, 'opening the page removes nothing')
+    const code = stop.searchParams.get('code')!
+    const pressed = await fetch(`${w.base}/v1/stop`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: `code=${code}` })
+    assert.equal(pressed.status, 200)
+    assert.equal(await w.ping(address), 410)
+    assert.equal((await w.req('GET', '/v1/emails', undefined, secret)).status, 401)
+    assert.equal(w.notify.store.get('SELECT count(*) AS n FROM addresses WHERE email = ?', email)!.n, 0)
+  })
+
+  test("a mail provider's one-click POST (RFC 8058) stops at once", async () => {
+    const email = fresh()
+    const { address } = await w.subscribed(email)
+    await w.ping(address)
+    await morning()
+    const stop = new URL(w.news(email)[0]!.headers['List-Unsubscribe']!.slice(1, -1))
+    const res = await fetch(`${w.base}${stop.pathname}${stop.search}`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'List-Unsubscribe=One-Click' })
+    assert.equal(res.status, 200)
+    assert.equal(await w.ping(address), 410)
+  })
+
+  test('the same answer for a known and an unknown email', async () => {
+    const known = fresh()
+    await w.subscribed(known)
+    const answers = []
+    for (const email of [known, fresh(), known]) {
+      const res = await w.req('POST', '/v1/emails', { email, zone: ZONE, lang: 'en', id: hashOf(randomBytes(32)) })
+      const headers: string[] = []
+      res.headers.forEach((value, name) => void (name !== 'date' && name !== 'keep-alive' && headers.push(`${name}: ${value}`)))
+      answers.push({ status: res.status, body: await res.text(), headers })
+    }
+    await w.notify.idle()
+    assert.deepEqual(answers[0], answers[1])
+    assert.deepEqual(answers[1], answers[2])
+  })
+
+  test('a wrong secret gets nothing', async () => {
+    const email = fresh()
+    const { address } = await w.subscribed(email)
+    for (const secret of [randomBytes(32).toString('base64url'), 'short', '']) {
+      for (const [method, path] of [['GET', '/v1/emails'], ['PUT', '/v1/emails'], ['DELETE', '/v1/emails'], ['POST', '/v1/addresses'], ['DELETE', `/v1/addresses/${address}`]] as const) {
+        const res = await w.req(method, path, method === 'PUT' ? { zone: 'UTC' } : undefined, secret || undefined)
+        assert.equal(res.status, 401, `${method} ${path}`)
+        assert.deepEqual(await res.json(), { error: 'unknown_secret' })
+      }
+    }
+    await w.ping(address)
+    await morning()
+    assert.equal(w.news(email).length, 1, 'all held')
+  })
+
+  test("asking again for a confirmed email keeps its secret till the new link is pressed", async () => {
+    const email = fresh()
+    const first = await w.subscribed(email)
+    w.clock += DAY
+    const second = await w.ask(email, 'Europe/Lisbon', 'pt-BR')
+    assert.equal((await w.req('GET', '/v1/emails', undefined, second.secret)).status, 401, 'not before the link')
+    assert.equal((await w.req('GET', '/v1/emails', undefined, first.secret)).status, 200)
+    assert.equal((await w.press(w.confirmLink(email))).status, 200)
+    assert.equal((await w.req('GET', '/v1/emails', undefined, first.secret)).status, 401)
+    const view = (await (await w.req('GET', '/v1/emails', undefined, second.secret)).json()) as object
+    assert.deepEqual(view, { confirmed: true, zone: 'Europe/Lisbon', lang: 'pt-BR', addresses: 1 }, 'its addresses stay')
+  })
+
+  test('only the newest confirm link works, for 7 days', async () => {
+    const email = fresh()
+    await w.ask(email)
+    const old = w.confirmLink(email)
+    w.clock += DAY
+    await w.ask(email)
+    const newest = w.confirmLink(email)
+    assert.notEqual(old, newest)
+    assert.equal((await w.press(old)).status, 404)
+    assert.equal((await w.req('GET', old)).status, 404)
+    w.clock += CONFIRM_DAYS * DAY + 1
+    assert.equal((await w.press(newest)).status, 404)
+  })
+
+  test('one confirmation message per email per day, and a cap a day over all', async () => {
+    const email = fresh()
+    await w.ask(email)
+    await w.ask(email)
+    w.clock += 23 * HOUR
+    await w.ask(email)
+    assert.equal(w.resend.to(email).length, 1)
+    w.clock += 2 * HOUR
+    await w.ask(email)
+    assert.equal(w.resend.to(email).length, 2)
+
+    const capped = await World.start({ maxConfirmsADay: 2 })
+    try {
+      const emails = [fresh(), fresh(), fresh()]
+      for (const e of emails) assert.equal((await capped.ask(e)).res.status, 202)
+      assert.equal(capped.resend.sent.length, 2)
+      capped.clock += DAY
+      await capped.ask(emails[2]!)
+      assert.equal(capped.resend.sent.length, 3, 'a new day, a new count')
+    } finally {
+      await capped.close()
+    }
+  })
+
+  test('a message Resend does not take leaves the email as it was, so the app can ask again', async () => {
+    const email = fresh()
+    w.resend.refuse = true
+    const { secret } = await w.ask(email)
+    assert.equal((await w.req('GET', '/v1/emails', undefined, secret)).status, 401)
+    w.resend.refuse = false
+    const again = await w.ask(email)
+    assert.equal((await w.req('GET', '/v1/emails', undefined, again.secret)).status, 200)
+    assert.equal(w.resend.to(email).length, 1)
+  })
+
+  test('a morning email Resend does not take is tried again, its news kept', async () => {
+    const email = fresh()
+    const { address } = await w.subscribed(email)
+    await w.ping(address)
+    w.resend.refuse = true
+    await morning()
+    assert.equal(w.news(email).length, 0)
+    w.resend.refuse = false
+    w.clock += 15 * 60_000
+    await w.notify.tick()
+    assert.equal(w.news(email).length, 1)
+  })
+
+  test('an email not confirmed in 7 days goes, with its addresses', async () => {
+    const email = fresh()
+    const { secret } = await w.ask(email)
+    const { address } = (await (await w.req('POST', '/v1/addresses', undefined, secret)).json()) as { address: string }
+    w.clock += CONFIRM_DAYS * DAY - HOUR
+    await w.notify.tick()
+    assert.equal(await w.ping(address), 201)
+    w.clock += 2 * HOUR
+    await w.notify.tick()
+    assert.equal(await w.ping(address), 410)
+    assert.equal((await w.req('GET', '/v1/emails', undefined, secret)).status, 401)
+  })
+
+  test('addresses: at most 50 an email, each removed by its own email alone', async () => {
+    const a = await w.subscribed(fresh())
+    const b = await w.subscribed(fresh())
+    for (let i = 1; i < MAX_ADDRESSES; i++) assert.equal((await w.req('POST', '/v1/addresses', undefined, a.secret)).status, 201)
+    const over = await w.req('POST', '/v1/addresses', undefined, a.secret)
+    assert.equal(over.status, 400)
+    assert.deepEqual(await over.json(), { error: 'too_many' })
+    assert.equal((await w.req('DELETE', `/v1/addresses/${a.address}`, undefined, b.secret)).status, 404)
+    assert.equal((await w.req('DELETE', `/v1/addresses/${a.address}`, undefined, a.secret)).status, 200)
+    assert.equal(await w.ping(a.address), 410)
+    assert.equal(await w.ping(b.address), 201)
+  })
+
+  test('PUT and DELETE /v1/emails', async () => {
+    const email = fresh()
+    const { secret, address } = await w.subscribed(email)
+    const put = await w.req('PUT', '/v1/emails', { zone: 'Asia/Tokyo', lang: 'es-mx' }, secret)
+    assert.deepEqual(await put.json(), { confirmed: true, zone: 'Asia/Tokyo', lang: 'es-MX', addresses: 1 })
+    assert.equal((await w.req('PUT', '/v1/emails', { zone: 'Mars/Olympus' }, secret)).status, 400)
+    assert.equal((await w.req('PUT', '/v1/emails', { color: 'red' }, secret)).status, 400)
+    assert.equal((await w.req('DELETE', '/v1/emails', undefined, secret)).status, 200)
+    assert.equal(await w.ping(address), 410)
+  })
+
+  test('bad asks are refused before anything is looked up', async () => {
+    const id = hashOf(randomBytes(32))
+    for (const body of [
+      { email: 'nobody', zone: ZONE, lang: 'en', id },
+      { email: 'a@example.com', zone: 'Nowhere/Here', lang: 'en', id },
+      { email: 'a@example.com', zone: ZONE, lang: '!!', id },
+      { email: 'a@example.com', zone: ZONE, lang: 'en', id: 'abc' },
+      { email: 'a@example.com', zone: ZONE, lang: 'en' },
+      { email: 'a@example.com', zone: ZONE, lang: 'en', id, more: 1 },
+    ]) {
+      const res = await w.req('POST', '/v1/emails', body)
+      assert.equal(res.status, 400)
+      assert.deepEqual(await res.json(), { error: 'bad_request' })
+    }
+    assert.equal((await w.req('POST', '/v1/emails', 'not json')).status, 400)
+    await w.notify.idle()
+  })
+
+  test('texts fall back to English; a page is in its email’s language', async () => {
+    const email = fresh()
+    await w.ask(email, ZONE, 'fr-CA')
+    assert.equal(w.resend.to(email)[0]!.subject, 'Confirm your email for Forest')
+    const page = await (await w.req('GET', w.confirmLink(email))).text()
+    assert.match(page, /<html lang="fr-CA">/)
+  })
+
+  test('the app calls from any origin with its secret', async () => {
+    const res = await w.req('OPTIONS', '/v1/addresses', undefined, undefined, { origin: 'https://app.example', 'access-control-request-method': 'POST', 'access-control-request-headers': 'authorization' })
+    assert.equal(res.status, 204)
+    assert.equal(res.headers.get('access-control-allow-origin'), '*')
+    assert.match(res.headers.get('access-control-allow-headers')!, /authorization/)
+  })
+
+  test('nothing of an email or a secret is in the file but what What it keeps lists', async () => {
+    const email = fresh()
+    const { secret } = await w.subscribed(email)
+    const file = readFileSync(join(w.dir, 'notify', 'notify.sqlite'))
+    assert.ok(!file.includes(Buffer.from(secret)), 'the secret itself never')
+    assert.ok(!file.includes(Buffer.from(secret, 'base64url')))
+  })
+})
+
+describe("Resend's webhook", () => {
+  const secret = `whsec_${randomBytes(24).toString('base64')}`
+  let r: World
+  before(async () => {
+    r = await World.start({ webhookSecret: secret })
+  })
+  after(() => r.close())
+
+  const post = (event: object, sign = secret, at = Math.floor(r.clock / 1000)) => {
+    const body = JSON.stringify(event)
+    const id = `msg_${randomBytes(8).toString('hex')}`
+    const key = Buffer.from(sign.slice('whsec_'.length), 'base64')
+    const signature = createHmac('sha256', key).update(`${id}.${at}.${body}`).digest('base64')
+    return r.req('POST', '/v1/resend', body, undefined, { 'content-type': 'application/json', 'svix-id': id, 'svix-timestamp': String(at), 'svix-signature': `v1,${signature}` })
+  }
+
+  test('a hard bounce and a complaint remove their email; a soft bounce does not', async () => {
+    const hard = await r.subscribed(fresh())
+    const complained = await r.subscribed(fresh())
+    const soft = await r.subscribed(fresh())
+    const emailOf = (s: { secret: string }) => r.notify.emailOfSecret(s.secret)!
+    const [h, c, s] = [emailOf(hard), emailOf(complained), emailOf(soft)]
+    assert.equal((await post({ type: 'email.bounced', data: { to: [h], bounce: { type: 'Permanent' } } })).status, 200)
+    assert.equal((await post({ type: 'email.complained', data: { to: [`Someone <${c}>`] } })).status, 200)
+    assert.equal((await post({ type: 'email.bounced', data: { to: [s], bounce: { type: 'Temporary' } } })).status, 200)
+    assert.equal(await r.ping(hard.address), 410)
+    assert.equal(await r.ping(complained.address), 410)
+    assert.equal(await r.ping(soft.address), 201)
+  })
+
+  test('an unsigned, wrongly signed or old webhook removes nothing', async () => {
+    const kept = await r.subscribed(fresh())
+    const email = r.notify.emailOfSecret(kept.secret)!
+    const event = { type: 'email.bounced', data: { to: [email], bounce: { type: 'Permanent' } } }
+    assert.equal((await post(event, `whsec_${randomBytes(24).toString('base64')}`)).status, 401)
+    assert.equal((await post(event, secret, Math.floor(r.clock / 1000) - 600)).status, 401)
+    assert.equal((await r.req('POST', '/v1/resend', event)).status, 401)
+    assert.equal(await r.ping(kept.address), 201)
+  })
+
+  test('without its secret the route is off', async () => {
+    const off = await World.start()
+    try {
+      assert.equal((await off.req('POST', '/v1/resend', {})).status, 404)
+    } finally {
+      await off.close()
+    }
+  })
+})
