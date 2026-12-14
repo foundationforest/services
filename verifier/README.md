@@ -198,7 +198,7 @@ code with no status is a `403`.
 | 7 | On the strong way, each government step is one `ways.json` names for it | `government_mismatch` |
 | 8 | Didit read a name, a plausible birth date and a document number | `id_unclear` |
 | 9 | [The face model](#the-face-model) finds a face in the selfie | `face_unclear` |
-| 10 | [The same face](#the-same-face); then, for an ID check, the birth date says 18 or older on the UTC day (`ADULT_AGE`) | `different_face`; `under_18`, which ends the payment, its hold cancelled at once, whichever try it was, with no scrambled copy made. When the number holds a face and the selfie is that face, the face is deleted as a deletion due now, which the next sweep runs and nothing undoes, and the file forgets the number's face signature, so `POST /signature` never hands it back; its free face tries count as used, so it opens no new face check; a number whose face Didit no longer keeps has its face signature forgotten and its tries used the same way; a face session asked again after this is not signed again (`session_used`); the refusal keeps no owner that ties it to the number, and a request beside it, asked across midnight, is refused at its keep; its gifts stay, and nothing says the number is a minor's |
+| 10 | [The same face](#the-same-face); then, for an ID check, the birth date says 18 or older on the UTC day (`ADULT_AGE`) | `different_face`; `under_18`, which ends the payment, its hold cancelled at once, whichever try it was, with no scrambled copy made. When the number holds a face and the selfie is that face, the face is deleted as a deletion due now, which the next sweep runs and nothing undoes, and the file forgets the number's face signature, so `POST /signature` never hands it back; its free face tries count as used, so it opens no new face check; a face session asked again after this is not signed again (`session_used`); the refusal keeps no owner that ties it to the number, and a request beside it, asked across midnight, is refused at its keep; its gifts stay |
 | 11 | One check at a time, [the scrambled copies](#counting-each-person-once) match no other number | `known_person`, `known_document`, `known_name` |
 | 12 | A new signature: its hold is still there, holding the money or taken in full before. Then the signature is kept, and only then the hold taken | `409 payment_used`: it was cancelled, and nothing is kept |
 
@@ -604,9 +604,9 @@ write to support@forest.foundation or open a pull request on `APP_ORIGINS`'s lin
 > verifier makes 128 numbers from your selfie and signs them. The 128 numbers stay only with you,
 > beside your signature. Our verifier keeps your number, the signature and a one-way hash of what
 > the check saw, with no end date, so it can hand back a signature you lose. If an ID check later
-> shows you are under 18, it forgets that signature and its hash, and Didit deletes your face if
-> it still keeps it. It keeps no face. Forest is run by the Open Forest Foundation, and its
-> privacy notice has the full detail.
+> shows you are under 18 while Didit still keeps your face, it forgets that signature and its
+> hash, and Didit deletes your face. It keeps no face. Forest is run by the Open Forest
+> Foundation, and its privacy notice has the full detail.
 
 **The ID check's consent screen.** `consent`, for either way:
 
@@ -623,14 +623,14 @@ write to support@forest.foundation or open a pull request on `APP_ORIGINS`'s lin
 > within a day. To count each person and each ID once, our verifier keeps scrambled copies of your
 > first name, first last name and birth date, and of your ID's numbers, until five years after
 > Didit first kept your face. They cannot be read back. Until then no other seed can get an ID
-> signature with the same ID, or with an ID showing the same name and birth date, even if you
-> delete your face, so keep your 24 words safe. On the photo way you get an ID signature. On the
-> strong way you get a strong signature, and an ID signature too if your number has none yet.
-> Either way you get a face signature if you have none. Apart from what Didit keeps for a day and
-> those scrambled copies, the list of what was read from your ID stays only with you, beside your
-> signature. Our verifier keeps your number, each signature and a one-way hash of what the check
-> saw, with no end date, so it can hand back a signature you lose. Forest is run by the Open
-> Forest Foundation, and its privacy notice has the full detail.
+> signature with the same ID, even if you delete your face, so keep your 24 words safe. On the
+> photo way you get an ID signature. On the strong way you get a strong signature, and an ID
+> signature too if your number has none yet. Either way you get a face signature if you have none.
+> Apart from what Didit keeps for a day and those scrambled copies, the list of what was read from
+> your ID stays only with you, beside your signature. Our verifier keeps your number, each
+> signature and a one-way hash of what the check saw, with no end date, so it can hand back a
+> signature you lose. Forest is run by the Open Forest Foundation, and its privacy notice has the
+> full detail.
 
 **The line the person ticks.** `agree`, one tick before any check:
 
@@ -647,8 +647,8 @@ starts at once; until its price is taken, the app cancels it with `POST /id/canc
 > Deleting your face waits 28 days, and you can undo it until then. Then Didit erases the template
 > of your face and anything else it still holds of your checks, usually that day. Your signatures
 > keep working. The scrambled copies from an ID check stay until five years after Didit first kept
-> your face, so until then a new seed still cannot get an ID signature with the same ID, or with
-> an ID showing the same name and birth date, the same as if you had kept your face.
+> your face, so until then a new seed still cannot get an ID signature with the same ID, the same
+> as if you had kept your face.
 
 **Data law:** the Open Forest Foundation is the responsible party for every check, so two things sit
 outside this code: a processing agreement with Didit, and Didit's retention setting. The consent
@@ -741,7 +741,9 @@ against the code.
 - A number whose own face was deleted after an ID check refused `under_18` opens no new face check, as its free face tries count as used (`face_tries_used`), and gets no face signature back from `POST /signature`. It can still pay for another ID check, refused `under_18` with nothing charged until the birth date says 18; from that day an ID check gives it an ID signature and a new face signature.
 - A check refused `under_18` with no face of the number's to delete is deleted at Didit at the next sweep, as any refused one, but its Didit user, with the name and birth date it read, goes at the hourly pass, about a day later. With the number's own face, the deletion takes the user at the next sweep.
 - Two checks finished at once can sign two different faces for one number: the number's face is then the first one kept, and a later under-18 ID check on either face counts as that number's own.
-- An under-18 ID check on a number whose face Didit no longer keeps can't tell whether the selfie is the number's own: it forgets the file's copy of the face signature and uses the face tries all the same, and deletes nothing at Didit.
+- An under-18 ID check on a number whose face Didit no longer keeps can't tell whether the selfie is the number's own, so it deletes and forgets nothing: that number keeps its face signature and its free face try.
+- What an under-18 ID check on the number's own face leaves can still be read in the file: for about a day the refusal, with no owner, lines up in time with the number's deletion due at once, and for good a number that holds an ID signature but no face signature (with no key change since) had its face forgotten this way.
+- After a key change, a face session asked again within its hour gives no signature: its number gets its face signature from its free face try once Didit no longer keeps its face, or from a paid ID check.
 - A key change forgets the face signatures the new key did not sign, and gives each such number its free face try back, counted or not.
 - Deadlines slip when Didit or Stripe does not answer: a deletion, a refused session's removal or a hold's release waits for the next sweep that gets through, and a new session keeps its Didit user, with what it read, a day past that session.
 - A refused session no app asks about stays at Didit, images and all, till the sweep asks Didit an hour, then six hours, after it opened, or its time ends.

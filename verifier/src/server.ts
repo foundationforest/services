@@ -1052,6 +1052,9 @@ export function handler(deps: VerifierDeps): Handler {
     // Checked again, for good, inside one transaction: the session may have given a signature for
     // another number while this request waited for Didit.
     kept(store.remember({ sessionId, number, vendorData: vendorData(number), kind: 'face', since: since(), signedAt: now(), faceUntil: faceUntil(now()), signatures: { face: toKept(signature) } }))
+    // Answered from what is kept: a session asked again while an under-18 ID check forgot the number's
+    // face signature hands nothing back.
+    if (again && !store.signatures(number).face) throw new HttpError(409, 'session_used')
     const answer: Record<string, unknown> = { signature }
     if (gift) answer.gift = giveGift('face', toBytes32(number), gift.reference, sessionId)
     return [200, answer]
@@ -1229,10 +1232,13 @@ export function handler(deps: VerifierDeps): Handler {
       // A request beside this one may have signed this session meanwhile (asked after midnight on the
       // birthday): that signature stands, and this one neither refuses nor deletes.
       if (store.holds(sessionId)) throw new HttpError(409, 'session_used')
-      // With no face Didit still holds, the selfie can't be told to be the number's own: the file's copy
-      // of a face signature is forgotten all the same, and nothing at Didit is deleted.
-      if (held) store.deleteFaceNow(decision.vendorData, now())
-      if (held || store.signatures(number).face) {
+      // Only the face compared: read again after the comparison, and acted on only if it is still the
+      // one held before it. With no face Didit still holds, the selfie can't be told to be the number's
+      // own, so nothing is deleted or forgotten: anyone under 18 who knows a number could otherwise
+      // wipe its face signature.
+      const still = store.heldFace(decision.vendorData, now())
+      if (held && still && still.until === held.until && still.template === held.template) {
+        store.deleteFaceNow(decision.vendorData, now())
         store.forgetFaceSignature(number)
         store.useFaceTries(number)
       }
