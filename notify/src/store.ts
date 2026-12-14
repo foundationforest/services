@@ -3,10 +3,11 @@
 // What it keeps lists each table and column (test/readme.test.ts holds the two together).
 //
 //   emails     each email asked for: its zone and language, the hash of the app's secret, when it
-//              was confirmed, when its newest confirmation message went, and the local day of the
-//              last news email
+//              was confirmed, when its newest confirmation message was sent, and the local day of
+//              the last news email
 //   addresses  each address: its email, and whether it has news
-//   confirms   how many confirmation messages went on one day (UTC), over all emails: one row
+//   confirms   how many confirmation messages Resend took or did not answer on one day (UTC), over
+//              all emails: one row, till the round after that day
 //   asks       when each email was last sent a confirmation message, by a keyed hash of the email
 //              alone, for a day, so the day between two messages holds after the email is removed
 //

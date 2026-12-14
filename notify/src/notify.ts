@@ -14,7 +14,7 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { serve } from './api.ts'
 import { type ConfirmCode, linkKey, lock, open } from './links.ts'
-import { type Mailer, RESEND_URL, send, signedWebhook, toRemove } from './mail.ts'
+import { type Mailer, RESEND_URL, addContact, send, signedWebhook, toRemove } from './mail.ts'
 import { Store } from './store.ts'
 import { fill, textsFor } from './texts.ts'
 
@@ -41,6 +41,10 @@ export type NotifyOptions = {
   sendHour: number
   /** Confirmation messages a day, over all emails. */
   maxConfirmsADay: number
+  /** The waitlist's segment at Resend: without it, `POST /v1/waitlist` is off. */
+  waitlistSegment?: string
+  /** Emails added to the waitlist a day. */
+  maxWaitlistADay: number
   /** Resend's webhook signing secret: without it, `POST /v1/resend` is off. */
   webhookSecret?: string
   /** Resend's API, unless a test gives its stand-in. */
@@ -117,6 +121,8 @@ export class Notify {
   /** Work answered before it ended (an ask's message), so a test, or a stop, can wait for it. */
   private readonly working = new Set<Promise<unknown>>()
   private ticking: Promise<void> | null = null
+  /** The waitlist's adds on one day in UTC, in memory alone: nothing of the waitlist is in the file. */
+  private waitlisted = { day: '', count: 0 }
   private timer: NodeJS.Timeout | undefined
   private server: Server | undefined
 
@@ -150,6 +156,17 @@ export class Notify {
     return b64u(createHmac('sha256', this.askKey).update(email).digest())
   }
 
+  /** One more confirmation message on `day`, in UTC, unless the day's cap is reached. Run in a transaction. */
+  private countConfirm(day: string): boolean {
+    const s = this.store
+    const line = s.get('SELECT day, count FROM confirms')
+    const count = line?.day === day ? Number(line.count) : 0
+    if (count >= this.o.maxConfirmsADay) return false
+    s.run('DELETE FROM confirms')
+    s.run('INSERT INTO confirms (day, count) VALUES (?, ?)', day, count + 1)
+    return true
+  }
+
   private async confirmMessage(a: Ask): Promise<void> {
     const s = this.store
     const now = this.now()
@@ -159,15 +176,11 @@ export class Notify {
       // `asks` outlives a removed email, so a stop, a bounce or a delete does not open the day again.
       s.run('DELETE FROM asks WHERE asked <= ?', now - DAY_MS)
       if (s.get('SELECT 1 AS one FROM asks WHERE hash = ?', mark)) return null
-      const row = s.get('SELECT * FROM emails WHERE email = ?', a.email)
-      if (row && Number(row.asked) > now - DAY_MS) return null
       const holder = s.get('SELECT email FROM emails WHERE hash = ?', a.id)
       if (holder && holder.email !== a.email) return null
-      const day = s.get('SELECT day, count FROM confirms')
-      const count = day?.day === today ? Number(day.count) : 0
-      if (count >= this.o.maxConfirmsADay) return null
-      s.run('DELETE FROM confirms')
-      s.run('INSERT INTO confirms (day, count) VALUES (?, ?)', today, count + 1)
+      // Counted before it goes, so asks in flight cannot pass the cap together; given back if refused.
+      if (!this.countConfirm(today)) return null
+      const row = s.get('SELECT * FROM emails WHERE email = ?', a.email)
       s.run('INSERT INTO asks (hash, asked) VALUES (?, ?)', mark, now)
       if (!row) s.run('INSERT INTO emails (email, zone, lang, hash, asked) VALUES (?, ?, ?, ?, ?)', a.email, a.zone, a.lang, a.id, now)
       else if (row.confirmed === null) {
@@ -181,13 +194,21 @@ export class Notify {
     const code: ConfirmCode = { k: 'c', e: a.email, h: a.id, z: a.zone, l: a.lang, t: now }
     const t = textsFor(a.lang)
     const link = `${this.o.publicUrl}/v1/confirm?code=${lock(this.key, code)}`
-    const sent = await send(this.mailer, { to: a.email, subject: t.confirmSubject, text: fill(t.confirmBody, { email: a.email, link }), key: `confirm-${hashOf(Buffer.from(`${a.email}\n${now}`))}` })
-    if (sent) return
-    // Not sent: put the email back as it was, so the app can ask again; the day's count stays spent,
-    // and addresses an old secret made stay gone.
-    this.log('a confirmation message was not sent')
+    // The key is the email and the day in UTC: a message asked for again that day, after an answer
+    // was lost, goes once. Its body differs (a new link), so Resend refuses it, and the email is put
+    // back as the lost one left it, its link working.
+    const key = `confirm-${hashOf(Buffer.from(`${a.email}\n${today}`))}`
+    const outcome = await send(this.mailer, { to: a.email, subject: t.confirmSubject, text: fill(t.confirmBody, { email: a.email, link }), key })
+    if (outcome === 'taken') return
+    this.log(`a confirmation message was ${outcome}`)
     s.tx(() => {
+      // Either way the app can ask again.
       s.run('DELETE FROM asks WHERE hash = ? AND asked = ?', mark, now)
+      // Unanswered, it may have gone: the email stays as asked, so its link works if it did, and it stays counted.
+      if (outcome === 'unanswered') return
+      // Refused: the count given back, and the email as it was. Addresses an old secret made stay gone.
+      s.run('UPDATE confirms SET count = count - 1 WHERE day = ?', today)
+      s.run('DELETE FROM confirms WHERE count <= 0')
       const row = before.row
       if (!row) s.run('DELETE FROM emails WHERE email = ? AND asked = ?', a.email, now)
       else s.run('UPDATE emails SET zone = ?, lang = ?, hash = ?, asked = ? WHERE email = ? AND asked = ?', row.zone, row.lang, row.hash, row.asked, a.email, now)
@@ -305,9 +326,32 @@ export class Notify {
   }
 
   // ------------------------------------------------------------------------------------------
+  // The waitlist
+
+  /**
+   * `POST /v1/waitlist`: the request is answered the same before this runs. The email goes to the
+   * waitlist's segment at Resend, alone, unless the day's cap is reached; nothing of it is kept here.
+   */
+  waitlist(email: string): void {
+    this.later(this.addToWaitlist(email))
+  }
+
+  private async addToWaitlist(email: string): Promise<void> {
+    const today = utcDay(this.now())
+    if (this.waitlisted.day !== today) this.waitlisted = { day: today, count: 0 }
+    if (this.waitlisted.count >= this.o.maxWaitlistADay) return
+    // Counted before it goes, as a confirmation message is, and given back if refused.
+    this.waitlisted.count++
+    const outcome = await addContact(this.mailer, email, this.o.waitlistSegment!)
+    if (outcome === 'taken') return
+    this.log(`a waitlist address was ${outcome}`)
+    if (outcome === 'refused' && this.waitlisted.day === today) this.waitlisted.count--
+  }
+
+  // ------------------------------------------------------------------------------------------
   // The morning
 
-  /** One round, the one running if one is: unconfirmed emails past 7 days and asks past a day go, then each email due gets its one email. */
+  /** One round, the one running if one is: unconfirmed emails past 7 days, asks past a day and an old day's count go, then each email due gets its one email. */
   tick(): Promise<void> {
     this.ticking ??= this.round().finally(() => {
       this.ticking = null
@@ -317,12 +361,13 @@ export class Notify {
 
   private async round(): Promise<void> {
     const s = this.store
-    const now = this.now()
+    const start = this.now()
     s.tx(() => {
-      const old = now - CONFIRM_DAYS * DAY_MS
+      const old = start - CONFIRM_DAYS * DAY_MS
       s.run('DELETE FROM addresses WHERE email IN (SELECT email FROM emails WHERE confirmed IS NULL AND asked < ?)', old)
       s.run('DELETE FROM emails WHERE confirmed IS NULL AND asked < ?', old)
-      s.run('DELETE FROM asks WHERE asked <= ?', now - DAY_MS)
+      s.run('DELETE FROM asks WHERE asked <= ?', start - DAY_MS)
+      s.run('DELETE FROM confirms WHERE day <> ?', utcDay(start))
     })
     const due = `SELECT email, zone, lang, sent FROM emails e WHERE confirmed IS NOT NULL
       AND EXISTS (SELECT 1 FROM addresses a WHERE a.email = e.email AND a.news = 1)`
@@ -331,19 +376,23 @@ export class Notify {
       // Read again just before its send: one removed, seen or sent while an earlier send went is passed by.
       const row = s.get(`${due} AND e.email = ?`, email)
       if (!row) continue
-      const { day, hour } = localAt(String(row.zone), now)
+      // Its local day and hour now, not at the round's start: a round that runs past midnight there
+      // would otherwise mark the new day's email as the old day's, and send a second one that morning.
+      const { day, hour } = localAt(String(row.zone), this.now())
       if (hour < this.o.sendHour || row.sent === day) continue
       const t = textsFor(String(row.lang))
       const stop = `${this.o.publicUrl}/v1/stop?code=${lock(this.key, { k: 's', e: email })}`
-      const sent = await send(this.mailer, {
+      // The key is the email and its local day: a morning email sent again that day after an answer
+      // was lost goes once.
+      const outcome = await send(this.mailer, {
         to: email,
         subject: t.newsSubject,
         text: fill(t.newsBody, { app: this.o.appUrl, stop }),
         headers: { 'List-Unsubscribe': `<${stop}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
         key: `news-${hashOf(Buffer.from(`${email}\n${day}`))}`,
       })
-      if (!sent) {
-        this.log('a morning email was not sent; the next round tries again')
+      if (outcome !== 'taken') {
+        this.log(`a morning email was ${outcome}; the next round tries again`)
         continue
       }
       s.tx(() => {

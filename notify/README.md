@@ -2,7 +2,8 @@
 
 A notifications service: a push service a host pings when a folder has news, which then emails
 the person who asked for it, at most once a morning, that there is news in Forest, and nothing
-more. The Open Forest Foundation's code; anyone can run another, and an app picks which one it uses. It
+more. It also puts an email on the waitlist for free face checks, at Resend, and keeps nothing of it.
+The Open Forest Foundation's code; anyone can run another, and an app picks which one it uses. It
 keeps each email asked for with its time zone and language, and each address with whether it has
 news ([What it keeps](#what-it-keeps)). No key of yours, no account, nothing about a folder.
 
@@ -21,7 +22,10 @@ news ([What it keeps](#what-it-keeps)). No key of yours, no account, nothing abo
    the email, before anything is looked up. Then the email gets one message with a confirm link,
    unless one went to it within a day (even if the email was removed since), the day's cap over all
    emails is reached, or the `id` is another email's secret. An email not yet confirmed and asked
-   for with another secret loses the addresses the old one made.
+   for with another secret loses the addresses the old one made. A message Resend refuses leaves the
+   email as it was; one it does not answer leaves it as asked, its link working if the message went.
+   Either way the app can ask again, and the message's idempotency key, made from the email and the
+   day in UTC, keeps Resend from sending a second one that day.
 2. **Confirming.** The link opens a page with one button; only the button's `POST` confirms, so a
    mail scanner that opens links confirms nothing. Only the newest link to an email works, for 7
    days. An email asked for again with another secret keeps its old one, its zone and language till
@@ -36,9 +40,11 @@ news ([What it keeps](#what-it-keeps)). No key of yours, no account, nothing abo
 5. **Seen.** When the person, or their AI app, has read what is new, the app sends
    `POST /v1/seen` with the addresses, and their news is cleared.
 6. **The morning.** Every 15 minutes, each confirmed email whose zone is at `SEND_HOUR` or later,
-   that got no morning email yet that local day, and that has an address with news, gets one email
-   through Resend; then its addresses' news is cleared. One that Resend does not take keeps its news
-   and is tried again 15 minutes later.
+   read just before its own email goes, that got no morning email yet that local day, and that has
+   an address with news, gets one email through Resend; then its addresses' news is cleared. One
+   that Resend does not take, or does not answer, keeps its news and is tried again 15 minutes
+   later, with the same idempotency key, made from the email and that local day, so one Resend took
+   goes once.
 7. **Stopping.** The morning email says only that there is news, with a link to `APP_URL` and a
    stop link, and carries `List-Unsubscribe` and `List-Unsubscribe-Post` (RFC 8058). The stop link
    opens a page with one button, which removes the email and its addresses; a mail app's one-click
@@ -47,6 +53,13 @@ news ([What it keeps](#what-it-keeps)). No key of yours, no account, nothing abo
 8. **Bounces and complaints.** With `RESEND_WEBHOOK_SECRET` set, Resend's webhook reports each hard
    bounce and complaint at `POST /v1/resend`, signed (Svix's HMAC-SHA256, within five minutes), and
    the email goes with its addresses.
+9. **The waitlist.** With `WAITLIST_SEGMENT` set, the app sends `POST /v1/waitlist` with an email.
+   The answer is `202` whatever the email, before anything is done. Then the email goes to Resend as
+   a new contact in that segment, Resend's word for a list of contacts: the address alone, with no
+   name, no number, no folder, and no confirm step. Nothing of it is kept here. At most
+   `MAX_WAITLIST_A_DAY` go a day in UTC, counted in memory as confirmation messages are counted in
+   the file. When free face checks open, the one email goes to the segment and its contacts are
+   deleted, by hand ([How we run it](#the-waitlist-by-hand)).
 
 **The links.** A confirm link and a stop link each carry a code: what the link acts on, as JSON,
 locked with AES-256-GCM under the link key, so only this service can read or make one. A confirm
@@ -64,15 +77,16 @@ request is logged, no network address kept, nothing tracks an open or a click.
 
 | Table | What | For how long |
 |---|---|---|
-| `emails` | Each email (`email`), lowercased: its time zone (`zone`) and language (`lang`), its secret's SHA-256 (`hash`), when it was confirmed (`confirmed`), when its newest confirmation message went (`asked`), and the local day of its last morning email (`sent`) | Till stopped, removed by the app, a hard bounce or complaint, or 7 days unconfirmed |
+| `emails` | Each email (`email`), lowercased: its time zone (`zone`) and language (`lang`), its secret's SHA-256 (`hash`), when it was confirmed (`confirmed`), when its newest confirmation message was sent (`asked`), and the local day of its last morning email (`sent`) | Till stopped, removed by the app, a hard bounce or complaint, or 7 days unconfirmed |
 | `addresses` | Each address (`address`), its email (`email`), and whether it has news (`news`) | With its email, or till the app removes it |
-| `confirms` | How many confirmation messages went (`count`) on one day in UTC (`day`), over all emails: one line | Till the next day |
+| `confirms` | How many confirmation messages Resend took or did not answer (`count`) on one day in UTC (`day`), over all emails: one line | Till the next day in UTC, then gone at the next round of the morning send |
 | `asks` | When a confirmation message last went (`asked`) to an email, by the email's HMAC-SHA256 (`hash`) under a key made from the link key, never the email itself | A day, then gone at the next round of the morning send |
 
 | Elsewhere | What | For how long |
 |---|---|---|
 | `DATA_DIR/notify/link.key` | The link key: 32 random bytes, made at the first start | As long as it runs |
 | Resend | Each message sent: the email, its subject and text, when | As Resend's own terms say |
+| Resend, the segment `WAITLIST_SEGMENT` | Each email on the waitlist, as a contact with the address alone | Till its contacts are deleted by hand, after the one email |
 
 ## Its API
 
@@ -97,6 +111,7 @@ The app's routes answer JSON to any origin (`access-control-allow-origin: *`); a
 | `GET /v1/stop?code=<code>` | | a page with one button |
 | `POST /v1/stop` | form `code`, or `?code=` with RFC 8058's one-click body | a page: stopped |
 | `POST /v1/resend` | Resend's webhook, signed | `{ ok: true }`; `404` without `RESEND_WEBHOOK_SECRET` |
+| `POST /v1/waitlist` | `{ email }`, no secret | `202 { ok: true }`, whatever the email; `404` without `WAITLIST_SEGMENT` |
 
 ## How we run it
 
@@ -121,6 +136,8 @@ The app's routes answer JSON to any origin (`access-control-allow-origin: *`); a
 | `FROM` | `Forest <notifications@forest.foundation>` | Who the emails are from |
 | `SEND_HOUR` | `8` | The local hour, 0 to 23, from which a morning email may go |
 | `MAX_CONFIRMS_A_DAY` | `1000` | Confirmation messages a day in UTC, over all emails |
+| `WAITLIST_SEGMENT` | none: no waitlist | The id of the waitlist's segment at Resend. `RESEND_API_KEY` then needs full access: a sending-only key cannot add a contact |
+| `MAX_WAITLIST_A_DAY` | `1000` | Emails added to the waitlist a day in UTC |
 | `DATA_DIR` | `./data` | Its file and link key go in `notify/` inside it |
 | `PORT` | `8080` | A port, from 1 to 65535 |
 
@@ -141,8 +158,14 @@ PUBLIC_URL=https://notify.example APP_URL=https://app.example RESEND_API_KEY=re_
 A host pings it only once its host name is in that host's `PUSH_HOSTS`.
 
 `test/` runs it on loopback with a stand-in Resend and a clock the tests set, through every route,
-the morning in several zones, the limits and the webhook, and holds this README's What it keeps and
-Its API to the code.
+the morning in several zones and across midnight, the limits, a lost answer from Resend, the
+waitlist and the webhook, and holds this README's What it keeps and Its API to the code.
+
+### The waitlist, by hand
+
+1. Unset `WAITLIST_SEGMENT` and restart it, so the route answers that there is no waitlist.
+2. In Resend, send one broadcast to the segment: the one email.
+3. Once it has gone, delete the segment's contacts, as contacts and not only from the segment.
 
 ## Promises
 
@@ -165,7 +188,10 @@ Its API to the code.
 - The morning is the zone the app gave, not where the person is.
 - News that comes while a morning email goes is cleared with it; news after it waits for the next
   morning.
-- A confirmation message Resend does not take is not tried again: the app asks again.
+- A confirmation message Resend does not take, or does not answer, is not tried again: the app asks
+  again.
+- A confirmation message Resend took but did not answer does not stop a second one the next day in
+  UTC, even within a day of it.
 - Anyone can have one confirmation message a day sent to any email, since an ask needs only the
   email; nothing more goes to it till its button is pressed.
 - A flood of asks can spend the day's cap, so other people's confirmation messages wait for the next
@@ -175,6 +201,11 @@ Its API to the code.
 - A new link key makes every link already sent stop working; the next morning email carries a new
   stop link. It also forgets which emails were sent a confirmation message within the day.
 - Bounces and complaints are taken only with `RESEND_WEBHOOK_SECRET` set.
+- Anyone can put any email on the waitlist, with no confirm step: it gets the one email.
+- Nobody can take an email off the waitlist through this service before the one email.
+- An email Resend refuses, or one past the day's cap, is not added to the waitlist, and nothing tells
+  the person: the answer is the same.
+- The waitlist's cap is counted in memory: a restart starts the day's count again.
 - Resend sees each email address and when each email goes.
 - The platform in front of it can log each request's network address and path, an address among
   them.
