@@ -10,7 +10,7 @@
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/main.ts",
-    "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=tap --test-force-exit test/*.test.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=tap test/*.test.ts",
     "check": "tsc --noEmit"
   },
   "devDependencies": {

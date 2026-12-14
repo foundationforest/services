@@ -6,34 +6,44 @@
 // takes), 404 `unknown` (a route or an id it does not hold), 405 `method`, and 500 `failed`, a
 // failure of its own, logged with its route and never with the id or the search asked: an error
 // SQLite raises on a search is logged by its code alone, since its words can quote the search.
+//
+// Every list is a page: a folder's reviews, reports and connections by path, `feedbackPage` a page;
+// what was said about a profile id, by one, or of a listing, newest first, the cursor
+// `<time>.<entry id>`; first seen and links in the order made, `seenPage` a page. Each row shown costs
+// a few lookups by index, so no request holds the index.
 
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http'
-import { idBytesOf } from '@foundationforest/hosts'
+import { type Body, idBytesOf, readEntry } from '@foundationforest/hosts'
 import { profileIdNumber } from '@foundationforest/keys'
 import type { Index } from './index.ts'
 import { heldFields, listingAnswer, shapesOf } from './listings.ts'
 import { KEPT, LISTINGS, PROOFS, isListing } from './paths.ts'
 import { parseQuery, search } from './search.ts'
-import type { Row } from './store.ts'
+import type { Row, Store } from './store.ts'
 
 export const ROUTES = [
   'GET /',
   'GET /v1/folders/<folder id>',
+  'GET /v1/folders/<folder id>/feedback?after=<path>',
   'GET /v1/profiles/<profile id>',
+  'GET /v1/profiles/<profile id>/reviews?after=<cursor>',
+  'GET /v1/profiles/<profile id>/connections?after=<cursor>',
   'GET /v1/seen?after=<n>',
+  'GET /v1/links?after=<n>',
   'GET /v1/markets',
   'GET /v1/listings?<filters>',
   'GET /v1/listings/<folder id>/<listing id>',
+  'GET /v1/listings/<folder id>/<listing id>/reviews?after=<cursor>',
 ] as const
 
 /**
  * Where it publishes, whole, what it remembers beyond what the hosts serve: the README's promise 2
  * points to this list, so a route that adds to what it remembers is added here.
  */
-export const REMEMBERS = ['/v1/seen'] as const
+export const REMEMBERS = ['/v1/seen', '/v1/links'] as const
 
 /** What GET / says it is: true of any copy, whoever runs it. */
-const ABOUT = 'A Forest index: it reads the hosts it lists, checks every entry and verification proof itself, and says which folders count, by profile id, and which listings are listed, with a search, at /v1/. Its code: https://github.com/foundationforest/services/tree/main/index'
+const ABOUT = 'A Forest index: it reads the hosts it lists, checks every entry and verification proof itself, and says which folders count, by profile id, which listings are listed, with a search, and which reviews, reports and connections count, at /v1/. Its code: https://github.com/foundationforest/services/tree/main/index'
 
 const HEADERS = { 'access-control-allow-origin': '*', 'content-type': 'application/json; charset=utf-8' }
 
@@ -41,8 +51,9 @@ type Answer = { status: number; body: unknown }
 const ok = (body: unknown): Answer => ({ status: 200, body })
 const fail = (status: number, error: string, why?: string): Answer => ({ status, body: why === undefined ? { error } : { error, why } })
 
-/** Each route by its first segment after /v1/, with how many segments follow it. */
-const SEGMENTS: Record<string, number[]> = { folders: [1], profiles: [1], seen: [0], markets: [0], listings: [0, 2] }
+/** Each route by its first segment after /v1/, with how many segments follow it, and the last segment's words where a route ends in one. */
+const SEGMENTS: Record<string, number[]> = { folders: [1, 2], profiles: [1, 2], seen: [0], links: [0], markets: [0], listings: [0, 2, 3] }
+const ENDS: Record<string, string[]> = { folders: ['feedback'], profiles: ['reviews', 'connections'], listings: ['reviews'] }
 
 export function serve(index: Index): Server {
   return createServer((req, res) => answer(index, req, res))
@@ -57,17 +68,23 @@ function answer(index: Index, req: IncomingMessage, res: ServerResponse): void {
     else {
       const [, kind, rest] = /^\/v1\/([a-z]+)((?:\/[^/]*)*)$/.exec(url.pathname) ?? []
       const ids = rest ? rest.slice(1).split('/') : []
-      const known = url.pathname === '/' || (kind !== undefined && Object.hasOwn(SEGMENTS, kind) && SEGMENTS[kind]!.includes(ids.length))
-      route = url.pathname === '/' ? '/' : known ? `/v1/${kind}` : '?'
+      const sized = kind !== undefined && Object.hasOwn(SEGMENTS, kind) && SEGMENTS[kind]!.includes(ids.length)
+      // A route of the longest kind ends in one of its words: /reviews, /connections, /feedback.
+      const end = sized && ids.length === Math.max(...SEGMENTS[kind]!) && ids.length > 1 ? ids.at(-1)! : undefined
+      const known = url.pathname === '/' || (sized && (end === undefined || ENDS[kind]!.includes(end)))
+      route = url.pathname === '/' ? '/' : known ? `/v1/${kind}${end ? `/${end}` : ''}` : '?'
+      const q = url.searchParams
       if (!known) out = fail(404, 'unknown')
       else if (req.method !== 'GET' && req.method !== 'HEAD') out = fail(405, 'method')
       else if (route === '/') out = ok(about(index))
-      else if (kind === 'folders') out = folder(index, ids[0]!)
-      else if (kind === 'profiles') out = profile(index, ids[0]!)
-      else if (kind === 'seen') out = seen(index, url.searchParams)
+      else if (kind === 'folders') out = end ? folderFeedback(index, ids[0]!, q) : folder(index, ids[0]!)
+      else if (kind === 'profiles') out = end === 'reviews' ? profileReviews(index, ids[0]!, q) : end ? profileConnections(index, ids[0]!, q) : profile(index, ids[0]!)
+      else if (kind === 'seen') out = seen(index, q)
+      else if (kind === 'links') out = links(index, q)
       else if (kind === 'markets') out = ok(markets(index))
+      else if (end) out = listingReviews(index, ids[0]!, ids[1]!, q)
       else if (ids.length) out = listing(index, ids[0]!, ids[1]!)
-      else out = listings(index, url.searchParams)
+      else out = listings(index, q)
     }
   } catch (err) {
     index.log(`500 ${req.method} ${route}: ${(err as Error).stack ?? String(err)}`)
@@ -135,11 +152,7 @@ function folder(index: Index, id: string): Answer {
 }
 
 function profile(index: Index, id: string): Answer {
-  try {
-    profileIdNumber(id)
-  } catch {
-    return fail(400, 'bad_request')
-  }
+  if (!profileIdOk(id)) return fail(400, 'bad_request')
   const folders = index.store.all(
     `SELECT folders.folder, folders.counts, folders.why FROM folders
      WHERE folders.folder IN (SELECT folder FROM proofs WHERE profile_id = ? AND why IS NULL) ORDER BY folders.folder`,
@@ -150,15 +163,132 @@ function profile(index: Index, id: string): Answer {
   return ok({ profileId: id, counts: list.some((f) => f.counts), folders: list })
 }
 
-function seen(index: Index, query: URLSearchParams): Answer {
+/** A whole number of `after`, 0 when none, or null for one written any other way. */
+function counter(query: URLSearchParams): number | null {
   const text = query.get('after') ?? '0'
-  if (!/^(0|[1-9][0-9]{0,15})$/.test(text) || !Number.isSafeInteger(Number(text))) return fail(400, 'bad_request')
-  const after = Number(text)
+  return /^(0|[1-9][0-9]{0,15})$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : null
+}
+
+function seen(index: Index, query: URLSearchParams): Answer {
+  const after = counter(query)
+  if (after === null) return fail(400, 'bad_request')
   const rows = index.store.all('SELECT n, key, profile_id, first FROM seen WHERE n > ? ORDER BY n LIMIT ?', after, index.choices.seenPage)
   return ok({
     seen: rows.map((r) => ({ key: r.key, profileId: r.profile_id, first: Number(r.first) })),
     cursor: rows.length ? Number(rows.at(-1)!.n) : after,
   })
+}
+
+/** Each link kept, in the order made: which profile id, with its label, a folder has counted with here, and when it stopped, if it did. */
+function links(index: Index, query: URLSearchParams): Answer {
+  const after = counter(query)
+  if (after === null) return fail(400, 'bad_request')
+  const rows = index.store.all('SELECT n, folder, profile_id, label, ended FROM links WHERE n > ? ORDER BY n LIMIT ?', after, index.choices.seenPage)
+  return ok({
+    links: rows.map((r) => ({ folder: r.folder, profileId: r.profile_id, label: r.label, ended: num(r.ended) })),
+    cursor: rows.length ? Number(rows.at(-1)!.n) : after,
+  })
+}
+
+/** A newest-first cursor, `<time>.<entry id>`: undefined when none is given, null when it is written any other way. */
+function newestCursor(query: URLSearchParams): [number, string] | undefined | null {
+  const text = query.get('after')
+  if (text === null) return undefined
+  const m = /^(0|[1-9][0-9]{0,15})\.([0-9a-f]{64})$/.exec(text)
+  return m && Number.isSafeInteger(Number(m[1])) ? [Number(m[1]), m[2]!] : null
+}
+
+/**
+ * A page of rows newest first, `where` their index's own question and `[time, entry]` the cursor:
+ * each row shown as `said` shows it, its body without its handshake, and the cursor of its last, null
+ * at the end.
+ */
+function newestPage(index: Index, where: string, params: string[], after: [number, string] | undefined) {
+  const page = index.choices.feedbackPage
+  const sql = `SELECT * FROM feedback WHERE ${where}${after ? ' AND (time, entry) < (?, ?)' : ''} ORDER BY time DESC, entry DESC LIMIT ?`
+  const rows = index.store.all(sql, ...params, ...(after ?? []), page + 1)
+  const shown = rows.slice(0, page)
+  return { rows: shown.map((r) => said(index.store, r, false)), cursor: rows.length > page ? `${shown.at(-1)!.time}.${shown.at(-1)!.entry}` : null }
+}
+
+/**
+ * A review, a report or a connection as every route shows it: its row and its entry's body as held
+ * (null when locked), whole, or without its handshake, some 23,000 characters, which `giver` stands
+ * for. A connection that counts on its side counts when the profile id it is about holds a connection
+ * back that counts on its side: one lookup, by index.
+ */
+function said(store: Store, r: Row, whole: boolean) {
+  const held = store.get('SELECT bytes FROM entries WHERE folder = ? AND path = ? AND id = ? LIMIT 1', r.folder, r.path, r.entry)
+  const fields = held ? readEntry(held.bytes as Uint8Array).fields : null
+  let [counts, why] = [r.counts === 1, (r.why as string | null) ?? null]
+  if (r.kind === 'connection' && counts) {
+    counts = store.get("SELECT 1 FROM feedback WHERE kind = 'connection' AND newest = 1 AND counts = 1 AND writer = ? AND about = ?", r.about, r.writer) !== undefined
+    why = counts ? null : 'back'
+  }
+  const listing = r.listing === null ? null : String(r.listing).split('/')
+  return {
+    folder: r.folder,
+    path: r.path,
+    kind: r.kind,
+    entry: r.entry,
+    time: Number(r.time),
+    writer: r.writer ?? null,
+    subject: r.subject === null ? null : (JSON.parse(String(r.subject)) as unknown),
+    about: r.about ?? null,
+    listing: listing ? { folder: listing[0], id: listing[1] } : null,
+    giver: r.giver ?? null,
+    counts,
+    why,
+    says: r.says ?? null,
+    body: fields && fields.locked === undefined && fields.body ? (whole ? fields.body : withoutHandshake(fields.body)) : null,
+  }
+}
+
+const withoutHandshake = ({ handshake: _, ...rest }: Body): Body => rest
+
+/** Every review, report and connection a folder holds, by path, after the path given. */
+function folderFeedback(index: Index, id: string, query: URLSearchParams): Answer {
+  const after = query.get('after') ?? ''
+  if (!idBytesOf(id) || after.length > 200) return fail(400, 'bad_request')
+  const page = index.choices.feedbackPage
+  const rows = index.store.all('SELECT * FROM feedback WHERE folder = ? AND path > ? ORDER BY path LIMIT ?', id, after, page + 1)
+  const shown = rows.slice(0, page)
+  return ok({ folder: id, feedback: shown.map((r) => said(index.store, r, true)), cursor: rows.length > page ? String(shown.at(-1)!.path) : null })
+}
+
+/** A profile id, as its route takes it: a number below BN254's r in base58. */
+function profileIdOk(id: string): boolean {
+  try {
+    profileIdNumber(id)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** How many reports count about a profile id, and each writer's newest review about it, newest first. */
+function profileReviews(index: Index, id: string, query: URLSearchParams): Answer {
+  const after = newestCursor(query)
+  if (!profileIdOk(id) || after === null) return fail(400, 'bad_request')
+  const page = newestPage(index, "kind = 'review' AND about = ? AND newest = 1", [id], after)
+  const reports = index.store.get('SELECT reports FROM reported WHERE profile_id = ?', id)
+  return ok({ profileId: id, reports: reports ? Number(reports.reports) : 0, reviews: page.rows, cursor: page.cursor })
+}
+
+/** A profile id's newest connection about each profile id, newest first. */
+function profileConnections(index: Index, id: string, query: URLSearchParams): Answer {
+  const after = newestCursor(query)
+  if (!profileIdOk(id) || after === null) return fail(400, 'bad_request')
+  const page = newestPage(index, "kind = 'connection' AND writer = ? AND newest = 1", [id], after)
+  return ok({ profileId: id, connections: page.rows, cursor: page.cursor })
+}
+
+/** The reviews that name a listing among each writer's newest about each profile id, newest first, whether the listing is held or not. */
+function listingReviews(index: Index, folder: string, id: string, query: URLSearchParams): Answer {
+  const after = newestCursor(query)
+  if (!idBytesOf(folder) || !isListing(LISTINGS + id) || after === null) return fail(400, 'bad_request')
+  const page = newestPage(index, 'listing = ? AND newest = 1', [`${folder}/${id}`], after)
+  return ok({ folder, id, reviews: page.rows, cursor: page.cursor })
 }
 
 /** The markets at the pinned shapes, as their directory gives them, with how many listings are listed on each side. */

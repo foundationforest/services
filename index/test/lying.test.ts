@@ -6,7 +6,7 @@ import { after, test } from 'node:test'
 import { type Body, type Entry, entry, listKey, lockedEntry, profileEntry, readEntry } from '@foundationforest/hosts'
 import { folderKey } from '@foundationforest/keys'
 import { PROOFS } from '../src/paths.ts'
-import { PINNED, type Person, another, concat, face, fakeHost, fieldOf, get, ownProof, pagesOf, person, profileOf, proofBody, roleAsking, rows, startIndex, stopCurve } from './world.ts'
+import { PINNED, type Person, another, concat, face, fakeHost, fieldOf, get, handshake, ownProof, pagesOf, person, profileOf, proofBody, roleAsking, rows, startIndex, stopCurve } from './world.ts'
 
 after(stopCurve)
 
@@ -423,4 +423,43 @@ test('what a host writes is not kept as its failure: a cursor that is not a numb
   answer = { cursor: 0, bytes: new TextEncoder().encode(JSON.stringify({ error: 'shape', message: 'ask 10.0.0.1 instead' })), status: 400 }
   await index.pass()
   assert.equal((await get(url, '/')).body.hosts[0].failed, `${host.url} answered shape`)
+})
+
+test('a lying host makes no review, report or connection count: not a forged one, nor one from a host the folder does not name, nor one deleted at a host it names', async (t) => {
+  const M = roleAsking([])
+  const [seller, buyer, friend, pal] = await Promise.all([person(160, M.label), person(161, M.other), person(162), person(163)])
+  let [named, liar]: Entry[][] = [[], []]
+  const honest = await fakeHost((after) => pagesOf(named)(after))
+  const lying = await fakeHost((after) => pagesOf(liar)(after))
+  const { index, url } = await startIndex([honest.url, lying.url], { now })
+  t.after(async () => {
+    await index.close()
+    honest.server.close()
+    lying.server.close()
+  })
+  const shake = handshake(seller, { folder: buyer.folder }, T + 1)
+  const about = (p: Person, more: Body = {}): Body => ({ subject: { profileId: p.profileId }, ...more })
+  const review = entry(buyer.writer, 'review/good', about(seller, { score: '9', handshake: shake }), T + 2)
+  const connection = entry(friend.writer, 'connection/1', about(pal), T + 2)
+  for (const p of [seller, buyer, friend, pal]) named.push(profileOf(p, [honest.url], T), await ownProof(p, T))
+  named.push(review, connection, entry(pal.writer, 'connection/1', about(friend), T + 2))
+  liar = [
+    badSignature(entry(buyer.writer, 'review/forged', about(seller, { score: '1', handshake: shake }), T + 3)),
+    badSignature(entry(buyer.writer, 'report/forged', about(seller, { handshake: shake }), T + 3)),
+    entry(buyer.writer, 'report/elsewhere', about(seller, { handshake: shake }), T + 4),
+    entry(friend.writer, 'connection/elsewhere', about(seller), T + 4),
+  ]
+  await index.pass()
+  const said = async (p: Person) => (await get(url, `/v1/folders/${p.folder}/feedback`)).body.feedback.map((s: { path: string; counts: boolean }) => [s.path, s.counts])
+  const reviews = async () => (await get(url, `/v1/profiles/${seller.profileId}/reviews`)).body
+  assert.deepEqual([await said(buyer), await said(friend)], [[['review/good', true]], [['connection/1', true]]])
+  assert.deepEqual([(await reviews()).reports, (await reviews()).reviews.map((r: { path: string }) => r.path)], [0, ['review/good']])
+  assert.deepEqual(rows(index, 'entries').filter((r) => r.host === lying.url), [])
+
+  // Deleted at the host it names, while the liar serves the old copies as new: they go within the pass.
+  named = [...named, entry(buyer.writer, 'review/good', null, T + 5), entry(friend.writer, 'connection/1', null, T + 5)]
+  liar = [...liar, review, connection]
+  await index.pass()
+  assert.deepEqual([await said(buyer), await said(friend), (await reviews()).reviews], [[], [], []])
+  assert.deepEqual((await get(url, `/v1/folders/${pal.folder}/feedback`)).body.feedback.map((s: { counts: boolean; why: string }) => [s.counts, s.why]), [[false, 'back']])
 })
