@@ -92,8 +92,11 @@ const derived = (secret: Uint8Array, text: string) => new Uint8Array(hkdfSync('s
 const keyFrom = (secret: Uint8Array, text: string) => verifierKey(derived(secret, text)).key
 
 const dirs: string[] = []
-after(() => {
+after(async () => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
+  // snarkjs keeps its curve, and the worker threads it runs on, for the next proof; ended here, the
+  // test ends by itself.
+  await (globalThis as { curve_bn128?: { terminate(): Promise<void> } | null }).curve_bn128?.terminate()
 })
 
 function tempDir(): string {
