@@ -118,7 +118,7 @@ test('every folder it holds can be read here: one read and not counted yet says 
   await index.read()
   assert.deepEqual(await get(url, `/v1/folders/${a.folder}`), {
     status: 200,
-    body: { folder: a.folder, counts: false, why: 'uncounted', profileId: null, profile: null, proofs: [], ignored: [], listings: { listed: 0, notListed: [] } },
+    body: { folder: a.folder, counts: false, why: 'uncounted', profileId: null, profile: null, proofs: [], ignored: [], listings: { listed: 0, notListed: [] }, removed: [] },
   })
   await index.count()
   assert.equal((await get(url, `/v1/folders/${a.folder}`)).body.why, 'unverified')

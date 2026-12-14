@@ -9,7 +9,8 @@
 //
 // Every list is a page: a folder's reviews, reports and connections by path, `feedbackPage` a page;
 // what was said about a profile id, by one, or of a listing, newest first, the cursor
-// `<time>.<entry id>`; first seen and links in the order made, `seenPage` a page. Each row shown costs
+// `<time>.<entry id>`; first seen, links and removed.json's lines in the order made, `seenPage` a
+// page. Each row shown costs
 // a few lookups by index, so no request holds the index.
 
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http'
@@ -30,6 +31,7 @@ export const ROUTES = [
   'GET /v1/profiles/<profile id>/connections?after=<cursor>',
   'GET /v1/seen?after=<n>',
   'GET /v1/links?after=<n>',
+  'GET /v1/removed?after=<n>',
   'GET /v1/markets',
   'GET /v1/listings?<filters>',
   'GET /v1/listings/<folder id>/<listing id>',
@@ -52,7 +54,7 @@ const ok = (body: unknown): Answer => ({ status: 200, body })
 const fail = (status: number, error: string, why?: string): Answer => ({ status, body: why === undefined ? { error } : { error, why } })
 
 /** Each route by its first segment after /v1/, with how many segments follow it, and the last segment's words where a route ends in one. */
-const SEGMENTS: Record<string, number[]> = { folders: [1, 2], profiles: [1, 2], seen: [0], links: [0], markets: [0], listings: [0, 2, 3] }
+const SEGMENTS: Record<string, number[]> = { folders: [1, 2], profiles: [1, 2], seen: [0], links: [0], removed: [0], markets: [0], listings: [0, 2, 3] }
 const ENDS: Record<string, string[]> = { folders: ['feedback'], profiles: ['reviews', 'connections'], listings: ['reviews'] }
 
 export function serve(index: Index): Server {
@@ -81,6 +83,7 @@ function answer(index: Index, req: IncomingMessage, res: ServerResponse): void {
       else if (kind === 'profiles') out = end === 'reviews' ? profileReviews(index, ids[0]!, q) : end ? profileConnections(index, ids[0]!, q) : profile(index, ids[0]!)
       else if (kind === 'seen') out = seen(index, q)
       else if (kind === 'links') out = links(index, q)
+      else if (kind === 'removed') out = removed(index, q)
       else if (kind === 'markets') out = ok(markets(index))
       else if (end) out = listingReviews(index, ids[0]!, ids[1]!, q)
       else if (ids.length) out = listing(index, ids[0]!, ids[1]!)
@@ -109,6 +112,7 @@ function about(index: Index) {
     paths: KEPT,
     remembers: REMEMBERS,
     readSeconds: index.readSeconds,
+    removed: index.removals.length,
     folders: count(index, 'SELECT count(*) AS n FROM folders'),
     counted: count(index, 'SELECT count(*) AS n FROM folders WHERE counts = 1'),
     profileIds: count(index, 'SELECT count(DISTINCT profile_id) AS n FROM folders WHERE counts = 1'),
@@ -118,12 +122,19 @@ function about(index: Index) {
 
 const num = (v: Row[string] | undefined): number | null => (v === null || v === undefined ? null : Number(v))
 
+/** removed.json's lines that name a folder, each `{ entry, date, reason }`, `entry` null for the whole folder. */
+const removedLines = (index: Index, id: string) =>
+  index.removals.filter((r) => r.folder === id).map((r) => ({ entry: r.entry ?? null, date: r.date, reason: r.reason }))
+
 function folder(index: Index, id: string): Answer {
   if (!idBytesOf(id)) return fail(400, 'bad_request')
+  const removed = removedLines(index, id)
+  const none = { profileId: null, profile: null, proofs: [], ignored: [], listings: { listed: 0, notListed: [] }, removed }
+  // Named alone in removed.json: it says so, though nothing of it is held.
+  if (index.removed.folders.has(id)) return ok({ folder: id, counts: false, why: 'removed', ...none })
   const f = index.store.get('SELECT * FROM folders WHERE folder = ?', id)
   // Held but not counted yet: it says so, as every folder it holds can be read here.
-  if (!f && index.store.get('SELECT 1 FROM entries WHERE folder = ? LIMIT 1', id))
-    return ok({ folder: id, counts: false, why: 'uncounted', profileId: null, profile: null, proofs: [], ignored: [], listings: { listed: 0, notListed: [] } })
+  if (!f && index.store.get('SELECT 1 FROM entries WHERE folder = ? LIMIT 1', id)) return ok({ folder: id, counts: false, why: 'uncounted', ...none })
   if (!f) return fail(404, 'unknown')
   const proofs = index.store.all('SELECT * FROM proofs WHERE folder = ? ORDER BY path', id)
   return ok({
@@ -148,6 +159,7 @@ function folder(index: Index, id: string): Answer {
         .all('SELECT id, entry, why, says FROM listings WHERE folder = ? AND listed = 0 ORDER BY id LIMIT ?', id, index.choices.folderListings)
         .map((l) => ({ id: l.id, entry: l.entry, why: l.why, says: l.says ?? null })),
     },
+    removed,
   })
 }
 
@@ -187,6 +199,17 @@ function links(index: Index, query: URLSearchParams): Answer {
   return ok({
     links: rows.map((r) => ({ folder: r.folder, profileId: r.profile_id, label: r.label, ended: num(r.ended) })),
     cursor: rows.length ? Number(rows.at(-1)!.n) : after,
+  })
+}
+
+/** removed.json's lines, in its order, each with its place in it from 1 (`n`). */
+function removed(index: Index, query: URLSearchParams): Answer {
+  const after = counter(query)
+  if (after === null) return fail(400, 'bad_request')
+  const page = index.removals.slice(after, after + index.choices.seenPage)
+  return ok({
+    removed: page.map((r, i) => ({ n: after + i + 1, date: r.date, reason: r.reason, folder: r.folder ?? null, entry: r.entry ?? null })),
+    cursor: after + page.length,
   })
 }
 
