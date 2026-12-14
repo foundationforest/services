@@ -298,8 +298,8 @@ test('GET /: the name; for each key, face, ID and strong, its verifier key and t
     // The ID check's consent screen stays where today's app reads it; each check has its own.
     assert.notEqual(FACE_CONSENT, CONSENT)
     // The three texts, word for word as the legal chat wrote them with Carlos (Dec 13).
-    assert.equal(FACE_CONSENT, "Forest checks your face to count each person once. The check is free, once, with up to three selfies. Didit, our provider, takes your selfie and a short video, checks that you are a live person, compares your face with the faces it keeps, and estimates your age: a face that looks under 16 is refused, and you can use your ID instead. An hour after you pass, Didit deletes the photos and the video. It keeps a template of your face (numbers, no photo) until five years after it first kept it, or until you delete it in the app, which takes 28 days. A check that does not pass is deleted within a day. Our verifier makes 128 numbers from your selfie and signs them into a signature that only you keep. It keeps your number and that signature, with a one-way hash of what the check saw, so it can hand the signature back if you lose it, and it keeps no face. Forest is run by the Open Forest Foundation, and its privacy notice has the full detail.")
-    assert.equal(CONSENT, "The price is held on your card through Stripe and taken only if the check gives you a new signature. One payment covers up to three tries in the 22 hours after you pay, and a hold that is not taken is released within 24 hours of paying. Didit, our provider, photographs your government ID, reads it, and matches your face to its photo with a selfie and a short video. On the strong way, your government's register, or the identity app you sign in with, also confirms your name and birth date. Anyone whose ID says under 18 is refused, with nothing charged. An hour after you pass, Didit deletes the photos, the video and what it read. It keeps a template of your face (numbers, no photo) until five years after it first kept it, or until you delete it in the app, which takes 28 days, and your name, birth date and ID's country for about a day. A check that does not pass is deleted within a day. To count each person and each ID once, our verifier keeps scrambled copies of your first name, first last name and birth date, and of your ID's numbers, until five years after Didit first kept your face. They cannot be read back. Until then no other seed can get an ID signature for you, even if you delete your face, so keep your 24 words safe. You get a signature that only you keep, with what was read from your ID beside it, and a face signature if you have none. Forest is run by the Open Forest Foundation, and its privacy notice has the full detail.")
+    assert.equal(FACE_CONSENT, "Forest checks your face to count each person once. The check is free, once, with up to three selfies. Didit, our provider, takes your selfie and a short video, checks that you are a live person, compares your face with the faces it keeps, and estimates your age: a face that looks clearly under 18 is refused, and you can use your ID instead. An hour after you pass, Didit deletes the photos and the video. It keeps a template of your face (numbers, no photo) until five years after it first kept it, or until you delete it in the app, which takes 28 days. A check that does not pass is deleted within a day. Our verifier makes 128 numbers from your selfie and signs them. The 128 numbers stay only with you, beside your signature. Our verifier keeps your number, the signature and a one-way hash of what the check saw, with no end date, so it can hand back a signature you lose. It keeps no face. Forest is run by the Open Forest Foundation, and its privacy notice has the full detail.")
+    assert.equal(CONSENT, "The price is held on your card through Stripe and taken only if the check gives you a new signature. One payment covers up to three tries in the 22 hours after you pay, and a hold that is not taken is released within 24 hours of paying. Didit, our provider, photographs your government ID, reads it, and matches your face to its photo with a selfie and a short video. On the strong way, your government's register, or the identity app you sign in with, also confirms your name and birth date. Anyone whose ID says under 18 is refused, with nothing charged. An hour after you pass, Didit deletes the photos, the video and what it read. It keeps a template of your face (numbers, no photo) until five years after it first kept it, or until you delete it in the app, which takes 28 days, and your name, birth date and ID's country for about a day. A check that does not pass is deleted within a day. To count each person and each ID once, our verifier keeps scrambled copies of your first name, first last name and birth date, and of your ID's numbers, until five years after Didit first kept your face. They cannot be read back. Until then no other seed can get an ID signature for you, even if you delete your face, so keep your 24 words safe. You get an ID signature, and a face signature if you have none. What was read from your ID stays only with you, beside your signature. Our verifier keeps your number, each signature and a one-way hash of what the check saw, with no end date, so it can hand back a signature you lose. Forest is run by the Open Forest Foundation, and its privacy notice has the full detail.")
     assert.equal(DELETION, "Deleting your face waits 28 days, and you can undo it until then. Then Didit erases the template of your face and anything else it still holds of your checks. Your signatures keep working. The scrambled copies from an ID check stay until five years after Didit first kept your face, so until then a new seed still cannot get an ID signature for you, the same as if you had kept your face.")
     for (const text of [CONSENT, FACE_CONSENT, DELETION]) {
       // In the new standard's words: a signature, never a stamp; and it claims nothing of a changed name.
@@ -3507,6 +3507,8 @@ test('the face check refuses a face Didit estimates under 16, using a try, and k
     assert.ok(h.logs.every((line) => !line.includes('15.6')), 'the estimate in no log')
     assert.equal((await faceCheck(h, passed('kit', { age: 16 }), await aNumber())).status, 200, '16 passes')
     assert.equal((await faceCheck(h, passed('lou', { age: null }), await aNumber())).status, 200, 'no estimate: not refused')
+    assert.equal(h.logs.at(-1), "verifier: a face check's report carried no age estimate", 'and counted in the log, with nothing of the person or the session')
+    assert.equal(h.logs.filter((line) => line.includes('age estimate')).length, 1, 'only for the one with none')
   } finally {
     await h.verifier.close()
   }
@@ -3535,6 +3537,28 @@ test('the ID check refuses a birth date under 18 on either way, ends the payment
     const m = await aNumber()
     const adult = await h.idSession(passedId('ned', doc('Ned', { date_of_birth: yearsAgo(18) })), m)
     assert.equal((await idSignature(h, adult, m)).status, 200, '18 today')
+
+    // A minor whose number holds a face, on that same face: the face deleted now, at the next sweep,
+    // with no undo, and its face signature no longer handed back; another person's selfie is a
+    // different face, its face untouched.
+    const k = await aNumber()
+    assert.equal((await faceCheck(h, passed('pip'), k)).status, 200)
+    assert.ok((await signatureBack(h, k)).body.face, 'a face signature, kept')
+    h.later(SIGNED_FOR_MS)
+    await h.verifier.sweep()
+    const other = await h.idSession(passedId('quin', doc('Quin', { date_of_birth: yearsAgo(16) })), k)
+    assert.deepEqual(await idSignature(h, other, k), { status: 403, body: { error: 'different_face' } }, 'another person’s selfie')
+    assert.equal((await signatureBack(h, k)).body.deletion, null, 'no deletion for a face not its own')
+    const pays = await h.paid(k)
+    const own = await h.idSession(passedId('pip', doc('Pip', { date_of_birth: yearsAgo(16) })), k, pays)
+    assert.deepEqual(await idSignature(h, own, k), { status: 403, body: { error: 'under_18' } })
+    assert.equal(h.payments.state(pays), 'cancelled', 'nothing charged')
+    const back = (await signatureBack(h, k)).body
+    assert.equal(back.face, null, 'its face signature no longer handed back')
+    assert.equal(back.deletion.state, 'requested', 'its deletion due')
+    assert.deepEqual((await h.post('/delete/undo', { number: k.toString() })).body, { error: 'nothing_to_undo' }, 'and no undo')
+    await h.verifier.sweep()
+    assert.equal((await signatureBack(h, k)).body.deletion.state, 'done', 'run at the next sweep')
   } finally {
     await h.verifier.close()
   }

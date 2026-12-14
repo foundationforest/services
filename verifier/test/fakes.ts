@@ -41,7 +41,8 @@ export const passed = (person: string, over: Partial<Decision> = {}): Decision =
   matches: [],
   risks: [],
   faceImage: selfie(person),
-  age: null,
+  // Every liveness report Didit writes carries an age estimate; a test without one says so.
+  age: 30,
   document: null,
   mrz: null,
   ...over,

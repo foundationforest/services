@@ -1032,6 +1032,8 @@ export function handler(deps: VerifierDeps): Handler {
       // A face Didit estimates under FACE_AGE: refused, using a try, so it is not tried again until the
       // estimate moves. Its estimate goes no further than this line.
       if (!again && !store.holds(sessionId) && decision.age !== null && decision.age < FACE_AGE) throw refuse(sessionId, decision, 'face_young')
+      // Counted, so a Didit that stops sending the estimate shows: nothing of the person or the session.
+      if (!again && decision.age === null) log("verifier: a face check's report carried no age estimate")
       const { photo, embedded } = await selfie('face', sessionId, decision)
       // A face session opened before N's face was kept, as by an ID check meanwhile. Read again here:
       // a request beside this one, as from a second tab, may have signed this session meanwhile, and so
@@ -1201,19 +1203,32 @@ export function handler(deps: VerifierDeps): Handler {
     // Signed again within its hour, the session's scrambled copies are kept already.
     const person = again ? null : personOf(decision, now())
     if (!again && !person) throw refuse(sessionId, decision, 'id_unclear')
-    // Under 18 by the birth date read: refused before anything of the person is made or kept, and the
-    // payment ended, its hold cancelled (idSignature).
-    if (!again && under(ADULT_AGE, person!.birth, now())) throw refuse(sessionId, decision, 'under_18')
+    // Under 18 by the birth date read: nothing of the person is made, and the face comes first.
+    const minor = !again && under(ADULT_AGE, person!.birth, now())
     // Slow on purpose, and on its own thread, outside the queue below.
-    const copy = person ? await copyOf(deps.hashKeys.copies, person) : undefined
-    const national = again ? null : nationalOf(decision)
+    const copy = person && !minor ? await copyOf(deps.hashKeys.copies, person) : undefined
+    const national = again || minor ? null : nationalOf(decision)
     const mark = national ? await markOf(deps.hashKeys.copies, decision.vendorData, national) : undefined
-    const twoPeople = again ? new Set<string>() : await namesakes(copy, decision)
-    const numbers = again ? [] : await numbersOf(deps.hashKeys.copies, decision)
-    if (!again && numbers.length === 0) throw refuse(sessionId, decision, 'id_unclear')
+    const twoPeople = again || minor ? new Set<string>() : await namesakes(copy, decision)
+    const numbers = again || minor ? [] : await numbersOf(deps.hashKeys.copies, decision)
+    if (!again && !minor && numbers.length === 0) throw refuse(sessionId, decision, 'id_unclear')
     const { photo, embedded } = await selfie(kind, sessionId, decision)
     again ||= store.holds(sessionId)
+    // The face the number holds, if any, read before the comparison: only a selfie that is that face
+    // gets past it.
+    const held = !again && minor ? store.heldFace(decision.vendorData, now()) : undefined
     if (!again) await sameFace(sessionId, decision, number, photo)
+    if (minor && !again) {
+      // A minor's own face: deleted at the next sweep, as a deletion due now (none waits 28 days, and
+      // none can be undone), and the file's copy of its face signature gone, so it is never handed
+      // back. Nothing says the number is a minor's: its tries and its gifts stay as they are.
+      if (held) {
+        store.deleteFaceNow(decision.vendorData, now())
+        store.forgetFaceSignature(number)
+      }
+      // Refused, and the payment ended, its hold cancelled (idSignature).
+      throw refuse(sessionId, decision, 'under_18')
+    }
     const salts = saltsOf(deps.hashKeys.salt, sessionId)
     const list = idList(embedder.model, embedded, document, confirmedBy, salts)
     // An ID check is a face check and a document, and the strong way is the photo way and the

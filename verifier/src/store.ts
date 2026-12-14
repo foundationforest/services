@@ -199,6 +199,8 @@ export class Store {
   readonly #facesEnded: StatementSync
   readonly #askDeletion: StatementSync
   readonly #deletion: StatementSync
+  readonly #deleteNow: StatementSync
+  readonly #forgetFace: StatementSync
   readonly #undo: StatementSync
   readonly #deletionsDue: StatementSync
   readonly #ran: StatementSync
@@ -308,6 +310,8 @@ export class Store {
     // Asked while one waits, the first stays; asked after one ran, it waits again.
     this.#askDeletion = this.#db.prepare('INSERT INTO deletions (owner, runs_at, done_at) VALUES (?, ?, NULL) ON CONFLICT (owner) DO UPDATE SET runs_at = excluded.runs_at, done_at = NULL WHERE done_at IS NOT NULL')
     this.#deletion = this.#db.prepare('SELECT runs_at, done_at FROM deletions WHERE owner = ?')
+    this.#deleteNow = this.#db.prepare('INSERT INTO deletions (owner, runs_at, done_at) VALUES (?, ?, NULL) ON CONFLICT (owner) DO UPDATE SET runs_at = excluded.runs_at, done_at = NULL')
+    this.#forgetFace = this.#db.prepare("DELETE FROM signatures WHERE number = ? AND key = 'face'")
     // Only before its day: from then the sweep may be running it, and a purge can't be taken back.
     this.#undo = this.#db.prepare('DELETE FROM deletions WHERE owner = ? AND done_at IS NULL AND runs_at > ?')
     this.#deletionsDue = this.#db.prepare('SELECT owner FROM deletions WHERE done_at IS NULL AND runs_at <= ? ORDER BY runs_at')
@@ -520,6 +524,19 @@ export class Store {
   askDeletion(vendorData: string, runsAt: number): number {
     this.#askDeletion.run(owner(vendorData), runsAt)
     return this.#deletion.get(owner(vendorData))!.runs_at as number
+  }
+
+  /**
+   * The number's face deleted at once, for a minor's own face (server.ts): a deletion due at `at`,
+   * also in place of one that waits, so the next sweep runs it and no undo can stop it.
+   */
+  deleteFaceNow(vendorData: string, at: number): void {
+    this.#deleteNow.run(owner(vendorData), at)
+  }
+
+  /** The file's copy of the number's face signature forgotten, so `POST /signature` never hands it back. Its ID and strong signatures stay. */
+  forgetFaceSignature(number: bigint): void {
+    this.#forgetFace.run(toBytes32(number))
   }
 
   /**
