@@ -34,6 +34,15 @@
 //   pushes                 each folder's push subscriptions, one a key that registered one: the
 //                          push service's endpoint alone
 //
+// and what whoever runs it removed by hand (scripts/remove.ts, README.md, Removals), kept for good:
+//
+//   removed                each entry removed, by its id; each file, by its hash; each conversation
+//                          deleted, by its address: none is taken again
+//   stopped                each folder stopped writing here: it can still leave, and take down
+//
+// These two are made at any open that lacks them, beside layout 5, so a file of that layout opens
+// as it is: nothing else in it changes.
+//
 // It keeps only what counts. Taking an entry drops, in the same transaction, what the standard says
 // no longer counts (hosts/README.md, The profile entry, Taking an entry in, and Which entry counts):
 // the entry it replaces; on a profile entry that no longer names this host, or a delete at
@@ -132,6 +141,15 @@ const LAYOUT = `
   PRAGMA user_version = ${VERSION};
 `
 
+/** What whoever runs the host removed by hand: made at any open that lacks it, beside layout 5. */
+const REMOVALS = `
+  CREATE TABLE IF NOT EXISTS removed (kind TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (kind, value)) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS stopped (folder TEXT PRIMARY KEY) WITHOUT ROWID;
+`
+
+/** What can be removed by hand: an entry, by its id; a file, by its hash; a conversation, by its address. */
+export type Removed = 'entry' | 'file' | 'conversation'
+
 /** How large a page may grow: at most `count` entries, items or knocks and `bytes` bytes, though always one while there is one. */
 export type PageLimits = { count: number; bytes: number }
 /** A page of entries: each as it came, and the cursor, the last number on it, or the one asked with. */
@@ -162,7 +180,8 @@ export class Store {
     this.profilesKept = profilesKept
     this.db = new DatabaseSync(file)
     // Per connection: these last only as long as it does.
-    this.db.exec('PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON;')
+    // A removal run by hand writes from a second process: each waits for the other's write.
+    this.db.exec('PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;')
     const id = (this.db.prepare('PRAGMA application_id').get() as Got).application_id
     const version = (this.db.prepare('PRAGMA user_version').get() as Got).user_version
     if (id === 0 && version === 0 && !this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table'").get()) this.db.exec(`BEGIN; ${LAYOUT} COMMIT;`)
@@ -175,6 +194,7 @@ export class Store {
       this.db.close()
       throw new Error(`${file} is not this host's database: another layout, refused and left as it is`)
     }
+    this.db.exec(REMOVALS)
   }
 
   private q(sql: string): StatementSync {
@@ -490,6 +510,67 @@ export class Store {
       this.q('INSERT OR IGNORE INTO doomed (sha256) SELECT sha256 FROM pending WHERE sha256 NOT IN (SELECT sha256 FROM files)').run()
       this.q('DELETE FROM pending').run()
     })
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Removals, by whoever runs the host (scripts/remove.ts): each in one transaction, kept for good.
+
+  /** Whether this entry id, file hash or conversation address was removed here: it is not taken again. */
+  isRemoved(kind: Removed, value: string): boolean {
+    return this.q('SELECT 1 FROM removed WHERE kind = ? AND value = ?').get(kind, value) !== undefined
+  }
+
+  /**
+   * An entry removed, by its id, and kept from coming back. A profile entry removed takes its folder
+   * with it, as a delete at `profile` would: every entry and knock of it. What it named goes with it,
+   * its bytes for the sweep. Whether one was held.
+   */
+  removeEntry(id: string): boolean {
+    return this.tx(() => {
+      this.q('INSERT OR IGNORE INTO removed (kind, value) VALUES (?, ?)').run('entry', id)
+      const found = this.q('SELECT folder, path FROM entries WHERE id = ?').get(id) as Got | undefined
+      if (!found) return false
+      if (found.path === PROFILE_PATH) {
+        this.q('DELETE FROM entries WHERE folder = ?').run(found.folder as string)
+        this.q('DELETE FROM knocks WHERE folder = ?').run(found.folder as string)
+        this.q('DELETE FROM pushes WHERE folder = ?').run(found.folder as string)
+      } else this.q('DELETE FROM entries WHERE id = ?').run(id)
+      this.settleNames()
+      return true
+    })
+  }
+
+  /** A file removed, by its hash: no longer served, its bytes for the sweep, and never taken again, whatever names it. Whether it was held. */
+  removeFile(sha256: string): boolean {
+    return this.tx(() => {
+      this.q('INSERT OR IGNORE INTO removed (kind, value) VALUES (?, ?)').run('file', sha256)
+      const held = this.file(sha256) !== undefined
+      this.q('DELETE FROM names WHERE sha256 = ?').run(sha256)
+      this.settleNames()
+      return held
+    })
+  }
+
+  /** A conversation deleted, by its address: its items and what only they named, and no item taken there again. How many items went. */
+  deleteConversation(address: string): number {
+    return this.tx(() => {
+      this.q('INSERT OR IGNORE INTO removed (kind, value) VALUES (?, ?)').run('conversation', address)
+      this.q('DELETE FROM names WHERE item IN (SELECT id FROM items WHERE address = ?)').run(address)
+      const gone = Number(this.q('DELETE FROM items WHERE address = ?').run(address).changes)
+      this.settleNames()
+      return gone
+    })
+  }
+
+  /** Whether a folder was stopped writing here. */
+  isStopped(folder: string): boolean {
+    return this.q('SELECT 1 FROM stopped WHERE folder = ?').get(folder) !== undefined
+  }
+
+  /** A folder stopped writing here, or let write again. */
+  stop(folder: string, stopped = true): void {
+    if (stopped) this.q('INSERT OR IGNORE INTO stopped (folder) VALUES (?)').run(folder)
+    else this.q('DELETE FROM stopped WHERE folder = ?').run(folder)
   }
 
   // ------------------------------------------------------------------------------------------

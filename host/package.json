@@ -13,7 +13,8 @@
     "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=tap test/*.test.ts",
     "check": "tsc --noEmit",
     "bench": "node --disable-warning=ExperimentalWarning bench/bench.ts",
-    "check-host": "node --disable-warning=ExperimentalWarning scripts/check-host.ts"
+    "check-host": "node --disable-warning=ExperimentalWarning scripts/check-host.ts",
+    "remove": "node --disable-warning=ExperimentalWarning scripts/remove.ts"
   },
   "dependencies": {
     "@cloudflare/privacypass-ts": "0.9.0",
