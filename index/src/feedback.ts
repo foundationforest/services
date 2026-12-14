@@ -14,7 +14,8 @@
 //              first profile id that folder was linked with here (links); else it waits on that folder
 //   self       that profile id is not its writer's, and its subject is not its own folder
 //   latest     it is its writer's newest of its kind about that profile id, by time, then id, from any
-//              folder of the writer's
+//              folder of the writer's, among those that pass the checks above: a newer one that fails
+//              them (no score) does not replace an older one
 //   handshake  it carries one that holds; else `says` says which part does not:
 //                - it carries none
 //                - it is for someone else: neither its folder nor its writer's profile id
@@ -33,19 +34,20 @@
 // `ranked`, and of the ranked rows of one writer, kind and profile id, the newest is judged further
 // (`newest`), the others say `latest`. So only one entry a writer, kind and profile id ever waits on
 // a giver, and a writer's newest stands: if it does not count, neither does their older one. One
-// handshake stands behind one review and one report by construction: it names one receiver, one
-// writer, and its giver's link one profile id, and only a writer's newest of each kind about a
-// profile id counts.
+// handshake stands behind one review and one report about each profile id its giver's folder has a
+// link with, by construction: it names one receiver, and only a writer's newest of each kind about a
+// profile id counts. A folder that counted with two gives one of each about each.
 //
-// The handshake's signature is checked once per entry (about 6 ms), when the entry is counted, and
-// kept (`signed`). A link is what ties a giver's folder to a profile id (count.ts keeps them): only
-// the folder's main key signs a handshake, and the folder id is that key, so once checked a
-// handshake needs nothing but the link, however its giver's folder changes after.
+// The handshake's signature is checked once per entry (about 6 ms), when the entry is counted, before
+// the transaction, fit or not, and kept (`signed`): no judging after ever checks one. A link is what
+// ties a giver's folder to a profile id (count.ts keeps them): only the folder's main key signs a
+// handshake, and the folder id is that key, so once checked a handshake needs nothing but the link,
+// however its giver's folder changes after.
 //
-// What waits (`waits`): an entry whose subject names a folder with no link, and a writer's newest
-// whose handshake's giver has no link to the profile id it is about. When a folder gets a link, what
-// waits on it is judged again (`rejudge`); when a link is taken away (`dropLink`), what hangs on it
-// and what names its folder are. Nothing is found by walking.
+// What waits (`waits`): an entry whose subject names a folder with no link, whatever it fails, and a
+// writer's newest whose handshake's giver has no link to the profile id it is about. When a folder
+// gets a link, what waits on it is judged again (`rejudge`); when a link is taken away (`dropLink`),
+// what hangs on it, what names its folder, and its folder's own are. Nothing is found by walking.
 
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { readSigned } from '@foundationforest/conversations'
@@ -101,8 +103,12 @@ function handshakeOf(v: unknown): { giver: string; receiver: Subject; signed: Ui
   }
 }
 
-/** Whether a handshake's signature checks: its giver's main key, the folder id in its text, over its first two blocks. */
-export function handshakeSigned(v: unknown): boolean {
+/**
+ * Whether a handshake's signature checks: its giver's main key, the folder id in its text, over its
+ * first two blocks. About 6 ms, so never in a transaction, which would hold every request that long.
+ */
+export function handshakeSigned(store: Store, v: unknown): boolean {
+  if (store.db.isTransaction) throw new Error('a handshake is checked before the transaction, never in it')
   const h = handshakeOf(v)
   const key = h && idBytesOf(h.giver)
   return key !== null && key !== undefined && checkMain(key, h!.signed, h!.signature)
@@ -141,7 +147,11 @@ function firstLink(store: Store, folder: string): string | null {
   return r ? String(r.profile_id) : null
 }
 
-/** An entry's own checks and its folder's, up to `latest`, with what it says of whom. `signed`: the signature's check made before, if any. */
+/**
+ * An entry's own checks and its folder's, up to `latest`, with what it says of whom. `signed`: the
+ * signature's check, made before the transaction or kept from before, for any entry that carries a
+ * handshake, fit or not, so that a later label or shapes under which it fits never checks one here.
+ */
 function rank(c: FeedbackContext, folder: string, kind: FeedbackKind, current: Current, state: WriterState, signed: number | null | undefined): Ranked {
   const { fields } = current
   const body = fields.locked === undefined ? fields.body : undefined
@@ -153,20 +163,20 @@ function rank(c: FeedbackContext, folder: string, kind: FeedbackKind, current: C
   const shake = said && kind !== 'connection' && Object.hasOwn(said, 'handshake') ? handshakeOf(said.handshake) : null
   const listing = said && kind === 'review' && Object.hasOwn(said, 'listing') ? (said.listing as { folder: string; id: string }) : null
   const about = subject === null ? null : 'profileId' in subject ? subject.profileId : firstLink(c.store, subject.folder)
-  const checks = shake === null ? null : (signed ?? (handshakeSigned(said!.handshake) ? 1 : 0))
+  if (carriesHandshake(fields) && signed == null) throw new Error(`${folder} ${current.id}: its handshake reached the transaction unchecked`)
+  const checks = carriesHandshake(fields) ? signed! : null
   // It hangs on its giver's link while it is held (count.ts), but only with a handshake that checks and
   // is for this folder, or for a profile id this folder has a link with: a forged one, or one copied
   // from another's entry, keeps no link.
   const ours = shake !== null && checks === 1 && ('folder' in shake.receiver ? shake.receiver.folder === folder : c.store.get('SELECT 1 FROM links WHERE folder = ? AND profile_id = ?', folder, shake.receiver.profileId) !== undefined)
   let why: FeedbackWhy | null = null
   let says: string | null = null
-  let waits: string | null = null
   if (!state.counts) why = 'folder'
   else if (kind !== 'connection' && state.label === PEOPLE) why = 'people'
   else if (fields.locked !== undefined) why = 'locked'
   else if (fits !== null) [why, says] = ['fits', fits]
   else if (kind === 'review' && !Object.hasOwn(said!, 'score')) why = 'score'
-  else if (about === null) [why, waits] = ['subject', named]
+  else if (about === null) why = 'subject'
   else if (about === state.profileId || named === folder) why = 'self'
   return {
     kind,
@@ -179,7 +189,8 @@ function rank(c: FeedbackContext, folder: string, kind: FeedbackKind, current: C
     listing: listing ? `${listing.folder}/${listing.id}` : null,
     giver: ours ? shake!.giver : null,
     signed: checks,
-    waits,
+    // Whatever it fails, it waits on the folder its subject names till that folder has a link, so it learns its profile id.
+    waits: about === null ? named : null,
     ranked: why === null ? 1 : 0,
     why: why ?? 'latest',
     says,
@@ -320,14 +331,16 @@ function rejudgeRow(c: FeedbackContext, folder: string, path: string): void {
 
 /**
  * A link taken away: what hangs on it (a review or a report whose handshake its folder gave, about its
- * profile id) and what names its folder as subject are judged again. Run inside the caller's
- * transaction. The clock takes only links nothing hangs on (count.ts); a link taken by hand would need
- * the first.
+ * profile id), what names its folder as subject, and its folder's own are judged again. Run inside the
+ * caller's transaction. The clock takes only links nothing hangs on (count.ts); a link taken by hand
+ * would need the first.
  */
 export function dropLink(store: Store, folder: string, profileId: string): void {
   store.run('DELETE FROM links WHERE folder = ? AND profile_id = ?', folder, profileId)
   store.run('INSERT OR IGNORE INTO rejudge (folder, path) SELECT folder, path FROM feedback WHERE giver = ? AND about = ?', folder, profileId)
   store.run('INSERT OR IGNORE INTO rejudge (folder, path) SELECT folder, path FROM feedback WHERE named = ?', folder)
+  // Its own: a handshake they carry for that profile id is no longer theirs, and holds its giver's link no more.
+  store.run('INSERT OR IGNORE INTO rejudge (folder, path) SELECT folder, path FROM feedback WHERE folder = ?', folder)
 }
 
 /**

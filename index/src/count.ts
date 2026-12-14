@@ -236,11 +236,12 @@ async function countFolder(c: CountContext, folder: string, listed: Map<string, 
     ? store
         .all(
           `SELECT path FROM entries WHERE folder = ? AND path != ? UNION SELECT path FROM proofs WHERE folder = ?
-           UNION SELECT ? || id FROM listings WHERE folder = ? ORDER BY path`,
+           UNION SELECT ? || id FROM listings WHERE folder = ? UNION SELECT path FROM feedback WHERE folder = ? ORDER BY path`,
           folder,
           PROFILE_PATH,
           folder,
           LISTINGS,
+          folder,
           folder,
         )
         .map((r) => String(r.path))
@@ -303,14 +304,15 @@ async function countFolder(c: CountContext, folder: string, listed: Map<string, 
       }
     }
   }
-  // Each new handshake's signature, checked once per entry before the transaction, with a turn for requests after each.
+  // Each new handshake's signature, checked once per entry before the transaction, fit or not, with a
+  // turn for requests after each: no judging in a transaction ever checks one (feedback.ts).
   const signatures = new Map<string, number>()
   for (const path of paths) {
     const e = current.get(path)
     if (!kindOf(path) || !e || isDelete(e) || !carriesHandshake(e.fields)) continue
     const held = store.get('SELECT entry, signed FROM feedback WHERE folder = ? AND path = ?', folder, path)
     if (held?.entry === e.id && held.signed !== null) continue
-    signatures.set(e.id, handshakeSigned(e.fields.body!.handshake) ? 1 : 0)
+    signatures.set(e.id, handshakeSigned(store, e.fields.body!.handshake) ? 1 : 0)
     await nextTurn()
   }
   if (c.stop?.aborted) return

@@ -7,12 +7,13 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, test } from 'node:test'
-import { type Body, type Entry, entry, lockedEntry, profileEntry, readEntry } from '@foundationforest/hosts'
+import { type Body, type Entry, entry, listKey, lockedEntry, profileEntry, readEntry } from '@foundationforest/hosts'
 import { folderKey } from '@foundationforest/keys'
+import { PEOPLE } from '@foundationforest/shapes'
 import { HANDSHAKE_SAYS, yearsAfter } from '../src/feedback.ts'
 import { Pinned } from '../src/listings.ts'
 import { PROOFS } from '../src/paths.ts'
-import { PINNED, type Person, face, fakeHost, get, handshake, ownProof, pagesOf, person, profileOf, roleAsking, rows, scratch, startIndex, stopCurve } from './world.ts'
+import { PINNED, type Person, another, face, fakeHost, get, handshake, ownProof, pagesOf, person, profileOf, proofBody, roleAsking, rows, scratch, startIndex, stopCurve } from './world.ts'
 
 after(stopCurve)
 
@@ -73,6 +74,8 @@ test('a review and a report count with the handshake their subject gave, and eve
   add(r, report)
   await index.pass()
 
+  // About a profile id or a listing, a body comes without its handshake, which giver stands for.
+  const { handshake: _, ...bare } = r.fields.body!
   const shown = {
     folder: buyer.folder,
     path: 'review/1',
@@ -87,7 +90,7 @@ test('a review and a report count with the handshake their subject gave, and eve
     counts: true,
     why: null,
     says: null,
-    body: r.fields.body,
+    body: bare,
   }
   assert.deepEqual((await get(url, `/v1/profiles/${seller.profileId}/reviews`)).body, { profileId: seller.profileId, reports: 1, reviews: [shown], cursor: null })
   // The listing need not be held: its reviews are found by where it is.
@@ -96,6 +99,8 @@ test('a review and a report count with the handshake their subject gave, and eve
     ['report/1', true, null, null],
     ['review/1', true, null, null],
   ])
+  // A folder's own route shows each body whole.
+  assert.deepEqual((await get(url, `/v1/folders/${buyer.folder}/feedback`)).body.feedback.map((s: { body: Body }) => s.body), [report.fields.body, r.fields.body])
   const links = (await get(url, '/v1/links')).body
   assert.deepEqual(
     links.links.sort((a: { folder: string }, b: { folder: string }) => (a.folder < b.folder ? -1 : 1)),
@@ -191,15 +196,23 @@ test('what waits on a folder is judged when that folder counts, and newest first
   // About a folder not read yet, with its handshake; and about a profile id whose giver is not read yet.
   add(review(buyer, '1', { subject: { folder: late.folder }, score: '8', handshake: handshake(late, { folder: buyer.folder }, T + 5) }, T + 10))
   add(review(other, '1', about(later, { score: '6', handshake: handshake(later, { profileId: other.profileId }, T + 5) }), T + 11))
+  // One that fails an earlier check waits too, so it learns its profile id.
+  add(review(other, '3', { subject: { folder: late.folder } }, T + 9))
   await index.pass()
   assert.deepEqual(await said(url, buyer), [['review/1', false, 'subject', null]])
-  assert.deepEqual(await said(url, other), [['review/1', false, 'handshake', HANDSHAKE_SAYS.unlinked]])
-  assert.deepEqual(rows(index, 'feedback').map((r) => r.waits).sort(), [late.folder, later.folder].sort())
+  assert.deepEqual(await said(url, other), [
+    ['review/1', false, 'handshake', HANDSHAKE_SAYS.unlinked],
+    ['review/3', false, 'score', null],
+  ])
+  assert.deepEqual(rows(index, 'feedback').map((r) => r.waits).sort(), [late.folder, late.folder, later.folder].sort())
 
   add(...(await folder(late)), ...(await folder(later)))
   await index.pass()
-  assert.deepEqual([await said(url, buyer), await said(url, other)], [[['review/1', true, null, null]], [['review/1', true, null, null]]])
-  assert.deepEqual(rows(index, 'feedback').map((r) => [r.folder, r.about, r.waits]).sort(), [[buyer.folder, late.profileId, null], [other.folder, later.profileId, null]].sort())
+  assert.deepEqual([await said(url, buyer), await said(url, other)], [[['review/1', true, null, null]], [['review/1', true, null, null], ['review/3', false, 'score', null]]])
+  assert.deepEqual(
+    rows(index, 'feedback').map((r) => [r.path, r.folder, r.about, r.waits]).sort(),
+    [['review/1', buyer.folder, late.profileId, null], ['review/1', other.folder, later.profileId, null], ['review/3', other.folder, late.profileId, null]].sort(),
+  )
   assert.deepEqual(rows(index, 'rejudge'), [])
 
   // Three writers' reviews of one profile id, newest first, a page of two.
@@ -285,6 +298,72 @@ test('a link a folder counts with again keeps its place, and a folder that count
   add(await ownProof(seller, T + 20))
   await index.pass()
   assert.deepEqual(rows(index, 'links').map((l) => [l.n, l.ended, l.due]), [[n, null, null]])
+})
+
+test('a link that goes takes its folder\'s own handshakes with it: what they held of their givers\' links goes too', async (t) => {
+  const { index, add, folder, clock } = await world(t)
+  add(...(await folder(seller)), ...(await folder(buyer)))
+  // For the buyer's profile id, not its folder: it holds while the buyer's folder has a link to that profile id.
+  add(review(buyer, '1', about(seller, { score: '9', handshake: handshake(seller, { profileId: buyer.profileId }, T + 5) }), T + 10))
+  await index.pass()
+  assert.deepEqual(rows(index, 'feedback').map((r) => [r.counts, r.giver]), [[1, seller.folder]])
+  // Both stop counting: the seller's folder deleted, the buyer's proof gone. The review hangs on the seller's link.
+  add(profileEntry(seller.main, null, T + 20), entry(buyer.writer, PROOFS + face.key, null, T + 20))
+  await index.pass()
+  assert.deepEqual(rows(index, 'links').map((l) => l.folder).sort(), [seller.folder, buyer.folder].sort())
+  // linkYears on, the buyer's link goes, nothing hanging on it; its review, judged again, is no longer theirs, and the seller's link goes too.
+  clock.now = yearsAfter(clock.now, index.choices.linkYears) + 1
+  await index.pass()
+  assert.deepEqual([rows(index, 'links'), rows(index, 'feedback').map((r) => [r.giver, r.why])], [[], [[null, 'folder']]])
+})
+
+test('a host that leaves the list takes what only it held: a report that counted goes, though its folder is counted whole', async (t) => {
+  const dataDir = scratch()
+  const [atA, atB]: Entry[][] = [[], []]
+  const [a, b] = [await fakeHost((at) => pagesOf(atA)(at)), await fakeHost((at) => pagesOf(atB)(at))]
+  t.after(() => [a, b].forEach((h) => h.server.close()))
+  const now = () => T + 3_600_000
+  // The buyer's profile entry at both, its proof at b, its only report at a.
+  const profile = profileOf(buyer, [a.url, b.url], T)
+  atB.push(profileOf(seller, [b.url], T), await ownProof(seller, T), profile, await ownProof(buyer, T))
+  atA.push(profile, entry(buyer.writer, 'report/1', about(seller, { handshake: handshake(seller, { folder: buyer.folder }, T + 5) }), T + 10))
+  const first = await startIndex([a.url, b.url], { dataDir, now })
+  await first.index.pass()
+  assert.deepEqual([await said(first.url, buyer), (await get(first.url, `/v1/profiles/${seller.profileId}/reviews`)).body.reports], [[['report/1', true, null, null]], 1])
+  // A new profile entry at b, listing another key, read and not yet counted.
+  const k = await another(buyer)
+  atB.push(profileOf(buyer, [a.url, b.url], T + 1, { keys: [listKey(buyer.key, buyer.writer.id, ['write']), listKey(k.key, k.id, ['write'])] as unknown as Body[] }))
+  await first.index.read()
+  await first.index.close()
+
+  // a leaves the list: the keys changed, so the folder is counted whole, every path it holds again,
+  // the report's among them though no entry is left there.
+  const { index, url } = await startIndex([b.url], { dataDir, now })
+  t.after(() => index.close())
+  await index.pass()
+  assert.deepEqual([await said(url, buyer), (await get(url, `/v1/profiles/${seller.profileId}/reviews`)).body.reports, rows(index, 'reported')], [[], 0, []])
+  assert.equal((await get(url, `/v1/folders/${buyer.folder}`)).body.counts, true)
+})
+
+test('a handshake is checked once, before the transaction, fit or not: a label under which it fits later checks none', async (t) => {
+  const { index, url, add, folder, host, logs } = await world(t)
+  // Its folder is its market role's, stating People first: under People a review does not fit.
+  const q = await person(98, PEOPLE, M.other)
+  const bodies = [about(seller, { score: '8', handshake: handshake(seller, { folder: q.folder }, T + 5) }), about(late, { score: '7', handshake: handshake(late, { folder: q.folder }, T + 5) })]
+  add(...(await folder(seller)), ...(await folder(late)), ...(await folder(q)), review(q, '1', bodies[0]!, T + 10), review(q, '2', bodies[1]!, T + 11))
+  await index.pass()
+  assert.notEqual(index.pinned.shapes.checkEntry(PEOPLE, 'review', bodies[0]!), null)
+  assert.deepEqual(rows(index, 'feedback').map((r) => [r.path, r.why, r.signed]), [['review/1', 'people', 1], ['review/2', 'people', 1]])
+
+  // The same folder now states its market role, with a proof for it: only those two paths are counted
+  // again, and its reviews are judged in its count's transaction from what is held, with the answers kept.
+  add(profileOf(q, [host.url], T + 20, { label: M.other }), entry(q.writer, PROOFS + face.key, await proofBody(q.seed, M.other, q.folder), T + 20))
+  await index.pass()
+  assert.deepEqual(logs, [])
+  assert.deepEqual(await said(url, q), [
+    ['review/1', true, null, null],
+    ['review/2', true, null, null],
+  ])
 })
 
 test('a move of the shapes judges every review, report and connection again, and says so till it ends', async (t) => {

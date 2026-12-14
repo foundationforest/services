@@ -13,7 +13,7 @@
 // a few lookups by index, so no request holds the index.
 
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http'
-import { idBytesOf, readEntry } from '@foundationforest/hosts'
+import { type Body, idBytesOf, readEntry } from '@foundationforest/hosts'
 import { profileIdNumber } from '@foundationforest/keys'
 import type { Index } from './index.ts'
 import { heldFields, listingAnswer, shapesOf } from './listings.ts'
@@ -200,22 +200,24 @@ function newestCursor(query: URLSearchParams): [number, string] | undefined | nu
 
 /**
  * A page of rows newest first, `where` their index's own question and `[time, entry]` the cursor:
- * each row shown as `said` shows it, and the cursor of its last, null at the end.
+ * each row shown as `said` shows it, its body without its handshake, and the cursor of its last, null
+ * at the end.
  */
 function newestPage(index: Index, where: string, params: string[], after: [number, string] | undefined) {
   const page = index.choices.feedbackPage
   const sql = `SELECT * FROM feedback WHERE ${where}${after ? ' AND (time, entry) < (?, ?)' : ''} ORDER BY time DESC, entry DESC LIMIT ?`
   const rows = index.store.all(sql, ...params, ...(after ?? []), page + 1)
   const shown = rows.slice(0, page)
-  return { rows: shown.map((r) => said(index.store, r)), cursor: rows.length > page ? `${shown.at(-1)!.time}.${shown.at(-1)!.entry}` : null }
+  return { rows: shown.map((r) => said(index.store, r, false)), cursor: rows.length > page ? `${shown.at(-1)!.time}.${shown.at(-1)!.entry}` : null }
 }
 
 /**
  * A review, a report or a connection as every route shows it: its row and its entry's body as held
- * (null when locked). A connection that counts on its side counts when the profile id it is about
- * holds a connection back that counts on its side: one lookup, by index.
+ * (null when locked), whole, or without its handshake, some 23,000 characters, which `giver` stands
+ * for. A connection that counts on its side counts when the profile id it is about holds a connection
+ * back that counts on its side: one lookup, by index.
  */
-function said(store: Store, r: Row) {
+function said(store: Store, r: Row, whole: boolean) {
   const held = store.get('SELECT bytes FROM entries WHERE folder = ? AND path = ? AND id = ? LIMIT 1', r.folder, r.path, r.entry)
   const fields = held ? readEntry(held.bytes as Uint8Array).fields : null
   let [counts, why] = [r.counts === 1, (r.why as string | null) ?? null]
@@ -238,9 +240,11 @@ function said(store: Store, r: Row) {
     counts,
     why,
     says: r.says ?? null,
-    body: fields && fields.locked === undefined ? (fields.body ?? null) : null,
+    body: fields && fields.locked === undefined && fields.body ? (whole ? fields.body : withoutHandshake(fields.body)) : null,
   }
 }
+
+const withoutHandshake = ({ handshake: _, ...rest }: Body): Body => rest
 
 /** Every review, report and connection a folder holds, by path, after the path given. */
 function folderFeedback(index: Index, id: string, query: URLSearchParams): Answer {
@@ -249,7 +253,7 @@ function folderFeedback(index: Index, id: string, query: URLSearchParams): Answe
   const page = index.choices.feedbackPage
   const rows = index.store.all('SELECT * FROM feedback WHERE folder = ? AND path > ? ORDER BY path LIMIT ?', id, after, page + 1)
   const shown = rows.slice(0, page)
-  return ok({ folder: id, feedback: shown.map((r) => said(index.store, r)), cursor: rows.length > page ? String(shown.at(-1)!.path) : null })
+  return ok({ folder: id, feedback: shown.map((r) => said(index.store, r, true)), cursor: rows.length > page ? String(shown.at(-1)!.path) : null })
 }
 
 /** A profile id, as its route takes it: a number below BN254's r in base58. */
@@ -279,7 +283,7 @@ function profileConnections(index: Index, id: string, query: URLSearchParams): A
   return ok({ profileId: id, connections: page.rows, cursor: page.cursor })
 }
 
-/** Each writer's newest review that names a listing, newest first, whether the listing is held or not. */
+/** The reviews that name a listing among each writer's newest about each profile id, newest first, whether the listing is held or not. */
 function listingReviews(index: Index, folder: string, id: string, query: URLSearchParams): Answer {
   const after = newestCursor(query)
   if (!idBytesOf(folder) || !isListing(LISTINGS + id) || after === null) return fail(400, 'bad_request')

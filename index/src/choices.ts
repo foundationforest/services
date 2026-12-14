@@ -23,7 +23,7 @@ export const CHOICES = {
   /** Listings not listed a folder's answer shows, at most, by id: each says why at its own route too. */
   folderListings: 1000,
   /** Reviews, reports or connections a page of their routes holds. */
-  feedbackPage: 100,
+  feedbackPage: 20,
   /** Years a link is kept once its folder no longer counts with its profile id and nothing hangs on it. */
   linkYears: 5,
 } as const
