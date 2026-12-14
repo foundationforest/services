@@ -16,7 +16,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { crc32, inflateRawSync } from 'node:zlib'
 
-import { BANDS, type Counts, FILE, fold, NEAR_KM, openPlaces, type Places, SCHEMA, type Source } from '../src/places.ts'
+import { BANDS, type Counts, FILE, fold, marked, NEAR_KM, openPlaces, type Places, SCHEMA, type Source, zOf } from '../src/places.ts'
 
 export const SOURCES = { geonames: 'https://download.geonames.org/export' }
 
@@ -153,11 +153,11 @@ export async function build(o: { dir: string; sources?: typeof SOURCES; checks?:
   rmSync(next, { force: true })
   const db = new DatabaseSync(next)
   db.exec(SCHEMA)
-  const put = db.prepare('insert into places (id, name, context, folded, lat, lon, radiusKm, country, band, people, within) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-  const spot = db.prepare('insert into spots (id, minLat, maxLat, minLon, maxLon) values (?, ?, ?, ?, ?)')
+  const put = db.prepare('insert into places (id, name, context, folded, lat, lon, radiusKm, country, band, people, within, z) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
   const other = db.prepare('insert into names (place, name, folded, uses) values (?, ?, ?, ?)')
-  // The text search holds each name, context and other name as fold() gives it (src/places.ts).
-  const word = db.prepare('insert into words (rowid, name, context) values (?, ?, ?)')
+  // The text search holds each text as fold() gives it, marked (src/places.ts).
+  const word = db.prepare('insert into words (rowid, text) values (?, ?)')
+  const ownWord = db.prepare('insert into owns (rowid, name) values (?, ?)')
   const otherWord = db.prepare('insert into others (rowid, name) values (?, ?)')
 
   const counts: Counts = { towns: 0, countries: 0, names: 0, gone: 0 }
@@ -174,27 +174,32 @@ export async function build(o: { dir: string; sources?: typeof SOURCES; checks?:
   // How many towns use each spelling, as their own name or another, for choosing which to show.
   const uses = new Map<string, number>()
   for (const t of towns) for (const name of new Set([t.name, ...t.names.split(',')])) if (name) uses.set(name, (uses.get(name) ?? 0) + 1)
+  const kept = towns.map((t, at) => {
+    const band = bandOf(t.people)
+    // A town stands alone with its state, or its country; a city section with its city first.
+    const within = [t.section ? cityOf.get(t) : undefined, t.state, countries.get(t.cc)].filter(Boolean).join('\n')
+    const context = contextOf(t.name, [t.district, t.state, countries.get(t.cc)])
+    return { t, at, band, within, context, name: Buffer.from(t.name), contextBytes: Buffer.from(context) }
+  })
+  // Numbered biggest first: by band, then how many live there, then by name and context as SQLite
+  // orders text (its UTF-8 bytes), then as GeoNames lists them.
+  kept.sort((a, b) => b.band - a.band || b.t.people - a.t.people || Buffer.compare(a.name, b.name) || Buffer.compare(a.contextBytes, b.contextBytes) || a.at - b.at)
   db.exec('begin')
   const seenCountries = new Set<string>()
-  let id = 0
-  for (const t of towns) {
-    const band = bandOf(t.people)
-    const country = countries.get(t.cc)
+  for (const [i, { t, band, within, context }] of kept.entries()) {
+    const id = i + 1
     const lat = round4(t.lat), lon = round4(t.lon)
-    // A town stands alone with its state, or its country; a city section with its city first.
-    const within = [t.section ? cityOf.get(t) : undefined, t.state, country].filter(Boolean).join('\n')
-    const context = contextOf(t.name, [t.district, t.state, country])
-    put.run(++id, t.name, context, fold(t.name), lat, lon, BANDS[band]!.km, t.cc, band, t.people, within)
-    word.run(id, fold(t.name), fold(context))
-    spot.run(id, lat, lat, lon, lon)
-    // Its other names, each once, but those its own name already matches.
     const own = fold(t.name)
-    const kept = new Set<string>()
+    put.run(id, t.name, context, own, lat, lon, BANDS[band]!.km, t.cc, band, t.people, within, zOf(lat, lon))
+    word.run(id, marked([own, fold(context)].filter(Boolean).join(' ')))
+    ownWord.run(id, marked(own))
+    // Its other names, each once, but those its own name already matches, numbered in its order.
+    const names = new Set<string>()
     for (const name of t.names.split(',')) {
       const folded = fold(name)
-      if (!folded || folded === own || kept.has(name)) continue
-      kept.add(name)
-      otherWord.run(other.run(id, name, folded, uses.get(name)!).lastInsertRowid, folded)
+      if (!folded || folded === own || names.has(name)) continue
+      names.add(name)
+      otherWord.run(other.run(id, name, folded, uses.get(name)!).lastInsertRowid, marked(folded))
       counts.names++
     }
     seenCountries.add(t.cc)
@@ -202,7 +207,7 @@ export async function build(o: { dir: string; sources?: typeof SOURCES; checks?:
   }
   counts.countries = seenCountries.size
   db.exec('commit')
-  for (const index of ['words', 'others']) db.exec(`insert into ${index} (${index}) values ('optimize')`)
+  for (const index of ['words', 'owns', 'others']) db.exec(`insert into ${index} (${index}) values ('optimize')`)
   const about = db.prepare('insert into about (key, value) values (?, ?)')
   about.run('built', JSON.stringify(new Date().toISOString()))
   about.run('counts', JSON.stringify(counts))

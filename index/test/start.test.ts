@@ -2,15 +2,17 @@
 // index's, or of a layout it does not know, is refused and left as it was.
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { CHOICES } from '../src/choices.ts'
 import { Index } from '../src/index.ts'
-import { LISTED, PINNED, scratch } from './world.ts'
+import { LISTED, PINNED, samplePlaces, scratch } from './world.ts'
 
-const start = (dataDir: string, cellDegrees: number = CHOICES.cellDegrees) => new Index({ dataDir, lists: { hosts: [], verifiers: LISTED }, url: 'https://index.test', shapes: PINNED, choices: { ...CHOICES, cellDegrees }, log: () => {} })
+const places = await samplePlaces()
+const start = (dataDir: string, cellDegrees: number = CHOICES.cellDegrees, file = places) =>
+  new Index({ dataDir, lists: { hosts: [], verifiers: LISTED }, url: 'https://index.test', shapes: PINNED, choices: { ...CHOICES, cellDegrees }, log: () => {}, places: file })
 
 test('a grid whose cells do not divide 360 stops the start before the file is made', async () => {
   const dataDir = scratch()
@@ -19,6 +21,22 @@ test('a grid whose cells do not divide 360 stops the start before the file is ma
   assert.equal(existsSync(join(dataDir, 'index', 'index.sqlite')), false)
   // One that divides it, in tenths too.
   await start(scratch(), 0.1).close()
+})
+
+test('a place file missing, or one that is no place file, stops the start before the file is made, in plain words', () => {
+  const dataDir = scratch()
+  const missing = join(scratch(), 'places.sqlite')
+  assert.throws(() => start(dataDir, CHOICES.cellDegrees, missing), { message: `${missing} is missing: npm run places makes it` })
+  const text = join(scratch(), 'places.sqlite')
+  writeFileSync(text, 'not a place file')
+  assert.throws(() => start(dataDir, CHOICES.cellDegrees, text), { message: `${text} is not a place file this index reads: npm run places makes one` })
+  // Another SQLite file: the index's own, as one made by mistake.
+  const other = join(scratch(), 'places.sqlite')
+  const db = new DatabaseSync(other)
+  db.exec('CREATE TABLE places (id INTEGER PRIMARY KEY)')
+  db.close()
+  assert.throws(() => start(dataDir, CHOICES.cellDegrees, other), /is not a place file this index reads/)
+  assert.equal(existsSync(join(dataDir, 'index')), false)
 })
 
 test('a file with tables and no layout of this index is refused, and left as it was', () => {

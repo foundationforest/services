@@ -1,6 +1,7 @@
 // This README says what the code does: its What it keeps names every table and every column of a
 // new file; its why tables are count.ts's and listings.ts's, in order; its API is api.ts's routes; its choices are
-// choices.ts's; its lists are lists/'s; its settings are main.ts's; and it, like the code, keeps to
+// choices.ts's, and its place names' places.ts's, with the one place a listing holds at most at the
+// pinned shapes; its lists are lists/'s; its settings are main.ts's; and it, like the code, keeps to
 // the words this directory uses.
 
 import assert from 'node:assert/strict'
@@ -12,7 +13,8 @@ import { FOLDER_WHYS, PROOF_WHYS } from '../src/count.ts'
 import { Index } from '../src/index.ts'
 import { LISTING_WHYS } from '../src/listings.ts'
 import { readLists } from '../src/lists.ts'
-import { LISTED, scratch } from './world.ts'
+import { BANDS, FAR_KM, MAX, MAX_LENGTH, MIN_LETTERS, NEAR_KM } from '../src/places.ts'
+import { LISTED, PINNED, samplePlaces, scratch } from './world.ts'
 
 const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -29,7 +31,7 @@ const table = (heading: string, nth = 0) => {
 const quoted = (cell: string) => [...cell.matchAll(/`([^`]+)`/g)].map((m) => m[1]!)
 
 test('what it keeps: every table of a new file, and every column of each, named once', async () => {
-  const index = new Index({ dataDir: scratch(), lists: { hosts: ['https://host.example'], verifiers: LISTED }, url: 'https://index.test', log: () => {} })
+  const index = new Index({ dataDir: scratch(), lists: { hosts: ['https://host.example'], verifiers: LISTED }, url: 'https://index.test', log: () => {}, places: await samplePlaces() })
   // The words index's own tables, words_*, are SQLite's: the README names them with it.
   const made = new Map(
     index.store
@@ -60,6 +62,24 @@ test('its choices are choices.ts\'s', () => {
   const said = new Map(table('### Its choices').map(([, key, value]) => [quoted(key!)[0]!, value!]))
   assert.deepEqual([...said.keys()].sort(), Object.keys(CHOICES).sort())
   for (const [key, value] of Object.entries(CHOICES)) assert.equal(Number(/[\d,]+(\.\d+)?/.exec(said.get(key)!)![0].replaceAll(',', '')), value, key)
+})
+
+test("its place names' bands and choices are places.ts's", () => {
+  assert.deepEqual(
+    table('### Place names', 1).map(([people, radius]) => [Number(people!.replaceAll(',', '')), Number(radius!.replace(/ km$/, ''))]),
+    BANDS.map((b) => [b.people, b.km]),
+  )
+  const said = new Map(table('### Its place names').map(([, key, value]) => [quoted(key!)[0]!, Number(/[\d,]+/.exec(value!)![0].replaceAll(',', ''))]))
+  assert.deepEqual(said, new Map([['MAX', MAX], ['MIN_LETTERS', MIN_LETTERS], ['MAX_LENGTH', MAX_LENGTH], ['NEAR_KM', NEAR_KM], ['FAR_KM', Math.round(FAR_KM)]]))
+})
+
+test('at the pinned shapes a listing holds one place at most, so a page of search names 21 at most, as Place names says', () => {
+  for (const m of PINNED.shapes.directory.markets)
+    for (const r of m.roles) {
+      const places = PINNED.fields(`${m.name}/${r.role}`)!.filter((f) => f.type === 'place')
+      assert.ok(places.length <= 1 && places.every((f) => !f.several), `${m.name}/${r.role}`)
+    }
+  assert.match(readme, /At the pinned shapes a listing holds one place at most, so 21 at most/)
 })
 
 test('its lists are lists/\'s, and its settings main.ts\'s', () => {

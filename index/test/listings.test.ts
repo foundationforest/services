@@ -7,6 +7,8 @@ import { type Entry, entry, lockedEntry } from '@foundationforest/hosts'
 import { folderKey } from '@foundationforest/keys'
 import { type Named, valuesOf } from '@foundationforest/shapes'
 import { PROOFS } from '../src/paths.ts'
+import { CREDIT } from '../src/places.ts'
+import { NO_PLACE } from '../src/search.ts'
 import { PINNED, answer, face, fakeHost, fieldOf, get, ownProof, pagesOf, person, profileOf, proofBody, put, roleAsking, startHost, startIndex, stopCurve } from './world.ts'
 
 after(stopCurve)
@@ -85,6 +87,8 @@ test('a market folder\'s listings are listed, say why when not, and are found by
     why: null,
     says: null,
     body: one.fields.body,
+    // Its place's caption, from the place file (here geonames.ts's sample): Madrid is the nearest town.
+    captions: { [place!.name]: 'Madrid, Spain' },
     files: [{ ...file, urls: [`${host.url}/v1/files/${file.sha256}`] }],
   })
   // Not listed, and why: in the shapes' own words where it does not fit.
@@ -92,7 +96,8 @@ test('a market folder\'s listings are listed, say why when not, and are found by
   assert.deepEqual([notFits.listed, notFits.why, notFits.says], [false, 'fits', PINNED.shapes.checkEntry(OFFER.label, 'listing', bad.fields.body)])
   assert.equal(typeof notFits.says, 'string')
   const notOpen = (await get(url, `/v1/listings/${a.folder}/locked`)).body
-  assert.deepEqual([notOpen.listed, notOpen.why, notOpen.says, notOpen.body, notOpen.files], [false, 'locked', null, null, []])
+  assert.deepEqual([notOpen.listed, notOpen.why, notOpen.says, notOpen.body, notOpen.captions, notOpen.files], [false, 'locked', null, null, {}, []])
+  assert.deepEqual(notFits.captions, {}, 'a body that does not fit: no captions')
   assert.deepEqual((await get(url, `/v1/folders/${a.folder}`)).body.listings, {
     listed: 3,
     notListed: [
@@ -319,4 +324,86 @@ test('an error SQLite raises on a search is answered 500 and logged by its code,
   }
   assert.deepEqual(await get(url, q({ q: 'secretword' })), { status: 500, body: { error: 'failed' } })
   assert.deepEqual(logs, ['500 GET /v1/listings: SQLite 1 SQL logic error'])
+})
+
+test("a search's words hold whatever drives it: a listing without them is never shown", async (t) => {
+  const host = await startHost()
+  const { index, url } = await startIndex([host.url])
+  t.after(async () => {
+    await index.close()
+    await host.close()
+  })
+  const a = await person(78, OFFER.label)
+  const b = await person(79, OFFER.other)
+  await put(host.url, profileOf(a, [host.url], T), await ownProof(a, T), ...[1, 2, 3].map((i) => entry(a.writer, `listing/bike${i}`, { [text!.name]: `bicycle ${i}` }, T + i)))
+  await put(host.url, profileOf(b, [host.url], T), await ownProof(b, T), entry(b.writer, 'listing/want', { [text!.name]: 'Looking for a guide' }, T + 4))
+  await index.pass()
+  // The side's one listing drives, and the words are checked on it: three listings hold them, none on that side.
+  assert.deepEqual(ids((await get(url, q({ market: OFFER.market, side: 'requests', q: 'bicycle' }))).body), [])
+  assert.deepEqual(ids((await get(url, q({ market: OFFER.market, side: 'offers', q: 'bicycle' }))).body), ['bike3'])
+})
+
+test('place names: the picker gives circles as the shapes write them, where takes a name, each listing its captions beside its body, and GET / names their source', async (t) => {
+  const host = await startHost()
+  const { index, url } = await startIndex([host.url])
+  t.after(async () => {
+    await index.close()
+    await host.close()
+  })
+  const a = await person(80, OFFER.label)
+  const near = entry(a.writer, 'listing/near', { [text!.name]: 'A walk in Chamberí', [place!.name]: { lat: '40.43', lon: '-3.7', radiusKm: 2 } }, T + 1)
+  // In the South Pacific, past 30 degrees from any town of the sample.
+  const sea = entry(a.writer, 'listing/sea', { [text!.name]: 'A walk at sea', [place!.name]: { lat: '-50', lon: '-120', radiusKm: 2 } }, T + 2)
+  const anywhere = entry(a.writer, 'listing/anywhere', { [text!.name]: 'A walk anywhere' }, T + 3)
+  await put(host.url, profileOf(a, [host.url], T), await ownProof(a, T), near, sea, anywhere)
+  await index.pass()
+
+  // The picker: up to 8 places, best first, each a circle as the shapes write one, with what to show.
+  const picked = (await get(url, '/v1/places?q=madr')).body.places
+  assert.deepEqual(picked.map((p: { caption: string }) => p.caption), ['Madrid, Spain', 'Madrid, Cundinamarca', 'Chamberí, Madrid'])
+  assert.deepEqual(picked[0], { name: 'Madrid', context: 'Provincia de Madrid, Spain', caption: 'Madrid, Spain', country: 'ES', lat: '40.4165', lon: '-3.7026', radiusKm: 10 })
+  for (const p of picked) assert.equal(PINNED.shapes.checkAnswer({ name: 'where', type: 'place' }, { lat: p.lat, lon: p.lon, radiusKm: p.radiusKm }), null)
+  assert.equal((await get(url, `/v1/places?q=${encodeURIComponent('東京')}`)).body.places[0].name, '東京')
+  for (const words of ['m', 'zzzz', 'a'.repeat(101), '']) assert.deepEqual(await get(url, `/v1/places?q=${words}`), { status: 200, body: { places: [] } }, words)
+  for (const [path, why] of [
+    ['/v1/places', "q: the start of a place's name"],
+    ['/v1/places?q=ma&q=mo', 'q: given once at most'],
+    ['/v1/places?q=ma&near=1', 'near: not a parameter this route takes'],
+  ]) assert.deepEqual(await get(url, path!), { status: 400, body: { error: 'bad_request', why } })
+
+  // where by a place's name: the circle the picker's first place is, said with its caption; the same
+  // listings as that circle in JSON, which is said with its caption too.
+  const named = (await get(url, '/v1/listings?where=chamberi')).body
+  const chamberi = { lat: '40.434', lon: '-3.7038', radiusKm: 3 }
+  assert.deepEqual([named.where, ids(named)], [{ ...chamberi, caption: 'Chamberí, Madrid' }, ['near']])
+  const json = (await get(url, q({ where: chamberi }))).body
+  assert.deepEqual([json.where, ids(json)], [named.where, ['near']])
+  assert.deepEqual((await get(url, q({ where: { lat: '-50', lon: '-120', radiusKm: 2 } }))).body.where, { lat: '-50', lon: '-120', radiusKm: 2, caption: null })
+  assert.equal((await get(url, q({}))).body.where, null)
+  for (const words of ['zzzz', 'm', 'a'.repeat(101)])
+    assert.deepEqual(await get(url, `/v1/listings?where=${words}`), { status: 400, body: { error: 'bad_request', why: NO_PLACE } }, words)
+
+  // Captions beside each body, shaped like it, the body as written; none for no place, null where no town is near.
+  const page = (await get(url, q({ folder: a.folder }))).body.listings
+  assert.deepEqual(
+    page.map((l: { id: string; captions: unknown }) => [l.id, l.captions]),
+    [
+      ['anywhere', {}],
+      ['sea', { [place!.name]: null }],
+      ['near', { [place!.name]: 'Chamberí, Madrid' }],
+    ],
+  )
+  assert.deepEqual(page.map((l: { body: unknown }) => l.body), [anywhere, sea, near].map((e) => e.fields.body))
+  assert.deepEqual((await get(url, `/v1/listings/${a.folder}/near`)).body.captions, { [place!.name]: 'Chamberí, Madrid' })
+
+  // GET / names the place names: the credit their license asks for, when the file was built, and each file it was built from.
+  const about = (await get(url, '/')).body.places
+  assert.equal(about.credit, CREDIT)
+  assert.ok(Number.isSafeInteger(about.built) && about.built <= Date.now(), String(about.built))
+  assert.deepEqual(about.counts, { towns: 40, countries: 15, names: 25, gone: 1 })
+  assert.deepEqual(
+    about.sources.map((s: { url: string; modified: number }) => [s.url.replace(/^.*\/dump\//, ''), s.modified]),
+    ['countryInfo.txt', 'admin1CodesASCII.txt', 'admin2Codes.txt', 'cities500.zip'].map((f) => [f, Date.parse('Tue, 17 Nov 2026 02:51:17 GMT')]),
+  )
+  for (const s of about.sources) assert.ok(/^[0-9a-f]{64}$/.test(s.sha256) && s.bytes > 0)
 })

@@ -2,7 +2,7 @@
 // (scripts/places.ts) builds from GeoNames and checks with this code before it keeps it, opened here
 // read-only. A place on a host is a circle, a point and a radius with no name, so the index names
 // places from this file and asks no other service: the words a person types and a circle's point
-// never leave it. Nothing reads this yet; the step that wires it into search gives it its README.
+// never leave it. The README's Place names says what it answers.
 //
 //   where     some words: the first place found, its point, its radius by its size and the name
 //             to show for it
@@ -11,9 +11,11 @@
 //   nearest   a point: up to 8 places, nearest first, of which `caption` picks the one that names
 //             a circle there
 //
-// A point is rounded to two decimals before `nearest` reads it, whoever calls. This file imports
-// nothing else of the index's and no package, so the file can be built from this file and the
-// build's two scripts alone.
+// Each reads a few rows, however common the words or empty the sea around the point, so each is
+// answered on the index's own thread: the file holds its places biggest first, and indexes made for
+// these questions (SCHEMA). A point is rounded to two decimals before `nearest` reads it, whoever
+// calls. This file imports nothing else of the index's and no package, so the file can be built
+// from this file and the build's two scripts alone.
 
 import { existsSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -40,6 +42,9 @@ const BIG = 3
  */
 export const MAX_LENGTH = 100
 export const MIN_LETTERS = 2
+const KM_PER_DEGREE = (Math.PI / 180) * 6371.0088
+/** No place farther from a point than 30 degrees of arc, about 3,336 km, is among its nearest. */
+export const FAR_KM = 30 * KM_PER_DEGREE
 /**
  * The credit GeoNames' license asks for: CC BY 4.0 asks for the source, a link to the license, and
  * a note that the material was changed (this index keeps some of its towns and makes their sizes,
@@ -48,11 +53,12 @@ export const MIN_LETTERS = 2
 export const CREDIT = 'Place names from GeoNames (https://www.geonames.org), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), selected and adapted by this index.'
 
 // How words are compared, the same in the build and in every question: marks removed (each
-// letter's accents and every script's vowel signs, by Unicode's NFD), lower case, and split on
-// anything that is not a letter or a digit. The file's text search holds each name and context as
-// fold() gives them, and every question is folded so before it is searched, so a word matches the
-// same way in every script. (FTS5's own folding removes Latin accents only, and splits a word at a
-// vowel sign in Bengali, Devanagari, Tamil or Thai.)
+// letter's accents and every script's vowel signs, by Unicode's NFD), lower case, a Greek word's
+// last sigma as the sigma it is, and split on anything that is not a letter or a digit. The file's
+// text search holds each name and context as fold() gives them and splits them at spaces alone (its
+// ascii tokenizer keeps every letter past ASCII as it is), so it and this code agree on every word.
+// FTS5's own unicode61 folding removes Latin accents only, and splits a word at a vowel sign in
+// Bengali, Devanagari, Tamil or Thai, and at a letter newer than its tables.
 
 /** The words of `text`, folded. */
 export function words(text: string): string[] {
@@ -60,6 +66,7 @@ export function words(text: string): string[] {
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
     .toLowerCase()
+    .replaceAll('ς', 'σ')
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean)
 }
@@ -67,14 +74,49 @@ export function words(text: string): string[] {
 /** `text` folded to its words, one space between each. */
 export const fold = (text: string): string => words(text).join(' ')
 
+/** A question of this many different words or more also asks for its mark (marked). */
+const MARKED_FROM = 3
+
 /**
- * Every place, with what its order needs: `folded` its name as fold() gives it, `band` its size
- * band, `people` how many live there, and `within` what may follow its name to stand alone, best
- * first, one a line. `names` holds a town's other names, each folded too, with how many of
- * GeoNames' towns use that spelling. `words` searches each place's name and context, folded,
- * `others` the other names, folded, each by its place's or its name's id: each holds only its
- * index, and neither the sizes only a relevance score reads. `spots` finds places by their point;
- * `about` holds when the file was built and from what.
+ * A text as the text search holds it: its words, then `§k` for each k from MARKED_FROM to how many
+ * different words it holds. A text that holds every word of a question holds at least as many
+ * different words as the question (find drops a word that starts another), so a question of many
+ * words asks for that mark too, and reads only the few texts that long. No word typed holds §,
+ * which is no letter.
+ */
+export function marked(folded: string): string {
+  const n = new Set(folded.split(' ')).size
+  let out = folded
+  for (let k = MARKED_FROM; k <= n; k++) out += ` §${k}`
+  return out
+}
+
+/** Bits of a point's z on each axis: a grid of 65,536 by 65,536, squares of about 600 m by 300 m at the equator. */
+const Z_BITS = 16
+const spread = (v: number) => {
+  let z = 0
+  for (let i = 0; i < Z_BITS; i++) z += ((v >> i) & 1) * 2 ** (2 * i)
+  return z
+}
+/** The z of the square at (x, y) of a grid 2^level a side: its first point's. */
+const zAt = (level: number, x: number, y: number) => spread(x * 2 ** (Z_BITS - level)) + 2 * spread(y * 2 ** (Z_BITS - level))
+const square = (x: number, size: number) => Math.min(2 ** Z_BITS - 1, Math.max(0, Math.floor((x / size) * 2 ** Z_BITS)))
+/**
+ * A point's z: its square on that grid, longitude's bits and latitude's interleaved, so each square
+ * of the quadtree the grid draws, from the whole world down, is one range of z.
+ */
+export const zOf = (lat: number, lon: number): number => zAt(Z_BITS, square(lon + 180, 360), square(lat + 90, 180))
+
+/**
+ * The file. `places`: every place, numbered biggest first (its band, then how many live there, then
+ * by name and context), with what its answers show; `folded`, its name as fold() gives it; `within`,
+ * what may follow its name to stand alone, best first, one a line; `z`, its point's (zOf). `names`:
+ * a town's other names, numbered in their place's order, each folded too, with how many of
+ * GeoNames' towns use that spelling. The text search, each text by its place's or its name's id,
+ * folded and marked (marked): `words` a place's name and context, `owns` its name alone, `others`
+ * the other names. Each holds only its index, and lists each start of 1 to 4 letters as a word of
+ * its own, so the places a short start matches are read biggest first, a few, not gathered from
+ * every word it starts. `about`: when the file was built and from what.
  */
 export const SCHEMA = `
 create table places (
@@ -88,12 +130,17 @@ create table places (
   country text not null,
   band integer not null,
   people integer not null,
-  within text not null
+  within text not null,
+  z integer not null
 );
+create index places_folded on places (folded);
+create index places_z on places (z, lat, lon);
 create table names (id integer primary key, place integer not null, name text not null, folded text not null, uses integer not null);
-create virtual table words using fts5 (name, context, content = '', tokenize = 'unicode61 remove_diacritics 0', columnsize = 0);
-create virtual table others using fts5 (name, content = '', tokenize = 'unicode61 remove_diacritics 0', columnsize = 0);
-create virtual table spots using rtree (id, minLat, maxLat, minLon, maxLon);
+create index names_folded on names (folded);
+create index names_place on names (place);
+create virtual table words using fts5 (text, content = '', tokenize = 'ascii', columnsize = 0, prefix = '1 2 3 4');
+create virtual table owns using fts5 (name, content = '', tokenize = 'ascii', columnsize = 0, prefix = '1 2 3 4');
+create virtual table others using fts5 (name, content = '', tokenize = 'ascii', columnsize = 0, prefix = '1 2 3 4');
 create table about (key text primary key, value text not null);
 `
 
@@ -117,54 +164,31 @@ export type Source = { url: string; bytes: number; sha256: string; modified: str
 export type About = { built: string; counts: Counts; sources: Source[] }
 
 const round2 = (x: number) => Math.round(x * 100) / 100
+const RADIANS = Math.PI / 180
 
-/** Kilometres from the point `$lat`, `$lon` to each place, by the haversine formula. */
-const DISTANCE = `2 * 6371.0088 * asin(sqrt(
-  pow(sin(radians(p.lat - $lat) / 2), 2) + cos(radians($lat)) * cos(radians(p.lat)) * pow(sin(radians(p.lon - $lon) / 2), 2)))`
+/** Kilometres between two points, by the haversine formula. */
+function km(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const h = Math.sin(((lat2 - lat1) * RADIANS) / 2) ** 2 + Math.cos(lat1 * RADIANS) * Math.cos(lat2 * RADIANS) * Math.sin(((lon2 - lon1) * RADIANS) / 2) ** 2
+  return 2 * 6371.0088 * Math.asin(Math.sqrt(h))
+}
 
-const SHOWN = 'p.name, p.context, p.lat, p.lon, p.radiusKm, p.country, p.within'
+/**
+ * The fewest kilometres from a point to any point of the box `south` to `north`, `west` to `east`
+ * (a quadtree's square, never across 180 degrees). Outside its longitudes, the nearest point is on
+ * its nearer side, whose points are nearest where the great circle through the point meets that
+ * side at a right angle, or at an end of it.
+ */
+export function kmToBox(lat: number, lon: number, south: number, north: number, west: number, east: number): number {
+  if (west <= lon && lon <= east) return lat < south ? (south - lat) * KM_PER_DEGREE : lat > north ? (lat - north) * KM_PER_DEGREE : 0
+  const apart = (a: number) => Math.abs(((((lon - a) % 360) + 540) % 360) - 180)
+  const d = Math.min(apart(west), apart(east))
+  const across = Math.atan2(Math.sin(lat * RADIANS), Math.cos(lat * RADIANS) * Math.cos(d * RADIANS)) / RADIANS
+  const ends = Math.min(km(lat, 0, south, d), km(lat, 0, north, d))
+  return across > south && across < north ? Math.min(ends, km(lat, 0, across, d)) : ends
+}
 
-// Find: each place once, by how it matched. `kind` 0 is its own name holding every word, 1 another
-// of its names, 2 its name and context together; `whole`, the name that matched typed whole; and
-// `others`, every other name of it that holds every word, for showing the one closest to the words.
-//
-// The order: a name, its own or another, holding every word before a match that needs the context;
-// then a place of 200,000 people or more, the whole name typed, its own name before another, a
-// bigger band, and the most people. Far from anyone, a namesake is likelier meant than a town that
-// only starts with the words. Then by name and context, so one question always has one answer.
-const FIND = `
-with hits as (
-  select p.id as place, case when p.id in (select rowid from words where words match $named) then 0 else 2 end as kind,
-    null as other, instr($typed, ' ' || p.folded || ' ') > 0 as whole
-  from words join places p on p.id = words.rowid
-  where words match $all
-  union all
-  select n.place, 1, n.uses || ' ' || n.name, instr($typed, ' ' || n.folded || ' ') > 0
-  from others join names n on n.id = others.rowid
-  where others match $all
-), best as (
-  select place, min(kind) as kind,
-    max(case when kind <> 1 then whole end) as ownWhole, max(case when kind = 1 then whole end) as otherWhole,
-    group_concat(other, char(10)) as others
-  from hits group by place
-)
-select ${SHOWN}, b.kind, b.others
-from best b join places p on p.id = b.place
-order by b.kind < 2 desc, p.band >= ${BIG} desc, case when b.kind = 1 then b.otherWhole else b.ownWhole end desc,
-  b.kind, p.band desc, p.people desc, p.name, p.context
-limit ${MAX}`
-
-// Nearest's order: nearest, then a bigger band, the most people, then by name and context. The box
-// is searched in one or two pieces of longitude, two where it crosses 180 degrees.
-const NEAREST = `
-select ${SHOWN}, km from (
-  select p.*, ${DISTANCE} as km from spots s join places p on p.id = s.id
-  where s.minLat <= $north and s.maxLat >= $south
-    and ((s.minLon <= $east and s.maxLon >= $west) or (s.minLon <= $east2 and s.maxLon >= $west2))
-) p order by km, band desc, people desc, name, context limit ${MAX}`
-/** Half-widths of the box, in degrees, tried in turn until its inner circle holds the 8th place. */
-const BOXES = [0.05, 0.2, 1, 5, 30, 180]
-const KM_PER_DEGREE = (Math.PI / 180) * 6371.0088
+/** A quadtree's square holding more places than this is split in four; else its places are read. */
+const LEAF = 16
 
 /**
  * Of the other names that matched, each with how many towns use its spelling, the one to show. A
@@ -211,14 +235,36 @@ export function captionOf(answers: Array<{ caption: string; radiusKm: number }>,
 
 export type Places = ReturnType<typeof openPlaces>
 
-/** The file, read-only. A missing file stops whoever opens it, naming it. */
+type Row = Record<string, unknown>
+/** How a place matched: `kind` 0 its own name holding every word, 1 another of its names, 2 its name and context together; `whole`, the name that matched typed whole; `others`, every other name of it that holds every word. */
+type Hit = { p: Row; kind: number; whole: boolean; others: Row[] }
+
+/** The file, read-only. A missing file, or one of another layout, stops whoever opens it, naming it. */
 export function openPlaces(file: string) {
   if (!existsSync(file)) throw new Error(`${file} is missing: npm run places makes it`)
   const db = new DatabaseSync(file, { readOnly: true })
-  const finding = db.prepare(FIND)
-  const near = db.prepare(NEAREST)
-  const kept = db.prepare('select key, value from about')
-  const shown = (r: Record<string, unknown>, name = r.name as string): Place => ({
+  const statements = () => ({
+    firstWords: db.prepare(`select rowid as id from words where words match ? limit ${MAX}`),
+    firstOwns: db.prepare(`select rowid as id from owns where owns match ? limit ${MAX}`),
+    // SQLite gives distinct rows in the order it reads them: here, by the names' ids, so by place.
+    firstOthers: db.prepare(`select distinct n.place as id from others join names n on n.id = others.rowid where others match ? limit ${MAX}`),
+    named: db.prepare('select * from places where folded in (select value from json_each(?)) order by id'),
+    otherNamed: db.prepare('select place, folded from names where folded in (select value from json_each(?)) order by id'),
+    namesOf: db.prepare('select name, folded, uses from names where place = ?'),
+    place: db.prepare('select * from places where id = ?'),
+    // A number is bound as a real: z's are cast back to integers, as the index on z holds them.
+    many: db.prepare(`select count(*) as n from (select 1 from places where z between cast(? as integer) and cast(? as integer) limit ${LEAF + 1})`),
+    inside: db.prepare('select id, lat, lon from places where z between cast(? as integer) and cast(? as integer)'),
+    kept: db.prepare('select key, value from about'),
+  })
+  let s: ReturnType<typeof statements>
+  try {
+    s = statements()
+  } catch {
+    db.close()
+    throw new Error(`${file} is not a place file this index reads: npm run places makes one`)
+  }
+  const shown = (r: Row, name = r.name as string): Place => ({
     name,
     context: r.context as string,
     caption: alone(name, r.name as string, r.within as string),
@@ -228,41 +274,137 @@ export function openPlaces(file: string) {
     country: r.country as string,
   })
 
-  /** Up to 8 places one of whose names, or whose name and context, hold every word, best first; none for too few letters or too many characters. */
+  /**
+   * Up to 8 places one of whose names, or whose name and context, hold every word (each word starts
+   * a word there), best first; none for too few letters or too many characters.
+   *
+   * The order: a name, its own or another, holding every word before a match that needs the
+   * context; then a place of 200,000 people or more, the whole name typed, its own name before
+   * another, a bigger band, and the most people. Far from anyone, a namesake is likelier meant than
+   * a town that only starts with the words. Then by name and context, so one question always has
+   * one answer: that is, by id.
+   *
+   * The text search lists the places that match, biggest first, and only the first 8 of each list
+   * are read; how each matched is worked out here, on its text. Those lists, and the places one of
+   * whose names is typed whole, hold the 8 best. A place whose name that matched is not typed whole
+   * and is left out of its list has 8 before it in that list, each as good at every step of the
+   * order: in `words` for a match that needs the context, in `owns` for its own name, in `others`
+   * for another. A place whose name is typed whole is among the first 8 of that name, its own or
+   * another, that match as it does.
+   */
   function find(question: string): Place[] {
-    const all = words(question)
-    if (!all.length || question.length > MAX_LENGTH || all.join('').length < MIN_LETTERS) return []
-    const match = all.map((w) => `"${w}"*`).join(' ')
-    const found = finding.all({ $all: match, $named: `name : (${match})`, $typed: ` ${fold(question)} ` })
-    const others = (r: Record<string, unknown>) => (r.others as string).split('\n').map((o) => ({ uses: Number(o.slice(0, o.indexOf(' '))), name: o.slice(o.indexOf(' ') + 1) }))
-    return found.map((r) => shown(r, r.kind === 1 ? closest(question, others(r)) : (r.name as string)))
+    const typedWords = words(question)
+    if (!typedWords.length || question.length > MAX_LENGTH || typedWords.join('').length < MIN_LETTERS) return []
+    // Each word once, and none that starts another: a word that starts with "san" starts with "sa".
+    const need = [...new Set(typedWords)].filter((w, _, all) => !all.some((v) => v !== w && v.startsWith(w)))
+    const holds = (text: string) => {
+      const ws = text.split(' ')
+      return need.every((w) => ws.some((t) => t.startsWith(w)))
+    }
+    const match = need.map((w) => `"${w}"*`).join(' ') + (need.length >= MARKED_FROM ? ` "§${need.length}"` : '')
+    const typed = ` ${typedWords.join(' ')} `
+    const seen = new Map<number, Hit | null>()
+    const inAll = (p: Row) => holds([p.folded as string, fold(p.context as string)].filter(Boolean).join(' '))
+    const hit = (p: Row): Hit | null => {
+      const id = p.id as number
+      if (seen.has(id)) return seen.get(id)!
+      const all = inAll(p)
+      const others = s.namesOf.all(id).filter((n) => holds(n.folded as string))
+      const kind = all && holds(p.folded as string) ? 0 : others.length ? 1 : all ? 2 : -1
+      const whole = kind === 1 ? others.some((n) => typed.includes(` ${n.folded} `)) : typed.includes(` ${p.folded} `)
+      const h = kind < 0 ? null : { p, kind, whole, others }
+      seen.set(id, h)
+      return h
+    }
+    const byId = (id: number) => (seen.has(id) ? seen.get(id)! : hit(s.place.get(id)!))
+
+    // The first 8 whose name and context hold the words; if there are 8, the first 8 whose own name
+    // does, which those may not reach; and the first 8 with another name that does.
+    const ids = s.firstWords.all(match).map((r) => r.id as number)
+    for (const id of ids) byId(id)
+    if (ids.length === MAX) for (const r of s.firstOwns.all(match)) byId(r.id as number)
+    for (const r of s.firstOthers.all(match)) byId(r.id as number)
+    // Every run of the words typed, as a whole name: the first 8 of each own name whose name and
+    // context hold the words, and of each other name, which holds them all or none, the first 8
+    // places it is the name that matched of.
+    const runs = new Set<string>()
+    for (let i = 0; i < typedWords.length; i++) for (let j = i + 1; j <= typedWords.length; j++) runs.add(typedWords.slice(i, j).join(' '))
+    const own = new Map<string, number>()
+    for (const p of s.named.all(JSON.stringify([...runs]))) {
+      const n = own.get(p.folded as string) ?? 0
+      if (n === MAX || !inAll(p)) continue
+      hit(p)
+      own.set(p.folded as string, n + 1)
+    }
+    const otherRuns = [...runs].filter(holds)
+    const other = new Map<string, Set<number>>()
+    if (otherRuns.length)
+      for (const n of s.otherNamed.all(JSON.stringify(otherRuns))) {
+        const places = other.get(n.folded as string) ?? new Set<number>()
+        other.set(n.folded as string, places)
+        if (places.size < MAX && byId(n.place as number)?.kind === 1) places.add(n.place as number)
+      }
+
+    const order = (h: Hit) => [h.kind < 2 ? 0 : 1, (h.p.band as number) >= BIG ? 0 : 1, h.whole ? 0 : 1, h.kind, h.p.id as number]
+    const before = (a: Hit, b: Hit) => {
+      const x = order(a), y = order(b)
+      const i = x.findIndex((v, j) => v !== y[j])
+      return i === -1 ? 0 : x[i]! - y[i]!
+    }
+    return [...seen.values()]
+      .filter((h): h is Hit => h !== null)
+      .sort(before)
+      .slice(0, MAX)
+      .map((h) => shown(h.p, h.kind === 1 ? closest(question, h.others.map((n) => ({ name: n.name as string, uses: n.uses as number }))) : (h.p.name as string)))
   }
 
-  /** Up to 8 places nearest the point, nearest first; none for a point off the globe. */
+  /**
+   * Up to 8 places nearest the point, within FAR_KM, nearest first, then by id (a bigger band, the
+   * most people, then by name and context); none for a point off the globe.
+   *
+   * A search of the quadtree z draws, nearest first: one queue holds squares, each at the fewest
+   * kilometres any point in it can be, and places, each at its own. A square of more than LEAF
+   * places is split in four, a smaller one gives its places; the first 8 places out of the queue
+   * are the nearest. So it reads the squares near the point and the places in the few smallest,
+   * however far the nearest town is.
+   */
   function nearest(point: Point): Place[] {
     const lat = round2(point.lat), lon = round2(point.lon)
     if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) return []
-    let found: Array<Record<string, unknown>> = []
-    for (const d of BOXES) {
-      // A box that reaches a pole takes every longitude, since they all meet there.
-      const pole = Math.abs(lat) + d >= 90
-      const west = pole ? -180 : lon - d, east = pole ? 180 : lon + d
-      found = near.all({
-        $lat: lat,
-        $lon: lon,
-        $north: lat + d,
-        $south: lat - d,
-        $west: Math.max(west, -180),
-        $east: Math.min(east, 180),
-        // The piece across 180 degrees, or nothing.
-        $west2: east > 180 ? -180 : west < -180 ? west + 360 : 1,
-        $east2: east > 180 ? east - 360 : west < -180 ? 180 : 0,
-      })
-      // The box's inner circle: as far as the box reaches on every side.
-      const inner = d * KM_PER_DEGREE * (pole ? 1 : Math.cos(((Math.abs(lat) + d) * Math.PI) / 180))
-      if (found.length === MAX && (found[MAX - 1]!.km as number) <= inner) break
+    type Item = { km: number; id: number; level: number; x: number; y: number }
+    // Nearer first; at one distance a square before a place, so none in it is passed over; then by id.
+    const after = (a: Item, b: Item) => (a.km !== b.km ? a.km > b.km : (a.level < 0) !== (b.level < 0) ? a.level < 0 : a.id > b.id)
+    const queue: Item[] = []
+    const put = (item: Item) => {
+      let lo = 0, hi = queue.length
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        if (after(item, queue[mid]!)) lo = mid + 1
+        else hi = mid
+      }
+      queue.splice(lo, 0, item)
     }
-    return found.map((r) => shown(r))
+    put({ km: 0, id: 0, level: 0, x: 0, y: 0 })
+    const found: number[] = []
+    while (queue.length && found.length < MAX) {
+      const it = queue.shift()!
+      if (it.km > FAR_KM) break
+      if (it.level < 0) {
+        found.push(it.id)
+        continue
+      }
+      const from = zAt(it.level, it.x, it.y), to = from + 4 ** (Z_BITS - it.level) - 1
+      if (it.level < Z_BITS && (s.many.get(from, to)!.n as number) > LEAF) {
+        const level = it.level + 1, side = 2 ** level
+        for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) {
+          const x = it.x * 2 + dx, y = it.y * 2 + dy
+          // A little nearer than it is, so a rounding never puts a square after a place in it.
+          const d = kmToBox(lat, lon, -90 + (y * 180) / side, -90 + ((y + 1) * 180) / side, -180 + (x * 360) / side, -180 + ((x + 1) * 360) / side)
+          put({ km: Math.max(0, d - 1e-6), id: 0, level, x, y })
+        }
+      } else for (const p of s.inside.all(from, to)) put({ km: km(lat, lon, p.lat as number, p.lon as number), id: p.id as number, level: -1, x: 0, y: 0 })
+    }
+    return found.map((id) => shown(s.place.get(id)!))
   }
 
   return {
@@ -274,15 +416,18 @@ export function openPlaces(file: string) {
       const first = find(question)[0]
       return first ? { lat: first.lat, lon: first.lon, radiusKm: first.radiusKm, name: first.caption } : null
     },
-    /** A circle's name, or null: for a point off the globe, or a radius that is no number of kilometres. */
+    /** A circle's name, or null: for a point off the globe or with no town within FAR_KM, or a radius that is no number of kilometres. */
     caption(circle: Circle): string | null {
       if (!(Number.isFinite(circle.radiusKm) && circle.radiusKm >= 0)) return null
       return captionOf(nearest(circle), circle.radiusKm)
     },
     /** When the file was built, from what, and how many places it holds. */
     about(): About {
-      return Object.fromEntries(kept.all().map((r) => [r.key as string, JSON.parse(r.value as string)])) as About
+      return Object.fromEntries(s.kept.all().map((r) => [r.key as string, JSON.parse(r.value as string)])) as About
     },
-    close: () => db.close(),
+    /** Closes the file; once closed, nothing more. */
+    close: () => {
+      if (db.isOpen) db.close()
+    },
   }
 }

@@ -5,6 +5,7 @@ standard/
 **/node_modules
 host/data
 index/data
+index/places.sqlite*
 verifier/data
 verifier/models
 verifier/test/faces

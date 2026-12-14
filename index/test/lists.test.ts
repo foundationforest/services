@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { Index } from '../src/index.ts'
 import { checkHosts, checkVerifiers, readLists } from '../src/lists.ts'
-import { LISTED, scratch } from './world.ts'
+import { LISTED, samplePlaces, scratch } from './world.ts'
 
 test('the lists as shipped: the foundation\'s host, and the verifier\'s three keys', () => {
   const lists = readLists()
@@ -59,7 +59,7 @@ test('a list that is not exactly right stops the start, and says why', () => {
 test('its file is its own, in index/ inside DATA_DIR: what else is there stays, and a file it did not make is refused', async () => {
   const dataDir = scratch()
   writeFileSync(join(dataDir, 'index.sqlite'), 'the old index\'s file')
-  const index = new Index({ dataDir, lists: { hosts: ['https://host.example'], verifiers: LISTED }, url: 'https://index.test', log: () => {} })
+  const index = new Index({ dataDir, lists: { hosts: ['https://host.example'], verifiers: LISTED }, url: 'https://index.test', log: () => {}, places: await samplePlaces() })
   await index.close()
   assert.deepEqual(readdirSync(dataDir).sort(), ['index', 'index.sqlite'])
   assert.deepEqual(readdirSync(join(dataDir, 'index')), ['index.sqlite'])
@@ -69,5 +69,6 @@ test('its file is its own, in index/ inside DATA_DIR: what else is there stays, 
   const db = new DatabaseSync(join(other, 'index', 'index.sqlite'))
   db.exec('CREATE TABLE something (x)')
   db.close()
-  assert.throws(() => new Index({ dataDir: other, lists: { hosts: ['https://host.example'], verifiers: LISTED }, url: 'https://index.test' }), /is not this index's file/)
+  const places = await samplePlaces()
+  assert.throws(() => new Index({ dataDir: other, lists: { hosts: ['https://host.example'], verifiers: LISTED }, url: 'https://index.test', places }), /is not this index's file/)
 })

@@ -15,7 +15,8 @@
 #   index     its type-check and its tests: reading the host, which its tests start, through its
 #             fetch guard, with real verification proofs; hosts that lie; which proofs and folders
 #             count; counting per path against whole counts; listings and search in markets of the
-#             pinned shapes; a stop mid-pass and mid-count; the guard's refusals; its README's tables
+#             pinned shapes; place names, from a small GeoNames sample its tests serve; a stop
+#             mid-pass and mid-count; the guard's refusals; its README's tables
 #
 # Not here: check-host.yml, run by hand, the host check against a running copy of the host.
 #
