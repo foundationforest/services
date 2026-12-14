@@ -16,8 +16,9 @@
 #             fetch guard, with real verification proofs; hosts that lie; which proofs and folders
 #             count; counting per path against whole counts; listings and search in markets of the
 #             pinned shapes; reviews, reports and connections with real handshakes, and the links
-#             they hang on; what lists/removed.json removes; a file of an older layout; a stop
-#             mid-pass and mid-count; the guard's refusals; its README's tables
+#             they hang on, judged in short transactions, against one long one; what
+#             lists/removed.json removes; a file of an older layout; a stop mid-pass and mid-count;
+#             the guard's refusals; its README's tables
 #
 # Not here: check-host.yml, run by hand, the host check against a running copy of the host.
 #

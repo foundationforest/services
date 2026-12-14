@@ -112,8 +112,9 @@ current one: whether there is one and whether it deletes, its `start`, its keys,
 names that this index reads. Else it views the paths that changed and those holding something that
 does not count, and checks its proofs again, from the entries held, for its label and the list: a
 forged or repeated profile entry, or the same keys written again, costs one profile check, not every
-listing's. It views 50 paths at a time, with requests answered between, and writes its answer in one
-transaction at the end.
+listing's. It views 50 paths at a time, with requests answered between, and writes its answer and its
+listings in one transaction at the end; its reviews, reports and connections follow, judged in
+transactions of about 50 ms each ([Reviews, reports and connections](#reviews-reports-and-connections)).
 
 ### What the count drops
 
@@ -248,11 +249,14 @@ verification proof that counts makes a folder count.
 **What waits, and what is judged again.** An entry waits on one folder: the folder its subject
 names, while it has no link, or the giver of the handshake a writer's newest carries, while the giver
 has no link to the profile id it is about. When a folder gets a link, what waits on it is judged
-again, a few hundred at a time with requests answered between; nothing is found by walking. When a
-folder's own count changes whether it counts, its profile id or its label, its own reviews, reports
-and connections are judged again from what is held, as its listings are worked out again, and so is
-every one when `SHAPES` changes. Reports about a profile id are kept as a count; each is shown in its
-writer's folder.
+again; nothing is found by walking. When a folder's own count changes whether it counts, its profile
+id or its label, its own reviews, reports and connections are queued, in its count's transaction, to
+be judged again from what is held, as its listings are worked out again, and so is every one when
+`SHAPES` changes. Judging reads the shapes' check and the handshake, about 1.5 ms an entry that
+carries one, so it runs in transactions of about 50 ms each, with requests answered between, those
+at a count's paths right after it; what is not judged yet stays queued, so a stop loses nothing, and
+till it is judged an entry shows what it said before. Reports about a profile id are kept as a
+count; each is shown in its writer's folder.
 
 ### The handshake
 
@@ -543,8 +547,10 @@ this README's tables and three of its promises to the code.
   its label judges again its own reviews, reports and connections as well as its listings, from
   what is held.
 - When a folder gets or loses a link, what waits on it is queued in one write, about 4 ms for
-  10,000. A folder's own reviews, reports and connections are written in its count's one
-  transaction, as its listings are: 10,000 with handshakes hold every request for 8 to 14 s.
+  10,000. A folder's own reviews, reports and connections are judged after its count, about 50 ms at
+  a time, so 10,000 with handshakes take 15 to 20 s to show what changed. Its listings are worked
+  out in its count's one transaction: a folder of 2,000 that starts or stops counting holds every
+  request for about 0.1 to 0.2 s.
 - After its lists change, its answers follow the old lists till the next count ends, while `GET /`
   shows the new ones at once.
 - If its clock steps back, an entry it counted while up to ten minutes ahead keeps counting till its

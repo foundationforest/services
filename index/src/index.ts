@@ -44,6 +44,8 @@ export type IndexOptions = {
   shapes?: Pinned
   /** Its choices, CHOICES unless a test changes some. */
   choices?: Partial<Choices>
+  /** How long one transaction of judging runs, TURN_MS (feedback.ts) unless a test gives its own. */
+  turnMs?: number
 }
 
 export const READ_SECONDS = 30
@@ -60,6 +62,7 @@ export class Index {
   readonly log: (line: string) => void
   readonly pinned: Pinned
   readonly choices: Choices
+  private readonly turnMs: number | undefined
   private readonly fetch: typeof fetch
   private readonly afterPage: ReadContext['afterPage']
   private readonly afterCount: CountContext['afterCount']
@@ -88,6 +91,7 @@ export class Index {
     this.log = o.log ?? ((line) => console.log(line))
     this.afterPage = o.afterPage
     this.afterCount = o.afterCount
+    this.turnMs = o.turnMs
     this.start()
   }
 
@@ -191,7 +195,7 @@ export class Index {
       s.run(`INSERT OR IGNORE INTO touched_at (folder, path) SELECT DISTINCT folders.folder, entries.path ${due} AND entries.path != ?`, now, MAX_FUTURE_MS, now + MAX_FUTURE_MS, PROFILE_PATH)
     })
     const listings = { pinned: this.pinned, cellDegrees: this.choices.cellDegrees }
-    const feedback = { pinned: this.pinned, linkYears: this.choices.linkYears }
+    const feedback = { pinned: this.pinned, linkYears: this.choices.linkYears, ...(this.turnMs !== undefined && { turnMs: this.turnMs }) }
     const stop = this.stopping.signal
     await relist({ store: s, ...listings, stop, turn: nextTurn })
     await judgeMove({ store: s, ...feedback, stop })

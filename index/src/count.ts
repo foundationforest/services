@@ -15,8 +15,11 @@
 // before and the current one: whether there is one and whether it deletes, its start, its keys, and
 // the hosts it names that this index reads. Else it views the paths touched and those it holds
 // something of that does not count, and checks its proofs again, for its label and the list. Its
-// views go 50 paths at a time, with a turn for requests between; its answer is written in one
-// transaction at the end, as a path's is.
+// views go 50 paths at a time, with a turn for requests between; its answer and its listings are
+// written in one transaction at the end, as a path's are. Its reviews, reports and connections at the
+// paths worked out are put after it, paced (feedback.ts), each path left touched till it is put, so a
+// stop leaves the rest to count again; when whether it counts, its profile id or its label changed,
+// every other one it holds is queued to judge again (`rejudge`).
 //
 // Then each current verification proof under a key the list names is checked with the standard's
 // `checkVerificationProof`. What cannot count is dropped, in the same transaction as the answer: a
@@ -48,9 +51,10 @@
 // applied to it each time.
 //
 // Each current listing gets its row in the same transaction (listings.ts); when whether the folder
-// counts, or its label, changes, its other listings are worked out again from the entries held. So
-// does each current review, report and connection (feedback.ts), when its profile id changes too; a
-// handshake's signature is checked before the transaction, once per entry.
+// counts, or its label, changes, its other listings are worked out again from the entries held. Each
+// current review, report and connection gets its row after it, paced, and the others are queued to
+// judge again, when its profile id changes too (feedback.ts); a handshake's signature is checked
+// before the transaction, once per entry.
 //
 // Links (`links`): each folder and profile id it has counted with, the first time in the order made
 // (`n`). A link is kept while its folder counts with that profile id; once it does not, whatever
@@ -75,7 +79,7 @@
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { type Entry, MAX_FUTURE_MS, PROFILE_PATH, checkProfileSignature, hostsOf, isDelete, isNewer, keysOf, readEntry, startOf, viewFolder } from '@foundationforest/hosts'
 import { checkVerificationProof } from '@foundationforest/verifiers'
-import { type FeedbackContext, carriesHandshake, dueLinks, handshakeSigned, linkFolder, putFeedback, rejudgeFolder, writerOf } from './feedback.ts'
+import { type FeedbackContext, type ToPut, type WriterState, carriesHandshake, dueLinks, handshakeSigned, linkFolder, putPaced, rejudgeFolder, writerOf } from './feedback.ts'
 import { type ListingContext, putListing, relistFolder } from './listings.ts'
 import type { Removed, Verifier } from './lists.ts'
 import { LISTINGS, PROOFS, isListing, kindOf } from './paths.ts'
@@ -99,6 +103,9 @@ type Proof = { path: string; key: string; entry: Entry; label: string | null; ch
 type Held = { host: string; cursor: number; e: Entry }
 /** An entry kept that does not count, as `folders.ignored` lists it: viewFolder's reason, or `unnamed`, from a host its profile entry does not name. */
 type Ignored = { entry: string; path: string; why: string }
+
+/** The state of a folder that counts for nothing. */
+const NONE: WriterState = { counts: false, label: null, profileId: null }
 
 /** Paths a view takes at a time when a folder is counted whole. */
 const PATHS_A_VIEW = 50
@@ -187,32 +194,42 @@ function dependsOn(e: Entry | null, hosts: string[]): string {
   return JSON.stringify({ start: startOf(body), keys, hosts: hostsOf(body).filter((h) => hosts.includes(h)) })
 }
 
-/** What a folder with nothing held leaves: its listings, reviews, reports and connections go, its links end, and so do its proofs and its answer. Inside a transaction. */
-function forget(c: CountContext, folder: string): void {
+/**
+ * What a folder with nothing held leaves: its listings go, its links end, and so do its proofs and
+ * its answer. Inside a transaction. Its reviews, reports and connections go after it, paced, each
+ * path left touched till then: what it gives back.
+ */
+function forget(c: CountContext, folder: string): ToPut[] {
   const { store, now } = c
   const state = writerOf(store, folder)
   const ctx: ListingContext = { store, ...c.listings }
   const fctx: FeedbackContext = { store, ...c.feedback }
   for (const r of store.all('SELECT id FROM listings WHERE folder = ?', folder)) putListing(ctx, folder, String(r.id), null, state)
-  for (const r of store.all('SELECT path FROM feedback WHERE folder = ?', folder)) putFeedback(fctx, folder, String(r.path), null, state)
   linkFolder(fctx, folder, null, null, now)
   toCheck(store, folder, null)
   store.run('DELETE FROM proofs WHERE folder = ?', folder)
   store.run('DELETE FROM folders WHERE folder = ?', folder)
   store.run('DELETE FROM touched WHERE folder = ?', folder)
-  store.run('DELETE FROM touched_at WHERE folder = ?', folder)
+  store.run('DELETE FROM touched_at WHERE folder = ? AND path NOT IN (SELECT path FROM feedback WHERE folder = ?)', folder, folder)
+  store.run('INSERT OR IGNORE INTO touched_at (folder, path) SELECT folder, path FROM feedback WHERE folder = ?', folder)
+  return store.all('SELECT path FROM feedback WHERE folder = ? ORDER BY path', folder).map((r) => ({ path: String(r.path), current: null }))
+}
+
+/** The reviews, reports and connections a count left, put paced, then the count is done. */
+async function finish(c: CountContext, folder: string, viewed: number, items: ToPut[], state: WriterState, again: boolean): Promise<void> {
+  const finished = await putPaced({ store: c.store, ...c.feedback, ...(c.stop && { stop: c.stop }) }, folder, items, state, again)
+  if (finished) c.afterCount?.(folder, viewed)
 }
 
 async function countFolder(c: CountContext, folder: string, listed: Map<string, Verifier>, ended: Map<string, number>): Promise<void> {
   const { store, now } = c
   // A folder removed.json names alone: every entry of it goes, from every host, and nothing is viewed.
   if (c.removed?.folders.has(folder)) {
-    store.tx(() => {
+    const gone = store.tx(() => {
       store.run('DELETE FROM entries WHERE folder = ?', folder)
-      forget(c, folder)
+      return forget(c, folder)
     })
-    c.afterCount?.(folder, 0)
-    return
+    return finish(c, folder, 0, gone, NONE, false)
   }
   const removed = c.removed?.entries.get(folder)
   const dropped: Held[] = []
@@ -363,16 +380,24 @@ async function countFolder(c: CountContext, folder: string, listed: Map<string, 
   const ctx: ListingContext = { store, ...c.listings }
   const fctx: FeedbackContext = { store, ...c.feedback }
   const workedText = JSON.stringify(paths)
+  // Its reviews, reports and connections are put after the transaction, paced: their paths stay touched till then.
+  const said = paths.filter((p) => kindOf(p))
+  const saidText = JSON.stringify(said)
+  /** What is put after the transaction, with the folder's state and whether it changed. */
+  let left: { items: ToPut[]; state: WriterState; again: boolean } = { items: [], state: NONE, again: false }
 
   store.tx(() => {
     for (const h of dropped) store.run('DELETE FROM entries WHERE host = ? AND id = ?', h.host, h.e.id)
     if (whole) {
       store.run('DELETE FROM touched WHERE folder = ?', folder)
-      store.run('DELETE FROM touched_at WHERE folder = ?', folder)
+      store.run('DELETE FROM touched_at WHERE folder = ? AND path NOT IN (SELECT value FROM json_each(?))', folder, saidText)
     } else {
-      store.run('DELETE FROM touched_at WHERE folder = ? AND path IN (SELECT value FROM json_each(?))', folder, workedText)
+      store.run('DELETE FROM touched_at WHERE folder = ? AND path IN (SELECT value FROM json_each(?)) AND path NOT IN (SELECT value FROM json_each(?))', folder, workedText, saidText)
     }
-    if (!store.get('SELECT 1 FROM entries WHERE folder = ? LIMIT 1', folder)) return forget(c, folder)
+    if (!store.get('SELECT 1 FROM entries WHERE folder = ? LIMIT 1', folder)) {
+      left = { items: forget(c, folder), state: NONE, again: false }
+      return
+    }
     const state = writerOf(store, folder)
     toCheck(store, folder, whole ? null : workedText)
     if (whole) store.run('DELETE FROM proofs WHERE folder = ?', folder)
@@ -408,12 +433,14 @@ async function countFolder(c: CountContext, folder: string, listed: Map<string, 
     const after = { counts: why === null, label, profileId: why === null ? [...ids][0]! : null }
     linkFolder(fctx, folder, after.profileId, label, now)
 
-    // Its listings, reviews, reports and connections: those at the paths worked out from their current
-    // entry, and when the folder's state changed, the others from theirs.
+    // Its listings: those at the paths worked out from their current entry, and when the folder's
+    // state changed, the others from theirs. Its reviews, reports and connections at the paths worked
+    // out are put after, paced, and when its state changed, every one it holds is queued to judge
+    // again (judgeQueued), but for those, which are judged as they are put.
     const changed = state.counts !== after.counts || state.label !== after.label
     const moved = changed || state.profileId !== after.profileId
     const done = new Set<string>()
-    const said = new Set<string>()
+    const items: ToPut[] = []
     for (const path of paths) {
       const e = current.get(path)
       const at = e && !isDelete(e) ? { id: e.id, fields: e.fields } : null
@@ -421,15 +448,13 @@ async function countFolder(c: CountContext, folder: string, listed: Map<string, 
         const id = path.slice(LISTINGS.length)
         done.add(id)
         putListing(ctx, folder, id, at, after, changed)
-      } else if (kindOf(path)) {
-        said.add(path)
-        putFeedback(fctx, folder, path, at, after, moved, at ? signatures.get(at.id) : undefined)
-      }
+      } else if (kindOf(path)) items.push({ path, current: at, signed: at ? signatures.get(at.id) : undefined })
     }
     if (changed) relistFolder(ctx, folder, after, done)
-    if (moved) rejudgeFolder(fctx, folder, after, said)
+    if (moved) rejudgeFolder(store, folder)
+    left = { items, state: after, again: moved }
   })
-  c.afterCount?.(folder, viewed)
+  return finish(c, folder, viewed, left.items, left.state, left.again)
 }
 
 /** A current proof entry, checked under a key the list names; its check kept from before when it is the same entry for the same label. */

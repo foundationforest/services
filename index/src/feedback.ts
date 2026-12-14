@@ -47,7 +47,13 @@
 // What waits (`waits`): an entry whose subject names a folder with no link, whatever it fails, and a
 // writer's newest whose handshake's giver has no link to the profile id it is about. When a folder
 // gets a link, what waits on it is judged again (`rejudge`); when a link is taken away (`dropLink`),
-// what hangs on it, what names its folder, and its folder's own are. Nothing is found by walking.
+// what hangs on it, what names its folder, and its folder's own are; when a folder's count changes
+// whether it counts, its profile id or its label, its own are. Nothing is found by walking.
+//
+// Judging reads the shapes' check and each handshake, about 1.5 ms an entry with one, so no
+// transaction judges for long: each commits after `turnMs`, the entry it is on included, and gives
+// requests a turn before the next (`putPaced`, `judgeQueued`, `judgeMove`). What is not judged yet
+// stays queued (`touched_at`, `rejudge`, `judged_with`), so a stop between two loses nothing.
 
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { readSigned } from '@foundationforest/conversations'
@@ -81,7 +87,43 @@ export function writerOf(store: Store, folder: string): WriterState {
   return { counts: f?.counts === 1, label: (f?.label as string | null | undefined) ?? null, profileId: f?.counts === 1 ? String(f.profile_id) : null }
 }
 
-export type FeedbackContext = { store: Store; pinned: Pinned; linkYears: number }
+/** How long, in ms, one transaction of judging runs before it commits and requests get a turn. */
+export const TURN_MS = 50
+
+/** `turnMs`: TURN_MS unless a test gives its own. */
+export type FeedbackContext = { store: Store; pinned: Pinned; linkYears: number; turnMs?: number }
+
+/** Runs `step` on each item in turn, in transactions of about `turnMs` each, with a turn for requests between: at least one item a transaction. Whether it got through them all before a stop. */
+async function paced<T>(c: FeedbackContext & { stop?: AbortSignal }, items: T[], step: (item: T) => void): Promise<boolean> {
+  const ms = c.turnMs ?? TURN_MS
+  let at = 0
+  while (at < items.length) {
+    if (c.stop?.aborted) return false
+    const start = performance.now()
+    c.store.tx(() => {
+      do step(items[at++]!)
+      while (at < items.length && performance.now() - start < ms)
+    })
+    if (at < items.length) await nextTurn()
+  }
+  return true
+}
+
+/** A path of a folder to put, with its current entry (null: none) and its handshake's check. */
+export type ToPut = { path: string; current: Current | null; signed?: number | null }
+
+/**
+ * A folder's paths put after its count's transaction, paced (`paced`): each path's `touched_at` row
+ * goes in the transaction that puts it, so a stop leaves the rest to count again, and when `again`
+ * its `rejudge` row goes too, since it is judged now. Whether it got through them all.
+ */
+export function putPaced(c: FeedbackContext & { stop?: AbortSignal }, folder: string, items: ToPut[], state: WriterState, again: boolean): Promise<boolean> {
+  return paced(c, items, (i) => {
+    putFeedback(c, folder, i.path, i.current, state, again, i.signed)
+    c.store.run('DELETE FROM touched_at WHERE folder = ? AND path = ?', folder, i.path)
+    if (again) c.store.run('DELETE FROM rejudge WHERE folder = ? AND path = ?', folder, i.path)
+  })
+}
 
 /** The time `years` calendar years after `time`, in UTC. */
 export function yearsAfter(time: number, years: number): number {
@@ -311,14 +353,9 @@ export function putFeedback(c: FeedbackContext, folder: string, path: string, cu
   if (row?.ranked === 1) settle(store, row.kind, row.writer, row.about, { folder, path, fields: current!.fields })
 }
 
-/** Every review, report and connection of a folder judged again from its entry, held: its folder changed, not the entry. */
-export function rejudgeFolder(c: FeedbackContext, folder: string, state: WriterState, skip: Set<string> = new Set()): void {
-  for (const r of c.store.all('SELECT path, entry FROM feedback WHERE folder = ?', folder)) {
-    const path = String(r.path)
-    if (skip.has(path)) continue
-    const fields = fieldsOf(c.store, { folder, path, entry: r.entry })
-    putFeedback(c, folder, path, fields && { id: String(r.entry), fields }, state, true)
-  }
+/** Every review, report and connection of a folder queued to judge again (`judgeQueued`): its folder changed, not the entry. One write. */
+export function rejudgeFolder(store: Store, folder: string): void {
+  store.run('INSERT OR IGNORE INTO rejudge (folder, path) SELECT folder, path FROM feedback WHERE folder = ?', folder)
 }
 
 /** One row judged again from its entry, held, with its folder's state now. */
@@ -382,19 +419,17 @@ export async function dueLinks(c: FeedbackContext & { now: number; stop?: AbortS
   }
 }
 
-/** What waits, judged again once what it waited on changed: `page` at a time, each in one transaction, with a turn for requests between. */
+/** What waits, judged again once what it waited on changed: `page` read at a time, judged paced (`paced`). */
 export async function judgeQueued(c: FeedbackContext & { stop?: AbortSignal; page?: number }): Promise<void> {
   const { store } = c
   for (;;) {
-    if (c.stop?.aborted) return
     const queued = store.all('SELECT folder, path FROM rejudge LIMIT ?', c.page ?? 200)
     if (!queued.length) return
-    store.tx(() => {
-      for (const q of queued) {
-        store.run('DELETE FROM rejudge WHERE folder = ? AND path = ?', q.folder, q.path)
-        rejudgeRow(c, String(q.folder), String(q.path))
-      }
+    const done = await paced(c, queued, (q) => {
+      store.run('DELETE FROM rejudge WHERE folder = ? AND path = ?', q.folder, q.path)
+      rejudgeRow(c, String(q.folder), String(q.path))
     })
+    if (!done) return
     await nextTurn()
   }
 }
@@ -411,14 +446,19 @@ export async function judgeMove(c: FeedbackContext & { stop?: AbortSignal; page?
     const at = store.get('SELECT at FROM judged_with')?.at
     if (at === null || at === undefined) return
     const rows = store.all('SELECT rowid AS r, folder, path FROM feedback WHERE rowid < ? ORDER BY rowid DESC LIMIT ?', at, c.page ?? 200)
-    store.tx(() => {
-      for (const r of rows) rejudgeRow(c, String(r.folder), String(r.path))
-      if (rows.length) store.run('UPDATE judged_with SET at = ?', Number(rows.at(-1)!.r))
-      else {
+    if (!rows.length) {
+      store.tx(() => {
         store.run('UPDATE judged_with SET at = NULL')
         endMove(store)
-      }
+      })
+      return
+    }
+    // Each row moves `at` past it in the transaction that judges it, so a stop goes on from there.
+    const done = await paced(c, rows, (r) => {
+      rejudgeRow(c, String(r.folder), String(r.path))
+      store.run('UPDATE judged_with SET at = ?', Number(r.r))
     })
+    if (!done) return
     await nextTurn()
   }
 }
