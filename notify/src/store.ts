@@ -7,6 +7,8 @@
 //              last news email
 //   addresses  each address: its email, and whether it has news
 //   confirms   how many confirmation messages went on one day (UTC), over all emails: one row
+//   asks       when each email was last sent a confirmation message, by a keyed hash of the email
+//              alone, for a day, so the day between two messages holds after the email is removed
 //
 // A copy of the file taken at any moment opens: a rollback journal (`journal_mode = DELETE`) with
 // `synchronous = FULL`. What it deletes is overwritten in the file (`secure_delete`).
@@ -32,7 +34,12 @@ const FIRST = `
   CREATE TABLE confirms (day TEXT NOT NULL, count INTEGER NOT NULL);
 `
 
-const LAYOUTS = [FIRST]
+/** Layout 2: the day between two confirmation messages, kept apart from `emails` so removing an email keeps it. */
+const SECOND = `
+  CREATE TABLE asks (hash TEXT PRIMARY KEY, asked INTEGER NOT NULL) WITHOUT ROWID;
+`
+
+const LAYOUTS = [FIRST, SECOND]
 
 export type Row = Record<string, SQLInputValue>
 

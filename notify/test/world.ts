@@ -10,10 +10,11 @@ import { Notify, type NotifyOptions, hashOf } from '../src/notify.ts'
 
 export type Sent = { to: string; subject: string; text: string; headers: Record<string, string>; key: string }
 
-/** Resend, as far as this service uses it: `POST /emails`, every message kept; `refuse` makes it answer 500. */
+/** Resend, as far as this service uses it: `POST /emails`, every message kept; `refuse` makes it answer 500, and `before`, when set, runs before each answer. */
 export class FakeResend {
   readonly sent: Sent[] = []
   refuse = false
+  before: ((to: string) => Promise<void>) | undefined
   url = ''
   private server: Server | undefined
   private readonly keys = new Set<string>()
@@ -22,11 +23,12 @@ export class FakeResend {
     this.server = createServer((req, res) => {
       const parts: Buffer[] = []
       req.on('data', (c: Buffer) => parts.push(c))
-      req.on('end', () => {
+      req.on('end', async () => {
         if (req.method !== 'POST' || req.url !== '/emails' || req.headers.authorization !== 'Bearer re_test') return void res.writeHead(401).end()
         if (this.refuse) return void res.writeHead(500).end()
         const key = String(req.headers['idempotency-key'])
         const b = JSON.parse(Buffer.concat(parts).toString('utf8')) as { to: string[]; subject: string; text: string; headers?: Record<string, string> }
+        await this.before?.(b.to[0]!)
         if (!this.keys.has(key)) {
           this.keys.add(key)
           this.sent.push({ to: b.to[0]!, subject: b.subject, text: b.text, headers: b.headers ?? {}, key })

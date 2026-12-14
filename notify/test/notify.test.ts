@@ -286,6 +286,66 @@ describe('notify', () => {
     assert.equal((await w.req('GET', '/v1/emails', undefined, secret)).status, 401)
   })
 
+  test('an email removed while an earlier morning email is going gets none', async () => {
+    const x = await World.start()
+    try {
+      const first = 'a@example.com'
+      const second = 'b@example.com'
+      const a = await x.subscribed(first)
+      const b = await x.subscribed(second)
+      await x.ping(a.address)
+      await x.ping(b.address)
+      x.resend.before = async (to) => {
+        if (to === first) assert.equal((await x.req('DELETE', '/v1/emails', undefined, b.secret)).status, 200)
+      }
+      x.clock += 5 * HOUR
+      await x.notify.tick()
+      assert.equal(x.news(first).length, 1)
+      assert.equal(x.news(second).length, 0, 'removed before its turn')
+    } finally {
+      await x.close()
+    }
+  })
+
+  test('removing an email keeps the day between two confirmation messages, and nothing past it', async () => {
+    const x = await World.start()
+    try {
+      const email = fresh()
+      const { secret } = await x.ask(email)
+      assert.equal((await x.req('DELETE', '/v1/emails', undefined, secret)).status, 200)
+      await x.ask(email)
+      assert.equal(x.resend.to(email).length, 1, 'not again within the day')
+      x.clock += 7 * HOUR
+      const sub = await x.subscribed(fresh())
+      assert.equal((await x.req('DELETE', '/v1/emails', undefined, sub.secret)).status, 200)
+      x.clock += 18 * HOUR
+      await x.notify.tick()
+      assert.equal(Number(x.notify.store.get('SELECT count(*) AS n FROM asks')!.n), 1, "the first email's line went after its day")
+      const file = readFileSync(join(x.dir, 'notify', 'notify.sqlite'))
+      assert.ok(!file.includes(Buffer.from(email)), 'no email in the file once it is removed')
+      await x.ask(email)
+      assert.equal(x.resend.to(email).length, 2, 'the next day, again')
+    } finally {
+      await x.close()
+    }
+  })
+
+  test('an unconfirmed email asked for with another secret drops the addresses made before', async () => {
+    const email = fresh()
+    const first = await w.ask(email)
+    const { address } = (await (await w.req('POST', '/v1/addresses', undefined, first.secret)).json()) as { address: string }
+    await w.ping(address)
+    w.clock += DAY
+    const second = await w.ask(email)
+    assert.equal(await w.ping(address), 410, 'gone with the old secret')
+    assert.equal((await w.press(w.confirmLink(email))).status, 200)
+    const view = (await (await w.req('GET', '/v1/emails', undefined, second.secret)).json()) as object
+    assert.deepEqual(view, { confirmed: true, zone: ZONE, lang: 'en', addresses: 0 })
+    w.clock += 5 * HOUR
+    await w.notify.tick()
+    assert.equal(w.news(email).length, 0)
+  })
+
   test('addresses: at most 50 an email, each removed by its own email alone', async () => {
     const a = await w.subscribed(fresh())
     const b = await w.subscribed(fresh())

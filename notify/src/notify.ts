@@ -7,7 +7,7 @@
 // whose zone has reached `sendHour`, that got nothing yet that local day, and that has an address
 // with news, gets one email saying only that there is news, and its addresses' news is cleared.
 
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -111,6 +111,8 @@ export class Notify {
   readonly now: () => number
   readonly log: (line: string) => void
   private readonly key: Buffer
+  /** The key an email is hashed under in `asks`, made from the link key, so the file alone cannot tell whether it holds an email. */
+  private readonly askKey: Buffer
   private readonly mailer: Mailer
   /** Work answered before it ended (an ask's message), so a test, or a stop, can wait for it. */
   private readonly working = new Set<Promise<unknown>>()
@@ -124,6 +126,7 @@ export class Notify {
     mkdirSync(dir, { recursive: true })
     this.store = new Store(join(dir, 'notify.sqlite'))
     this.key = linkKey(join(dir, 'link.key'))
+    this.askKey = createHmac('sha256', this.key).update('asks').digest()
     this.now = o.now ?? Date.now
     this.log = o.log ?? ((line) => console.log(line))
     this.mailer = { base: o.resendUrl ?? RESEND_URL, apiKey: o.resendKey, from: o.from, fetch: o.fetch ?? fetch }
@@ -142,11 +145,20 @@ export class Notify {
     this.later(this.confirmMessage(a))
   }
 
+  /** What `asks` keeps of an email: its HMAC-SHA256 under the ask key. */
+  private askHash(email: string): string {
+    return b64u(createHmac('sha256', this.askKey).update(email).digest())
+  }
+
   private async confirmMessage(a: Ask): Promise<void> {
     const s = this.store
     const now = this.now()
     const today = utcDay(now)
+    const mark = this.askHash(a.email)
     const before = s.tx(() => {
+      // `asks` outlives a removed email, so a stop, a bounce or a delete does not open the day again.
+      s.run('DELETE FROM asks WHERE asked <= ?', now - DAY_MS)
+      if (s.get('SELECT 1 AS one FROM asks WHERE hash = ?', mark)) return null
       const row = s.get('SELECT * FROM emails WHERE email = ?', a.email)
       if (row && Number(row.asked) > now - DAY_MS) return null
       const holder = s.get('SELECT email FROM emails WHERE hash = ?', a.id)
@@ -156,9 +168,13 @@ export class Notify {
       if (count >= this.o.maxConfirmsADay) return null
       s.run('DELETE FROM confirms')
       s.run('INSERT INTO confirms (day, count) VALUES (?, ?)', today, count + 1)
+      s.run('INSERT INTO asks (hash, asked) VALUES (?, ?)', mark, now)
       if (!row) s.run('INSERT INTO emails (email, zone, lang, hash, asked) VALUES (?, ?, ?, ?, ?)', a.email, a.zone, a.lang, a.id, now)
-      else if (row.confirmed === null) s.run('UPDATE emails SET zone = ?, lang = ?, hash = ?, asked = ? WHERE email = ?', a.zone, a.lang, a.id, now, a.email)
-      else s.run('UPDATE emails SET asked = ? WHERE email = ?', now, a.email)
+      else if (row.confirmed === null) {
+        // Another secret: the addresses the old one made go, so the new one's press does not send for them.
+        if (row.hash !== a.id) s.run('DELETE FROM addresses WHERE email = ?', a.email)
+        s.run('UPDATE emails SET zone = ?, lang = ?, hash = ?, asked = ? WHERE email = ?', a.zone, a.lang, a.id, now, a.email)
+      } else s.run('UPDATE emails SET asked = ? WHERE email = ?', now, a.email)
       return { row: row ?? null }
     })
     if (!before) return
@@ -167,9 +183,11 @@ export class Notify {
     const link = `${this.o.publicUrl}/v1/confirm?code=${lock(this.key, code)}`
     const sent = await send(this.mailer, { to: a.email, subject: t.confirmSubject, text: fill(t.confirmBody, { email: a.email, link }), key: `confirm-${hashOf(Buffer.from(`${a.email}\n${now}`))}` })
     if (sent) return
-    // Not sent: put the email back as it was, so the app can ask again; the day's count stays spent.
+    // Not sent: put the email back as it was, so the app can ask again; the day's count stays spent,
+    // and addresses an old secret made stay gone.
     this.log('a confirmation message was not sent')
     s.tx(() => {
+      s.run('DELETE FROM asks WHERE hash = ? AND asked = ?', mark, now)
       const row = before.row
       if (!row) s.run('DELETE FROM emails WHERE email = ? AND asked = ?', a.email, now)
       else s.run('UPDATE emails SET zone = ?, lang = ?, hash = ?, asked = ? WHERE email = ? AND asked = ?', row.zone, row.lang, row.hash, row.asked, a.email, now)
@@ -289,7 +307,7 @@ export class Notify {
   // ------------------------------------------------------------------------------------------
   // The morning
 
-  /** One round, the one running if one is: unconfirmed emails past 7 days go, then each email due gets its one email. */
+  /** One round, the one running if one is: unconfirmed emails past 7 days and asks past a day go, then each email due gets its one email. */
   tick(): Promise<void> {
     this.ticking ??= this.round().finally(() => {
       this.ticking = null
@@ -304,11 +322,15 @@ export class Notify {
       const old = now - CONFIRM_DAYS * DAY_MS
       s.run('DELETE FROM addresses WHERE email IN (SELECT email FROM emails WHERE confirmed IS NULL AND asked < ?)', old)
       s.run('DELETE FROM emails WHERE confirmed IS NULL AND asked < ?', old)
+      s.run('DELETE FROM asks WHERE asked <= ?', now - DAY_MS)
     })
-    const due = s.all(`SELECT email, zone, lang, sent FROM emails e WHERE confirmed IS NOT NULL
-      AND EXISTS (SELECT 1 FROM addresses a WHERE a.email = e.email AND a.news = 1)`)
-    for (const row of due) {
-      const email = String(row.email)
+    const due = `SELECT email, zone, lang, sent FROM emails e WHERE confirmed IS NOT NULL
+      AND EXISTS (SELECT 1 FROM addresses a WHERE a.email = e.email AND a.news = 1)`
+    for (const { email: e } of s.all(due)) {
+      const email = String(e)
+      // Read again just before its send: one removed, seen or sent while an earlier send went is passed by.
+      const row = s.get(`${due} AND e.email = ?`, email)
+      if (!row) continue
       const { day, hour } = localAt(String(row.zone), now)
       if (hour < this.o.sendHour || row.sent === day) continue
       const t = textsFor(String(row.lang))

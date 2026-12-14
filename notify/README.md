@@ -19,8 +19,9 @@ news ([What it keeps](#what-it-keeps)). No key of yours, no account, nothing abo
 1. **Asking.** The app makes a secret and sends `POST /v1/emails` with the email, a time zone (IANA,
    such as `America/Monterrey`), a language tag and the secret's hash. The answer is `202` whatever
    the email, before anything is looked up. Then the email gets one message with a confirm link,
-   unless one went to it within a day, the day's cap over all emails is reached, or the `id` is
-   another email's secret.
+   unless one went to it within a day (even if the email was removed since), the day's cap over all
+   emails is reached, or the `id` is another email's secret. An email not yet confirmed and asked
+   for with another secret loses the addresses the old one made.
 2. **Confirming.** The link opens a page with one button; only the button's `POST` confirms, so a
    mail scanner that opens links confirms nothing. Only the newest link to an email works, for 7
    days. An email asked for again with another secret keeps its old one, its zone and language till
@@ -57,7 +58,7 @@ language; a language it has no texts for falls back to its first part, then to E
 
 ### What it keeps
 
-One SQLite file of its own, `DATA_DIR/notify/notify.sqlite`, three tables, each column here in
+One SQLite file of its own, `DATA_DIR/notify/notify.sqlite`, four tables, each column here in
 backticks. Nothing else in `DATA_DIR` is touched; `secure_delete` overwrites what it deletes. No
 request is logged, no network address kept, nothing tracks an open or a click.
 
@@ -66,6 +67,7 @@ request is logged, no network address kept, nothing tracks an open or a click.
 | `emails` | Each email (`email`), lowercased: its time zone (`zone`) and language (`lang`), its secret's SHA-256 (`hash`), when it was confirmed (`confirmed`), when its newest confirmation message went (`asked`), and the local day of its last morning email (`sent`) | Till stopped, removed by the app, a hard bounce or complaint, or 7 days unconfirmed |
 | `addresses` | Each address (`address`), its email (`email`), and whether it has news (`news`) | With its email, or till the app removes it |
 | `confirms` | How many confirmation messages went (`count`) on one day in UTC (`day`), over all emails: one line | Till the next day |
+| `asks` | When a confirmation message last went (`asked`) to an email, by the email's HMAC-SHA256 (`hash`) under a key made from the link key, never the email itself | A day, then gone at the next round of the morning send |
 
 | Elsewhere | What | For how long |
 |---|---|---|
@@ -164,12 +166,14 @@ Its API to the code.
 - News that comes while a morning email goes is cleared with it; news after it waits for the next
   morning.
 - A confirmation message Resend does not take is not tried again: the app asks again.
+- Anyone can have one confirmation message a day sent to any email, since an ask needs only the
+  email; nothing more goes to it till its button is pressed.
 - A flood of asks can spend the day's cap, so other people's confirmation messages wait for the next
   day in UTC.
 - An email is lowercased, so two inboxes that differ only in case are one here.
 - Its texts are in English alone.
 - A new link key makes every link already sent stop working; the next morning email carries a new
-  stop link.
+  stop link. It also forgets which emails were sent a confirmation message within the day.
 - Bounces and complaints are taken only with `RESEND_WEBHOOK_SECRET` set.
 - Resend sees each email address and when each email goes.
 - The platform in front of it can log each request's network address and path, an address among
