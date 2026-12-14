@@ -597,33 +597,37 @@ write to support@forest.foundation or open a pull request on `APP_ORIGINS`'s lin
 > selfies. Didit, our provider, takes your selfie and a short video, checks that you are a live
 > person, compares your face with the faces it keeps, and estimates your age: a face that looks
 > clearly under 18 is refused, and you can use your ID instead. An hour after you pass, Didit
-> deletes the photos and the video. It keeps a template of your face (numbers, no photo) until five
-> years after it first kept it, or until you delete it in the app, which takes 28 days. A check that
-> does not pass is deleted within a day. Our verifier makes 128 numbers from your selfie and signs
-> them. The 128 numbers stay only with you, beside your signature. Our verifier keeps your number,
-> the signature and a one-way hash of what the check saw, with no end date, so it can hand back a
-> signature you lose. It keeps no face. Forest is run by the Open Forest Foundation, and its privacy
-> notice has the full detail.
+> deletes the photos and the video. It keeps a template of your face (numbers, no photo) until
+> five years after it first kept it, or until you delete it in the app, which takes 28 days. A
+> check that does not pass is deleted within a day. Our verifier makes 128 numbers from your
+> selfie and signs them. The 128 numbers stay only with you, beside your signature. Our verifier
+> keeps your number, the signature and a one-way hash of what the check saw, with no end date, so
+> it can hand back a signature you lose. If an ID check later shows you are under 18, it forgets
+> that signature and its hash, and Didit deletes your face. It keeps no face. Forest is run by the
+> Open Forest Foundation, and its privacy notice has the full detail.
 
 **The ID check's consent screen.** `consent`, for either way:
 
 > The price is held on your card through Stripe and taken only if the check gives you a new
-> signature. One payment covers up to three tries in the 22 hours after you pay, and a hold that is
-> not taken is released within 24 hours of paying. Didit, our provider, photographs your government
-> ID, reads it, and matches your face to its photo with a selfie and a short video. On the strong
-> way, your government's register, or the identity app you sign in with, also confirms your name and
-> birth date. Anyone whose ID says under 18 is refused, with nothing charged. An hour after you
-> pass, Didit deletes the photos, the video and what it read. It keeps a template of your face
-> (numbers, no photo) until five years after it first kept it, or until you delete it in the app,
-> which takes 28 days, and your name, birth date and ID's country for about a day. A check that does
-> not pass is deleted within a day. To count each person and each ID once, our verifier keeps
-> scrambled copies of your first name, first last name and birth date, and of your ID's numbers,
-> until five years after Didit first kept your face. They cannot be read back. Until then no other
-> seed can get an ID signature for you, even if you delete your face, so keep your 24 words safe.
-> You get an ID signature, and a face signature if you have none. What was read from your ID stays
-> only with you, beside your signature. Our verifier keeps your number, each signature and a one-way
-> hash of what the check saw, with no end date, so it can hand back a signature you lose. Forest is
-> run by the Open Forest Foundation, and its privacy notice has the full detail.
+> signature. One payment covers up to three tries in the 22 hours after you pay, and a hold that
+> is not taken is released within 24 hours of paying. Didit, our provider, photographs your
+> government ID, reads it, and matches your face to its photo with a selfie and a short video. On
+> the strong way, your government's register, or the identity app you sign in with, also confirms
+> your name and birth date. Anyone whose ID says under 18 is refused, with nothing charged. An
+> hour after you pass, Didit deletes the photos, the video and what it read. It keeps a template
+> of your face (numbers, no photo) until five years after it first kept it, or until you delete it
+> in the app, which takes 28 days, and your name, birth date and ID's country for about a day. A
+> check that does not pass is deleted within a day. To count each person and each ID once, our
+> verifier keeps scrambled copies of your first name, first last name and birth date, and of your
+> ID's numbers, until five years after Didit first kept your face. They cannot be read back. Until
+> then no other seed can get an ID signature for you, even if you delete your face, so keep your
+> 24 words safe. On the photo way you get an ID signature. On the strong way you get a strong
+> signature, and an ID signature too if your number has none yet. Either way you get a face
+> signature if you have none. Apart from what Didit keeps for a day and those scrambled copies,
+> the list of what was read from your ID stays only with you, beside your signature. Our verifier
+> keeps your number, each signature and a one-way hash of what the check saw, with no end date, so
+> it can hand back a signature you lose. Forest is run by the Open Forest Foundation, and its
+> privacy notice has the full detail.
 
 **The line the person ticks.** `agree`, one tick before any check:
 
