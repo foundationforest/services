@@ -55,7 +55,7 @@ export async function startHost(options: Partial<HostOptions> = {}): Promise<Hos
   return host
 }
 
-export type Result = { i: number; id?: string; number?: number; ok: boolean; error?: string; message?: string }
+export type Result = { i: number; id?: string; number?: number; ok: boolean; error?: string; message?: string; payment?: unknown }
 
 /** Entries, items or knocks back to back, or flags, in one request: the host's results. */
 export async function post(url: string, path: string, body: Uint8Array | string, headers: Record<string, string> = {}): Promise<Result[]> {
