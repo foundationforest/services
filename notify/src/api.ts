@@ -23,6 +23,7 @@ export const ROUTES = [
   'GET /v1/stop?code=<code>',
   'POST /v1/stop',
   'POST /v1/resend',
+  'POST /v1/waitlist',
 ] as const
 
 /** The JSON routes' codes, answered as `{ error }`. */
@@ -145,6 +146,18 @@ async function answer(n: Notify, req: IncomingMessage, res: ServerResponse): Pro
     const h = (name: string) => (typeof req.headers[name] === 'string' ? (req.headers[name] as string) : undefined)
     const signed = n.webhook({ id: h('svix-id'), timestamp: h('svix-timestamp'), signature: h('svix-signature') }, body)
     return signed ? json(res, 200, { ok: true }) : fail(res, 401, 'not_signed')
+  }
+
+  // The waitlist for free face checks: the email goes to Resend, nothing is kept here, and the answer
+  // is the same whatever comes of it.
+  if (path === '/v1/waitlist') {
+    if (!n.o.waitlistSegment) return fail(res, 404, 'not_found')
+    if (method !== 'POST') return fail(res, 405, 'method')
+    const o = objectOf(body, ['email'], ['email'])
+    const email = o && emailOf(o.email)
+    if (!email) return fail(res, 400, 'bad_request')
+    n.waitlist(email)
+    return json(res, 202, { ok: true })
   }
 
   const address = /^\/v1\/addresses\/([^/]+)$/.exec(path)

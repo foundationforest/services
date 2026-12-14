@@ -1,13 +1,14 @@
 // The service on loopback, with a stand-in Resend and a clock the tests set: asking and confirming,
 // what a secret can do, pings, seen, the morning send, stop links and their one-click POST, the
-// limits on confirmation messages, the 7 days, and Resend's webhook.
+// limits on confirmation messages, a lost answer from Resend, the 7 days, the waitlist, and Resend's
+// webhook.
 
 import assert from 'node:assert/strict'
 import { createHmac, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, beforeEach, describe, test } from 'node:test'
-import { CONFIRM_DAYS, MAX_ADDRESSES, hashOf } from '../src/notify.ts'
+import { CONFIRM_DAYS, MAX_ADDRESSES, hashOf, localAt } from '../src/notify.ts'
 import { DAY, HOUR, NIGHT, World, ZONE } from './world.ts'
 
 let w: World
@@ -125,6 +126,33 @@ describe('notify', () => {
     await w.notify.tick()
     assert.equal(w.news(tokyo).length, 1, 'Tokyo had its one on the 15th')
     assert.equal(w.news(monterrey).length, 1, 'not yet 8 on the 15th in Monterrey')
+  })
+
+  test('a round that runs past midnight gives one email on the new day', async () => {
+    const x = await World.start()
+    try {
+      const first = 'a@example.com'
+      const second = 'b@example.com'
+      const a = await x.subscribed(first)
+      const b = await x.subscribed(second)
+      await x.ping(a.address)
+      await x.ping(b.address)
+      x.clock = Date.UTC(2026, 11, 15, 5, 59, 30) // 23:59:30 the 14th in Monterrey
+      x.resend.before = async (to) => {
+        if (to === first) x.clock = Date.UTC(2026, 11, 15, 6, 0, 30) // 00:00:30 the 15th, while its send goes
+      }
+      await x.notify.tick()
+      x.resend.before = undefined
+      await x.ping(a.address)
+      await x.ping(b.address)
+      x.clock = Date.UTC(2026, 11, 15, 14, 0) // 08:00 the 15th
+      await x.notify.tick()
+      const on15 = (email: string) => x.news(email).filter((m) => localAt(ZONE, m.at).day === '2026-12-15').length
+      assert.equal(on15(first), 1)
+      assert.equal(on15(second), 1, 'not one just past midnight, then another at 8')
+    } finally {
+      await x.close()
+    }
   })
 
   test('410 for an unknown address, and a ping with a body is refused', async () => {
@@ -258,6 +286,53 @@ describe('notify', () => {
     const again = await w.ask(email)
     assert.equal((await w.req('GET', '/v1/emails', undefined, again.secret)).status, 200)
     assert.equal(w.resend.to(email).length, 1)
+  })
+
+  test('a lost answer, then a second ask, gives one confirmation, and its link still confirms', async () => {
+    const email = fresh()
+    w.resend.lose = 'after'
+    const first = await w.ask(email)
+    assert.equal(w.resend.to(email).length, 1, 'Resend took it; its answer was lost')
+    const link = w.confirmLink(email)
+    w.clock += HOUR
+    const second = await w.ask(email)
+    assert.equal(w.resend.to(email).length, 1, 'the same key that day: no second message')
+    assert.equal((await w.press(link)).status, 200, 'the link that went still works')
+    assert.equal((await w.req('GET', '/v1/emails', undefined, first.secret)).status, 200)
+    assert.equal((await w.req('GET', '/v1/emails', undefined, second.secret)).status, 401, "the link is the first ask's")
+  })
+
+  test('an ask whose message never reached Resend can be asked again at once', async () => {
+    const email = fresh()
+    w.resend.lose = 'before'
+    await w.ask(email)
+    assert.equal(w.resend.to(email).length, 0)
+    w.clock += HOUR
+    const again = await w.ask(email)
+    assert.equal(w.resend.to(email).length, 1)
+    assert.equal((await w.press(w.confirmLink(email))).status, 200)
+    const view = (await (await w.req('GET', '/v1/emails', undefined, again.secret)).json()) as { confirmed: boolean }
+    assert.equal(view.confirmed, true)
+  })
+
+  test('`confirms` counts no refused message, and is empty two days later', async () => {
+    const x = await World.start({ maxConfirmsADay: 1 })
+    try {
+      const counted = () => Number(x.notify.store.get('SELECT coalesce(sum(count), 0) AS n FROM confirms')!.n)
+      x.resend.refuse = true
+      await x.ask(fresh())
+      assert.equal(counted(), 0, 'a refused message is not counted')
+      x.resend.refuse = false
+      const email = fresh()
+      await x.ask(email)
+      assert.equal(x.resend.to(email).length, 1, 'so it did not spend the cap of 1')
+      assert.equal(counted(), 1)
+      x.clock += 2 * DAY
+      await x.notify.tick()
+      assert.equal(Number(x.notify.store.get('SELECT count(*) AS n FROM confirms')!.n), 0)
+    } finally {
+      await x.close()
+    }
   })
 
   test('a morning email Resend does not take is tried again, its news kept', async () => {
@@ -409,6 +484,79 @@ describe('notify', () => {
     const file = readFileSync(join(w.dir, 'notify', 'notify.sqlite'))
     assert.ok(!file.includes(Buffer.from(secret)), 'the secret itself never')
     assert.ok(!file.includes(Buffer.from(secret, 'base64url')))
+  })
+})
+
+describe('the waitlist', () => {
+  const SEGMENT = 'b6d24b8e-af0b-4c3c-be0c-359bbd97381e'
+  let v: World
+  before(async () => {
+    v = await World.start({ waitlistSegment: SEGMENT })
+  })
+  after(() => v.close())
+
+  /** An add to the waitlist, as an app sends it: its whole answer, but the date. */
+  const add = async (x: World, email: string) => {
+    const res = await x.req('POST', '/v1/waitlist', { email })
+    const headers: string[] = []
+    res.headers.forEach((value, name) => void (name !== 'date' && name !== 'keep-alive' && headers.push(`${name}: ${value}`)))
+    const answer = { status: res.status, body: await res.text(), headers }
+    await x.notify.idle()
+    return answer
+  }
+
+  test("an email goes to Resend's segment alone, with no message, and nothing is kept here", async () => {
+    const email = fresh()
+    assert.equal((await add(v, email)).status, 202)
+    assert.deepEqual(v.resend.contacts.get(email), { email, segments: [{ id: SEGMENT }] }, 'the address alone, on that one segment')
+    assert.equal(v.resend.sent.length, 0, 'no confirm step')
+    const db = v.notify.store
+    for (const { name } of db.all("SELECT name FROM sqlite_master WHERE type = 'table'")) {
+      assert.equal(Number(db.get(`SELECT count(*) AS n FROM ${String(name)}`)!.n), 0, `nothing in ${String(name)}`)
+    }
+    assert.ok(!readFileSync(join(v.dir, 'notify', 'notify.sqlite')).includes(Buffer.from(email)))
+  })
+
+  test('the same answer for a new and a known email', async () => {
+    const known = fresh()
+    await add(v, known)
+    const answers = [await add(v, known), await add(v, fresh()), await add(v, known)]
+    assert.equal(answers[0]!.status, 202)
+    assert.deepEqual(answers[0], answers[1])
+    assert.deepEqual(answers[1], answers[2])
+  })
+
+  test("a day's cap, a refused add given back, and the next day in UTC again", async () => {
+    const x = await World.start({ waitlistSegment: SEGMENT, maxWaitlistADay: 2 })
+    try {
+      const [a, b, c] = [fresh(), fresh(), fresh()]
+      for (const email of [a, a, b, c]) assert.equal((await add(x, email)).status, 202)
+      assert.deepEqual([...x.resend.contacts.keys()], [a, b], 'the second a refused, as a known contact, and given back; c past the cap')
+      x.clock += DAY
+      await add(x, c)
+      assert.ok(x.resend.contacts.has(c))
+    } finally {
+      await x.close()
+    }
+  })
+
+  test('a bad email is refused; without its setting there is no waitlist', async () => {
+    for (const body of [{ email: 'nobody' }, { email: 'a@example.com', more: 1 }, {}]) {
+      const res = await v.req('POST', '/v1/waitlist', body)
+      assert.equal(res.status, 400)
+      assert.deepEqual(await res.json(), { error: 'bad_request' })
+    }
+    assert.equal((await v.req('GET', '/v1/waitlist')).status, 405)
+    const off = await World.start()
+    try {
+      const res = await off.req('POST', '/v1/waitlist', { email: fresh() })
+      assert.equal(res.status, 404)
+      assert.deepEqual(await res.json(), { error: 'not_found' })
+      await off.notify.idle()
+      assert.equal(off.resend.contacts.size, 0)
+    } finally {
+      await off.close()
+    }
   })
 })
 
