@@ -106,7 +106,7 @@ test('a folder whose counted proofs give two profile ids counts for nothing, und
   assert.notEqual(theirId, mine.profileId)
   assert.deepEqual([f.counts, f.why, f.profileId, f.proofs.map((p: { why: string }) => p.why)], [false, 'profiles', null, [null, null]])
   for (const profileId of [mine.profileId, theirId]) {
-    assert.deepEqual((await get(url, `/v1/profiles/${profileId}`)).body, { profileId, counts: false, folders: [{ folder: mine.folder, counts: false, why: 'profiles' }] })
+    assert.deepEqual((await get(url, `/v1/profiles/${profileId}`)).body, { profileId, counts: false, confidence: null, trust: null, voice: null, tag: null, rating: null, folders: [{ folder: mine.folder, counts: false, why: 'profiles' }] })
   }
 })
 

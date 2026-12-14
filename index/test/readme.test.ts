@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { test } from 'node:test'
+import { TRUST } from '../src/trust.ts'
 import { ROUTES } from '../src/api.ts'
 import { CHOICES } from '../src/choices.ts'
 import { FOLDER_WHYS, PROOF_WHYS } from '../src/count.ts'
@@ -13,7 +14,7 @@ import { CONNECTION_WHYS, FEEDBACK_WHYS, HANDSHAKE_SAYS } from '../src/feedback.
 import { Index } from '../src/index.ts'
 import { LISTING_WHYS } from '../src/listings.ts'
 import { readLists } from '../src/lists.ts'
-import { LISTED, scratch } from './world.ts'
+import { LISTED, scratch, testSecret } from './world.ts'
 
 const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -30,7 +31,7 @@ const table = (heading: string, nth = 0) => {
 const quoted = (cell: string) => [...cell.matchAll(/`([^`]+)`/g)].map((m) => m[1]!)
 
 test('what it keeps: every table of a new file, and every column of each, named once', async () => {
-  const index = new Index({ dataDir: scratch(), lists: { hosts: ['https://host.example'], verifiers: LISTED }, url: 'https://index.test', log: () => {} })
+  const index = new Index({ secret: testSecret, dataDir: scratch(), lists: { hosts: ['https://host.example'], verifiers: LISTED }, url: 'https://index.test', log: () => {} })
   // The words index's own tables, words_*, are SQLite's: the README names them with it.
   const made = new Map(
     index.store
@@ -68,10 +69,12 @@ test('its API is every route it answers, and no other', () => {
   assert.deepEqual(table('## Its API').map(([request]) => quoted(request!)[0]), [...ROUTES])
 })
 
-test('its choices are choices.ts\'s', () => {
-  const said = new Map(table('### Its choices').map(([, key, value]) => [quoted(key!)[0]!, value!]))
-  assert.deepEqual([...said.keys()].sort(), Object.keys(CHOICES).sort())
-  for (const [key, value] of Object.entries(CHOICES)) assert.equal(Number(/[\d,]+(\.\d+)?/.exec(said.get(key)!)![0].replaceAll(',', '')), value, key)
+test('its choices are trust.ts and choices.ts\'s', () => {
+  for (const [nth, choices] of [CHOICES, TRUST].entries()) {
+    const said = new Map(table('### Its choices', nth).map(([, key, value]) => [quoted(key!)[0]!, value!]))
+    assert.deepEqual([...said.keys()].sort(), Object.keys(choices).sort())
+    for (const [key, value] of Object.entries(choices)) assert.equal(Number(/[\d,]+(\.\d+)?/.exec(said.get(key)!)![0].replaceAll(',', '')), value, key)
+  }
 })
 
 test('its lists are lists/\'s, and its settings main.ts\'s', () => {

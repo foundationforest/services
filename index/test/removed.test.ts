@@ -113,6 +113,7 @@ test('an entry it names is not shown and does not count, a folder it names alone
     profileId: null,
     profile: null,
     proofs: [],
+    indexProofs: [],
     ignored: [],
     listings: { listed: 0, notListed: [] },
     removed: [{ entry: null, date: '2026-12-15', reason: 'Spam' }],

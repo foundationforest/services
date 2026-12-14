@@ -22,7 +22,7 @@
 //                - its signature does not check, with keys' checkMain, under the folder id in its text
 //                - its folder has no link here to that profile id: then it waits on that folder
 //   market     a review's profile is in its writer's market, by the label of the giver's link; a
-//              report's is not People
+//              report's is a market label in the shapes' list of all labels
 //   listing    a review's listing, if it names one, is in its own folder or the giver's; it need not
 //              still exist
 //
@@ -250,7 +250,7 @@ function tally(store: Store, about: unknown, by: number): void {
  * The checks from `handshake` on, for a writer's newest: whether it counts, and if not why, what it
  * says and what it waits on. A connection has none.
  */
-function judgeNewest(store: Store, r: Row, fields: Fields): { counts: number; why: FeedbackWhy | null; says: string | null; waits: string | null } {
+function judgeNewest({ store, pinned }: FeedbackContext, r: Row, fields: Fields): { counts: number; why: FeedbackWhy | null; says: string | null; waits: string | null } {
   const no = (why: FeedbackWhy, says: string | null = null, waits: string | null = null) => ({ counts: 0, why, says, waits })
   if (r.kind === 'connection') return { counts: 1, why: null, says: null, waits: null }
   const body = fields.body!
@@ -262,7 +262,10 @@ function judgeNewest(store: Store, r: Row, fields: Fields): { counts: number; wh
   const link = store.get('SELECT label FROM links WHERE folder = ? AND profile_id = ?', shake.giver, r.about)
   if (!link) return no('handshake', HANDSHAKE_SAYS.unlinked, shake.giver)
   const label = String(link.label)
-  if (r.kind === 'review' ? label === PEOPLE || marketOf(label) !== marketOf(writerOf(store, String(r.folder)).label) : label === PEOPLE) return no('market')
+  if (label === PEOPLE) return no('market')
+  if (r.kind === 'review' && marketOf(label) !== marketOf(writerOf(store, String(r.folder)).label)) return no('market')
+  // Only a label the reports signing names can reach a person's reports proof.
+  if (r.kind === 'report' && !pinned.shapes.labels.includes(label)) return no('market')
   if (r.listing !== null) {
     const at = String(r.listing).split('/')[0]
     if (at !== r.folder && at !== shake.giver) return no('listing')
@@ -281,7 +284,8 @@ function fieldsOf(store: Store, r: Row): Fields | null {
  * from `handshake` on, and the one that was newest, if another, says `latest`. Only the two newest
  * are read, by one index: before the change, the newest was one of them, or the row that changed.
  */
-function settle(store: Store, kind: unknown, writer: unknown, about: unknown, put: { folder: string; path: string; fields: Fields } | null): void {
+function settle(c: FeedbackContext, kind: unknown, writer: unknown, about: unknown, put: { folder: string; path: string; fields: Fields } | null): void {
+  const { store } = c
   const top = store.all('SELECT * FROM feedback WHERE kind = ? AND writer = ? AND about = ? AND ranked = 1 ORDER BY time DESC, entry DESC LIMIT 2', kind as string, writer as string, about as string)
   const was = top[1]
   if (was?.newest === 1) {
@@ -294,7 +298,7 @@ function settle(store: Store, kind: unknown, writer: unknown, about: unknown, pu
   const fields = isPut ? put.fields : fieldsOf(store, r)
   // Never without its entry: a row is current, so its entry is held. Were it not, it stays as it is.
   if (!fields) return
-  const v = judgeNewest(store, r, fields)
+  const v = judgeNewest(c, r, fields)
   store.run('UPDATE feedback SET newest = 1, counts = ?, why = ?, says = ?, waits = ? WHERE folder = ? AND path = ?', v.counts, v.why, v.says, v.waits, r.folder, r.path)
   if (r.kind === 'report') tally(store, r.about, v.counts - Number(r.counts))
 }
@@ -318,6 +322,7 @@ export function putFeedback(c: FeedbackContext, folder: string, path: string, cu
   const { store } = c
   const held = store.get('SELECT * FROM feedback WHERE folder = ? AND path = ?', folder, path)
   if (held && current && held.entry === current.id && !again) return
+  store.run('UPDATE worked_out SET dirty = 1 WHERE dirty = 0')
   const kind = kindOf(path)!
   const kept = held && current && held.entry === current.id && held.signed !== null ? Number(held.signed) : undefined
   const row = current ? rank(c, folder, kind, current, state, signed ?? kept) : null
@@ -349,8 +354,8 @@ export function putFeedback(c: FeedbackContext, folder: string, path: string, cu
     )
   }
   const same = held && row && held.kind === row.kind && held.writer === row.writer && held.about === row.about
-  if (held?.ranked === 1 && !(same && row!.ranked === 1)) settle(store, held.kind, held.writer, held.about, null)
-  if (row?.ranked === 1) settle(store, row.kind, row.writer, row.about, { folder, path, fields: current!.fields })
+  if (held?.ranked === 1 && !(same && row!.ranked === 1)) settle(c, held.kind, held.writer, held.about, null)
+  if (row?.ranked === 1) settle(c, row.kind, row.writer, row.about, { folder, path, fields: current!.fields })
 }
 
 /** Every review, report and connection of a folder queued to judge again (`judgeQueued`): its folder changed, not the entry. One write. */

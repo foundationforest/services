@@ -24,6 +24,10 @@ export const CHOICES = {
   folderListings: 1000,
   /** Reviews, reports or connections a page of their routes holds. */
   feedbackPage: 20,
+  /** A proof counts through this many days from its signing. */
+  proofDays: 30,
+  /** Days before signing a list again even with nothing changed. */
+  signDays: 15,
   /** Years a link is kept once its folder no longer counts with its profile id and nothing hangs on it. */
   linkYears: 5,
 } as const

@@ -1,10 +1,11 @@
 # index
 
 An index: it reads hosts, checks every entry and every verification proof itself, and says which
-profiles' folders count, by profile id, which listings are listed, with a search over them, and
-which reviews, reports and connections count, to anyone who asks. The Forest Foundation runs this one ([How we run it](#how-we-run-it)). Anyone can
-run an index; the main way is this code, with lists of their own. It keeps what
-[What it keeps](#what-it-keeps) lists, and nothing else: no key, no request and no search.
+folders count, by profile id, which listings are listed and which reviews, reports and connections
+count. Anyone can search, read the ratings and trust and take both signed lists. The Forest
+Foundation runs this one ([How we run it](#how-we-run-it)). Anyone can run an index. The main way is
+this code with their own lists and index key. It keeps [one file](#what-it-keeps) and its signing
+secret separately. It keeps no request or search.
 
 ## How it works
 
@@ -18,7 +19,7 @@ run an index; the main way is this code, with lists of their own. It keeps what
 | listing | The entry at `listing/<id>`: an offer or a request, in a market profile, its body the answers to what its market asks |
 | People | Each person's one profile in no market, label `people`, where they connect with people they know |
 | review | The entry at `review/<id>`, in a market profile: how a deal with its subject went, with a score |
-| report | The entry at `report/<id>`, in any profile: that its subject is fake or a scam |
+| report | The entry at `report/<id>`, in a market profile, saying another market profile is fake or a scam |
 | connection | The entry at `connection/<id>`, in People: that its writer and its subject know each other |
 | subject | Whom a review, a report or a connection is about: `{ profileId }`, or `{ folder }` for a profile with no verification |
 | handshake | One signed line a person gives someone they deal with, saying it is dealing with them, signed by their main key: a review or a report carries the one its subject gave its writer |
@@ -36,13 +37,14 @@ key that is no point of its curve, a typo, among them.
 Its clock decides which entries are ahead of it, dated more than ten minutes past it (the standard's
 `MAX_FUTURE_MS`), held and counted when their time comes; which day a date filter calls today, the
 day in UTC; and the times it writes: when a pass last read a host to its end, first seen, and when a
-folder stopped counting with a profile id.
+folder stopped counting with a profile id. It also dates its signings and decides which proofs are fresh.
 
 ### Reading
 
 Each pass reads each host's feed from its cursor, through the [fetch guard](#the-fetch-guard), with
 the standard's `readPage`. Of each page it keeps the entries at the paths `src/paths.ts` lists:
-`profile`, `proof/verification/<verifier key>`, the key in 64 lowercase hex, and `listing/<id>`,
+`profile`, `proof/verification/<verifier key>`, `proof/reports/<index key>`, `proof/trust/<index key>`,
+each key in 64 lowercase hex, and `listing/<id>`,
 `review/<id>`, `report/<id>` and `connection/<id>`, each id one path segment. It keeps nothing else a
 host serves.
 
@@ -159,7 +161,7 @@ host its folder names that this index reads, `<host>/v1/files/<sha256>`, as host
 
 ### Search
 
-`GET /v1/listings` finds listed listings, newest first, that answer every filter asked:
+`GET /v1/listings` finds listed listings that answer every filter asked. The default order is `newest`.
 
 | Filter | Keeps | Its index |
 |---|---|---|
@@ -172,7 +174,10 @@ host its folder names that this index reads, `<host>/v1/files/<sha256>`, as host
 
 Each answer asked is checked alone with the shapes' `checkAnswer`, each of a list on its own, `where`
 as a place and `when` as a date. Whether one matches is the shapes' `match`, the listing as the offer
-when it offers. Each search is one walk:
+when it offers. With one `market`, `order=top` walks the stored [Top rated](#ratings) order,
+highest score first, ties newest first. Its cursor is `top:<score>:<place>`, with the full score for
+order, 0 in a market with no scores. It starts at step 3 and checks every filter. Keep the same
+filters and order between pages. For `newest`, the cursor is the place alone.
 
 1. Of the filters asked that have an index, it walks the one with the fewest listings, each counted
    up to 10,000; with none, every listed listing.
@@ -221,7 +226,7 @@ first that does not:
 | `self` | That profile id is not its writer's, and its subject is not its own folder | yes | yes |
 | `latest` | It is its writer's newest of its kind about that profile id, by its time, then its id, from any folder of the writer's, among those that pass the checks above: a newer one that fails them does not replace an older one | yes | yes |
 | `handshake` | It carries a [handshake](#the-handshake) that holds; if not, `says` says which part does not | yes | yes |
-| `market` | A review: the profile it is about is in its writer's market, by the label of the handshake's link. A report: that profile is not People | yes | yes |
+| `market` | A review: the profile it is about is in its writer's market, by the label of the handshake's link. A report needs a market label in the shapes' list of all labels on that link | yes | yes |
 | `listing` | Its listing, if it names one, is in its own folder or in the folder that gave the handshake. It need not still exist, so a listing deleted after the deal keeps its reviews | yes | |
 
 Only a writer's newest of a kind about a profile id is judged past `latest`, so if it does not
@@ -330,9 +335,113 @@ count that takes a proof away marks its time to check, in the same transaction; 
 nothing touched, each time marked that no folder shows any more goes, so a profile id that moves from
 one folder to another in one pass keeps its time, and only what changed is read.
 
+### Confidence, trust and voice
+
+Confidence is how sure this index is that a profile is one real person. For each profile id, gather
+the checks that count in all its counted folders. Take the highest confidence under each verifier
+name. Multiply the chances they miss, in name order, and take what is left from 1. For example,
+75 and 95 under one name give 95. Under two names they give 98.75, shown as 99.
+
+Trust comes from connections and reports. Ratings come from reviews. Reviews never change trust.
+A person's **voice** is confidence times trust times Judgment, each on a scale of 0 to 1. It weighs
+a connection on People and, through a proof on a market profile, a review or report.
+
+| On People | How a round works |
+|---|---|
+| Connections `c` | Add the voices of the people connected both ways. Only People with a fresh reports proof take part, on either end |
+| Reports `r` | Take the total the device proved on People, divided by `reportUnit` |
+| Trust | `(1 + c) / (2 + c + 3r)`. New while `c < 5` |
+| Kept | The fraction of trust left after reports, `(2 + c) / (2 + c + 3r)` |
+| Judgment | For the people connected both ways, add what each kept to 1 for the good, and three times what each lost to 0 for the bad. Divide the good by the sum of both. With no connections, 1 |
+
+Each round starts with everyone's previous trust and Judgment, both 1 at the start of the first.
+It works out everyone's voice, connections and kept, then everyone's next trust and Judgment.
+`settle` in `src/trust.ts` visits people and their neighbours in profile id order. It stops when
+no trust or Judgment would move by more than `tolerance`. Trust, voice and Judgment show from
+0 to 100 to the nearest 5, halves up. Connections use the full voices.
+
+### The two signed lists and the proofs
+
+The index never needs to know which market profiles go with which People profile. A person's device
+takes each list whole, checks it with `readList` and the public index key, and proves from it using
+the person's seed. The [indexes standard](https://github.com/foundationforest/standards/blob/main/indexes/README.md)
+gives the bytes and the checks.
+
+1. **Reports list.** A writer's market profile shares its voice equally among the reports by it
+   that count. Add the shares on each market profile id in report entry id order, then round the sum
+   to whole hundredths, halves up. The one number on its line is that many hundredths, even 0.
+   A report can still count by its link after its subject's folder goes. A profile id with no line
+   contributes 0. The signing names `people` and every market label there has ever been, in the
+   shapes' `labels.json` order.
+2. **Reports proof.** The device adds the reports on all those labels without showing the split.
+   It puts the proof at `proof/reports/<index key>` on People. This is how a report about a market
+   profile reaches a person's trust.
+3. **Trust list.** One line for each People profile id in the settled numbers. Its three whole
+   numbers, in order, are trust and voice as shown, then New (1 for yes, 0 for no).
+4. **Trust proof.** The device copies those three numbers from `people` to each market profile
+   at `proof/trust/<index key>` without naming the People profile id. A writer's voice there is
+   the copied voice divided by 100. Each market profile keeps its own confidence from its checks.
+
+**The first count** can sign two empty lists. No proof means Outdated and no assumed trust.
+A device can already prove a total of 0 from an empty reports list. With confidence 75 and no
+connections, that gives trust 50, Judgment 100 and voice 40, New. Copied to a market profile,
+that voice gives a single report a weight of 0.4. Its subject's device can prove 40 hundredths
+on People. With the same checks and no connections, the subject then shows trust 30 and voice 25.
+
+**One signing for everyone.** Each list is signed by `listBytes` after the first count, when its
+lines, labels or days change, and after `signDays` unchanged. A download gets the bytes already
+signed. A proof carries its signing. Signing again leaves the previous proof good through its own
+last day. If the list stayed the same the device can put the newer signing in the entry without
+making the proof again.
+
+**Reading back.** The index checks the current entry with `checkReportsProof` or `checkTrustProof`,
+giving the folder, its label, the profile id from its verification and the entry's path and body.
+It keeps the answer. A proof counts from its signing's time through that time plus its signed
+`days` of 24 hours, including the last ms. Of the current proofs that count for one profile id
+it uses the newest signing, breaking a tie by the greater entry id. Removing one can leave an
+earlier one in use. Entry time alone never refreshes a proof.
+
+| `why` on an index proof | What happened |
+|---|---|
+| `key`, `folder`, `locked` | Another index key, a folder that does not count, or a locked entry |
+| `label` | A reports proof outside People or a trust proof outside a known market role |
+| `pending`, `proof`, `version` | Waiting for the check, it failed, or the version is unknown |
+| `from`, `numbers` | A trust proof copied from somewhere other than People, or numbers outside the steps and ranges above |
+| `future`, `outdated` | Before the signing's time or past its last day |
+
+### Ratings
+
+Inside one market, each review that counts gives its subject a score from 1 to 10. Both profiles
+must count there. One writer profile id gives one score to a subject. Weight it by the writer's
+voice in its fresh trust proof. A writer with no voice adds nothing, even to the count. Divide the
+weighted sum by the weights to give the rating, shown to one decimal. A writer's proof expiring
+takes its weight away from reviews and reports alike. The entries and their checks stay.
+
+**Top rated** sorts by `searchOrder`. Add one more score, the market's weighted average with
+weight `marketWeight`, before dividing. This affects only the order. An unrated profile sorts at
+the average, and a market with no scores sorts newest first.
+
+### When the numbers change
+
+After counting, a worker reads the file and works out the numbers when their inputs change.
+It also runs when a proof comes due or a signing needs renewing, even on a quiet host. It sends
+answers at most 500 at a time, with turns for requests. Each request reads stored answers. One
+transaction makes the new numbers, ratings, order and signed lists current together. A stop before
+then leaves the previous ones in place. If `settle` hits `maxRounds` still moving, `GET /` says
+`settled: false`. Nothing new is published. Changed inputs can start another calculation.
+An expired proof cannot keep an old weight in use while a calculation is late.
+
+**What settling costs.** Each round visits every person and goes through their connections
+for voices and Judgment. In three runs on Node 24 on two CPUs, with ten neighbours apiece,
+confidence 75 and reports of 0.4 on every twentieth person, the median for ten rounds was 83 ms
+at 10,000 People profile ids and 849 ms at 100,000. Loopback requests to `GET /` finished during
+every run. These times are for `settle` alone. At a million, an estimate for twenty rounds is
+20 million visits to people and 400 million contributions from neighbours. The seven number arrays
+alone take about 56 MB, before the people, connections, maps and results.
+
 ### What it keeps
 
-One SQLite file of its own, `DATA_DIR/index/index.sqlite`, nineteen tables, each column here in
+One SQLite file of its own, `DATA_DIR/index/index.sqlite`, twenty-six tables, each column here in
 backticks. Nothing else in `DATA_DIR` is touched; `secure_delete` overwrites what it deletes. A copy
 of the file taken with its journal at one moment, as a snapshot of the volume takes them, opens; the
 file copied alone while it writes may not. Its layout grows: a later step adds its tables at the
@@ -345,7 +454,7 @@ and its choices are loaded before the file is opened, so one that cannot be had 
 | `hosts` | Each host it reads (`host`): how far into its feed (`cursor`), the paths that cursor was read for (`paths`), when a pass last reached its end (`read`) and at which cursor (`ended`), and why the last stopped short (`failed`) | While listed |
 | `entries` | Each entry kept, as the host served it (`bytes`), from which `host`, with its `id`, `folder`, `path` and `time`, and that host's cursor after the page that served it (`cursor`) | Till its count drops it, or its host leaves the list |
 | `seen` | [First seen](#first-seen), in the order each was made (`n`): its verifier `key`, the profile id (`profile_id`) and the time (`first`) | While some folder shows a proof of it that holds |
-| `folders` | Each folder it holds an entry of (`folder`): whether it `counts`, and if not `why`; its `profile_id` when it counts; its current profile entry's id (`profile`), `time`, `label` and `hosts`; what it holds that does not count yet, with why (`ignored`); and when one ahead of the clock comes due (`due`) | While it holds an entry of the folder |
+| `folders` | Each folder it holds an entry of (`folder`): whether it `counts`, and if not `why`; its `profile_id` when it counts; its current profile entry's id (`profile`), `time`, `label` and `hosts`; how many listings are `listed`, what it holds that does not count yet, with why (`ignored`); and when one ahead of the clock comes due (`due`) | While it holds an entry of the folder |
 | `proofs` | Each current verification proof of a folder (`folder`, `path`): its entry's id (`entry`) and `time`, the `label` it was checked for, the check's answer (`checked`), its `name` and `profile_id`, its first seen (`seen`), and `why` it does not count | While current |
 | `touched` | Each folder to count again whole (`folder`) | Till it is counted |
 | `counted_with` | The verifier list the folders were last counted with (`verifiers`) | Till the list changes |
@@ -361,6 +470,13 @@ and its choices are loaded before the file is opened, so one that cannot be had 
 | `rejudge` | Each review, report or connection to judge again (`folder`, `path`): what it waited on changed, or its link went | Till it is judged |
 | `judged_with` | The shapes' commit the reviews, reports and connections are judged with (`shapes`); while a move is judged, where those still to judge again end (`at`) | Till they move |
 | `seen_check` | Each first-seen time to check (`key`, `profile_id`): a count took a proof of it away | Till a count leaves nothing touched |
+| `totals` | How many `folders`, how many `counted` and how many profile `ids` they give | Updated with each folder |
+| `index_proofs` | Each current index proof by `folder` and `path`, its `entry` and `time`, the folder's `label` and `profile_id`, the check's `answer`, `why` it cannot count, its `signing` time and when it `expires` | While current |
+| `numbers` | Each `generation` and `profile_id`, the proof entry `chosen` and when it `expires`, `confidence`, `trust`, `voice`, `tag`, whether it is `people`, its `connections`, `reports` and `judgment` | Till replaced |
+| `ratings` | Each `generation` and market `profile_id`, the rating's `value`, rater `count` and Top rated `score` | Till replaced |
+| `top` | For each `generation` and `market`, listed listings by `score` and place `n` | Till replaced or no longer listed |
+| `signed_lists` | Each `kind`, its signing's `time` and `days`, how many `lines`, the `digest` used to tell a change and the signed `bytes` | Till signed again or its key changes |
+| `worked_out` | The current `generation`, public `key`, whether work waits (`dirty`), the last calculation's `time`, when another is `due`, when the published answers stop being `valid`, how many `rounds` and whether they `settled` | Updated on each calculation |
 
 A listing's body is read from `entries` when shown, never copied. The words index keeps its own
 tables, `words_config`, `words_data`, `words_docsize` and `words_idx`; a listing's rows go from them
@@ -401,12 +517,25 @@ A refusal says why in its own words, naming no network address and no URL a redi
 
 ## Its API
 
-JSON, to GET and HEAD, to anyone (`access-control-allow-origin: *`). An id goes in the path, so a link can
+JSON except for the two signed lists, to GET and HEAD, to anyone (`access-control-allow-origin: *`). An id goes in the path, so a link can
 name it. Times are ms since 1970. Errors are `{ error }`: 400 `bad_request` (a search's with `why`,
 the parameter and what it takes), 404 `unknown` (a route, or an id it holds nothing of), 405
 `method`, and 500 `failed`, logged with its route and never the id or the search asked.
 
-Every list is a page. One newest first takes `after`, the `cursor` a page gave, `<time>.<entry id>`,
+A list has a 503 `not_ready` before the first signing. Top rated has the same while a proof has
+come due and fresh numbers are pending. `GET /` shows `numbers` as `{ time, settled, rounds }` for
+the last calculation and each signing as `{ time, days, lines }`, each `null` until there is one.
+
+A listing's `by` is `{ confidence, trust, voice, tag, rating }`. Each unknown is `null`. The
+`tag` is `"new"`, `"outdated"` (trust and voice both `null`) or `null`. A rating is
+`{ value, count }`, the score to one decimal and how many writers weighed in, or `null` with
+none. People show the sum of connected voices, the proved weight of reports and Judgment too.
+An `<index proof>` is `{ kind, key, entry, time, signingTime, days, total, labels, from, numbers,
+counts, used, why }`. A reports proof gives `total` in hundredths and `labels`, a trust proof
+`from` and `numbers`. The other fields of the two are `null`. A proof can count and another
+be the one used, as [the two signed lists](#the-two-signed-lists-and-the-proofs) explain.
+
+A page of feedback newest first takes `after`, the `cursor` a page gave, `<time>.<entry id>`,
 and gives `null` at the end; it shows each writer once, at their newest. A review, a report or a
 connection, `<said>`, is `{ folder, path, kind, entry, time, writer, subject, about, listing, giver,
 counts, why, says, body }`: `writer` its folder's profile id while the folder counts, `about` the
@@ -418,18 +547,20 @@ where `giver` names its folder; a connection's `counts` and `why` take in `back`
 
 | Request | Answer |
 |---|---|
-| `GET /` | `{ about, url, hosts: [{ host, cursor, read, failed }], verifiers: [{ key, name, confidence, until? }], shapes, shapesMove, paths, remembers, readSeconds, removed, folders, counted, profileIds, listings }`: its lists, and how many lines `lists/removed.json` holds; the shapes' commit the listings were worked out with, `null` while a move is worked out, and then `shapesMove`, `{ to, from }`, the commit it moves to and those some listings still come from; how far it read each host, how many folders it holds, how many count, how many profile ids they give, and how many listings are listed; and `remembers`, the routes where what it remembers is published whole. `folders` is how many it has counted: one read and not counted yet answers `uncounted` at its own route |
-| `GET /v1/folders/<folder id>` | `{ folder, counts, why, profileId, profile: { entry, time, label, hosts } \| null, proofs: [{ key, entry, time, name, profileId, seen, why }], ignored: [{ entry, path, why }], listings: { listed, notListed: [{ id, entry, why, says }] }, removed: [{ entry, date, reason }] }`: a folder as [Which folders count](#which-folders-count) works it out, `why` `uncounted` and the rest empty between its read and its count, or `removed`, the rest empty, for one [removed](#removals) whole; its `removed` lines; `profileId` when it counts, and each proof's own; `ignored`, what it holds that does not count; how many of its listings are listed, and the first `folderListings` of the others, by id, with why |
+| `GET /` | `{ about, indexKey, numbers, signings: { reports, trust }, url, hosts: [{ host, cursor, read, failed }], verifiers: [{ key, name, confidence, until? }], shapes, shapesMove, paths, remembers, readSeconds, removed, folders, counted, profileIds, listings }`: its lists, and how many lines `lists/removed.json` holds; the shapes' commit the listings were worked out with, `null` while a move is worked out, and then `shapesMove`, `{ to, from }`, the commit it moves to and those some listings still come from; how far it read each host, how many folders it holds, how many count, how many profile ids they give, and how many listings are listed; and `remembers`, the routes where what it remembers is published whole. `folders` is how many it has counted: one read and not counted yet answers `uncounted` at its own route |
+| `GET /v1/reports` | `application/octet-stream`, the whole signed reports list |
+| `GET /v1/trust` | `application/octet-stream`, the whole signed trust list |
+| `GET /v1/folders/<folder id>` | `{ folder, counts, why, profileId, profile: { entry, time, label, hosts } \| null, proofs: [{ key, entry, time, name, profileId, seen, why }], indexProofs: [<index proof>], ignored: [{ entry, path, why }], listings: { listed, notListed: [{ id, entry, why, says }] }, removed: [{ entry, date, reason }] }`: a folder as [Which folders count](#which-folders-count) works it out, `why` `uncounted` and the rest empty between its read and its count, or `removed`, the rest empty, for one [removed](#removals) whole; its `removed` lines; `profileId` when it counts, and each proof's own; `ignored`, what it holds that does not count; how many of its listings are listed, and the first `folderListings` of the others, by id, with why |
 | `GET /v1/folders/<folder id>/feedback?after=<path>` | `{ folder, feedback: [<said>], cursor }`: every review, report and connection the folder holds, each `body` whole, `feedbackPage` a page by path, after the path given; `cursor` the last path of a page, `null` at the end |
-| `GET /v1/profiles/<profile id>` | `{ profileId, counts, folders: [{ folder, counts, why }] }`: every folder with a proof that counts and gives this profile id; it counts when one of them does |
+| `GET /v1/profiles/<profile id>` | `{ profileId, counts, folders: [{ folder, counts, why }], confidence, trust, voice, tag, rating, connections?, reports?, judgment? }`: every folder with a proof that counts and gives this profile id; it counts when one of them does |
 | `GET /v1/profiles/<profile id>/reviews?after=<cursor>` | `{ profileId, reports, reviews: [<said>], cursor }`: how many reports about it count, and each writer's newest review about it, newest first, `feedbackPage` a page; none yet is an empty page |
 | `GET /v1/profiles/<profile id>/connections?after=<cursor>` | `{ profileId, connections: [<said>], cursor }`: its newest connection about each profile id, newest first, `feedbackPage` a page |
 | `GET /v1/seen?after=<n>` | `{ seen: [{ key, profileId, first }], cursor }`: [first seen](#first-seen), as `seen` keeps it, `seenPage` a page in its order, after the cursor given (0 when none); a page with none is the end |
 | `GET /v1/links?after=<n>` | `{ links: [{ folder, profileId, label, ended }], cursor }`: each [link](#links) kept, `ended` `null` while its folder counts with it, `seenPage` a page in the order made, as `GET /v1/seen` pages |
 | `GET /v1/removed?after=<n>` | `{ removed: [{ n, date, reason, folder, entry }], cursor }`: `lists/removed.json`'s lines, each with its place in it from 1 (`n`), `seenPage` a page after the cursor given (0 when none); a page with none is the end |
 | `GET /v1/markets` | `{ shapes, shapesMove, markets: [{ name, summary, status, icon, roles: [{ role, listings }], offers, requests }] }`: each market the shapes hold, as their directory gives it, with how many of its listings are listed on each side |
-| `GET /v1/listings?<filters>` | `{ order, listings: [<listing>], cursor }`: a page of a [search](#search), its filters `market`, `side`, `q`, `where`, `when`, `f.<field>` and `folder`, with `order` (`newest`, the only one) and `after` (the cursor a page gave) |
-| `GET /v1/listings/<folder id>/<listing id>` | `<listing>`: `{ folder, id, entry, time, label, market, role, side, profileId, listed, why, says, body, files: [{ sha256, type, size, urls }] }`, listed or not; `market`, `role` and `side` null where the label names no role the shapes hold, `profileId` its folder's when it counts, `body` null and `files` empty when locked, and `urls` where each file is fetched, one a host its folder names that this index reads |
+| `GET /v1/listings?<filters>` | `{ order, listings: [<listing>], cursor }`: a page of a [search](#search), its filters `market`, `side`, `q`, `where`, `when`, `f.<field>` and `folder`, with `order` (`newest` by default, or `top` with `market`) and `after` (the cursor a page gave) |
+| `GET /v1/listings/<folder id>/<listing id>` | `<listing>`: `{ folder, id, entry, time, label, market, role, side, profileId, by, listed, why, says, body, files: [{ sha256, type, size, urls }] }`, listed or not; `market`, `role` and `side` null where the label names no role the shapes hold, `profileId` its folder's when it counts, `body` null and `files` empty when locked, and `urls` where each file is fetched, one a host its folder names that this index reads |
 | `GET /v1/listings/<folder id>/<listing id>/reviews?after=<cursor>` | `{ folder, id, reviews: [<said>], cursor }`: the reviews that name this listing among each writer's newest about each profile id, so one replaced by a newer review elsewhere no longer shows here; newest first, `feedbackPage` a page, whether the listing is held or not |
 
 ## How we run it
@@ -439,7 +570,7 @@ It runs at `https://index.forest.foundation`, built from `main` each time it cha
 
 ### Its choices
 
-All in `src/choices.ts`.
+How much to read, show and keep is in `src/choices.ts`.
 
 | Choice | In `choices.ts` | Here |
 |---|---|---|
@@ -454,7 +585,21 @@ All in `src/choices.ts`.
 | Side of a grid cell of the place index | `cellDegrees` | 0.5 degrees of latitude and of longitude, about 55 km north to south; one that does not divide 360 stops the start |
 | Listings not listed a folder's answer shows | `folderListings` | 1,000 |
 | Reviews, reports or connections a page of their routes | `feedbackPage` | 20 |
+| Days a proof counts from a signing | `proofDays` | 30 |
+| Days between signings of an unchanged list | `signDays` | 15 |
 | Years a link is kept once its folder no longer counts with its profile id and nothing hangs on it | `linkYears` | 5, as calendar years in UTC |
+
+The numbers are in `src/trust.ts`.
+
+| Choice | In `trust.ts` | Here |
+|---|---|---|
+| Weight of a report against a connection of the same voice | `reportWeight` | 3 |
+| New while connected voices add up to less than | `newUntil` | 5 |
+| Steps of trust, voice and Judgment as shown | `roundTo` | 5 |
+| Units to one report of weight 1 | `reportUnit` | 100 |
+| Weight of the market average in Top rated | `marketWeight` | 1 |
+| Largest move of a settled round | `tolerance` | 0.000000001 |
+| Rounds before giving up | `maxRounds` | 10,000 |
 
 ### Its shapes
 
@@ -475,10 +620,12 @@ All in `src/choices.ts`.
 
 ### Settings
 
-It has no secret.
+Set `INDEX_SECRET` once outside the repo. Keep it across starts. Of the key, the file holds only its public part. A change of key drops those lists, and proofs at the old key stop
+counting. Devices need proofs under the new key.
 
 | Variable | Default | What |
 |---|---|---|
+| `INDEX_SECRET` | required | 32 random bytes in 64 lowercase hex characters for the Ed25519 index key |
 | `PUBLIC_URL` | required | Where it is reached, an https origin and nothing more, shown at `GET /` |
 | `DATA_DIR` | `./data` | Its file goes in `index/` inside it |
 | `PORT` | `8080` | A port, from 1 to 65535 |
@@ -495,12 +642,13 @@ and a volume for `DATA_DIR`. `deploy/Dockerfile`, built from the repo root: Node
 cd host && npm ci                 # the tests start the real host
 cd ../index && npm ci             # the standard's packages and the shapes', linked from ../standard/ and ../shapes/
 npm run check && npm test
-PUBLIC_URL=https://index.example npm start
+PUBLIC_URL=https://index.example npm start  # with INDEX_SECRET set
 ```
 
 `test/` runs it on loopback against the real host and against hosts that lie, with real proofs,
 listings in markets picked from the shapes by what they ask, and reviews, reports and connections
-with real handshakes, over several passes, with and without lines in `lists/removed.json`, and holds
+with real handshakes, signed lists and proofs back from the device over several passes,
+with and without lines in `lists/removed.json`, and holds
 this README's tables and three of its promises to the code.
 
 ## Promises
@@ -555,8 +703,16 @@ this README's tables and three of its promises to the code.
   shows the new ones at once.
 - If its clock steps back, an entry it counted while up to ten minutes ahead keeps counting till its
   path is counted again.
-- Newest is the writer's own time, so writing a listing again moves it up; there is no other order
-  yet.
+- Newest uses the writer's own time, so writing a listing again moves it up.
+- A listing's place within one millisecond is the index's own choice.
+- A reporter who stops refreshing stops weighing down the one they reported.
+- A writer can spend their full voice on reports from each of their market profiles.
+- A tiny share can round to zero on the reports list.
+- Two proofs in turn can take nearly 60 days to carry a change to a market profile.
+- Unusual numbers copied together can suggest which profiles belong to one person.
+- A signing has at most 1,048,575 lines, each 36 bytes for reports or 44 for trust, before framing and signing.
+- A late calculation can leave People numbers, ratings and Top rated unavailable after a proof comes due.
+- The worker holds the graph in memory. A slow signing delays the next count.
 - A word under three characters has no index of its own, so two-character words, common in Chinese
   and Japanese, find little alone; choices are searched in the shapes' words, which are English.
 - A number, a price or spots has no index: it narrows what another filter finds.
@@ -578,10 +734,10 @@ this README's tables and three of its promises to the code.
 
 ## FAQ
 
-**Why does it remember first seen and links, and nothing else of its own?** Everything else it says
-comes from what the hosts serve, its lists and the shapes, so anyone can work it out again. First
-seen is what a key's `until` needs, and a link is what ties a handshake to a profile id once its
-giver's folder is gone. No host keeps either, so both are published whole.
+**What does it remember that no host serves?** First seen for a key's `until` at `/v1/seen`,
+the links that tie a handshake to a profile id after its folder goes at `/v1/links`, and the last
+two signed lists at `/v1/reports` and `/v1/trust`. All four are public and named in `remembers`
+at `GET /`. The secret signs the answers and never enters the math.
 
 **Why is first seen kept by verifier key and profile id, and only while a folder shows it?** A
 proof's bytes change each time it is made again, so kept by its bytes the table would grow with every
