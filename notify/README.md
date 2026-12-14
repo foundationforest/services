@@ -2,7 +2,7 @@
 
 A notifications service: a push service a host pings when a folder has news, which then emails
 the person who asked for it, at most once a morning, that there is news in Forest, and nothing
-more. The Forest Foundation's code; anyone can run another, and an app picks which one it uses. It
+more. The Open Forest Foundation's code; anyone can run another, and an app picks which one it uses. It
 keeps each email asked for with its time zone and language, and each address with whether it has
 news ([What it keeps](#what-it-keeps)). No key of yours, no account, nothing about a folder.
 

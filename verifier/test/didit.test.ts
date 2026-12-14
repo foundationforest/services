@@ -36,6 +36,7 @@ function decisionBody(over: Record<string, unknown> = {}) {
         method: 'PASSIVE',
         score: 0.98,
         reference_image: 'https://example.com/face.jpg',
+        age_estimation: 24.3,
         matches: [],
         warnings: [],
       },
@@ -123,12 +124,19 @@ test('a decision is read from GET /v3/session/{id}/decision/ and cut down', asyn
     government: [],
     faceMatches: [],
     matches: [],
+    selfieMatches: [],
     risks: [],
     faceImage: 'https://example.com/face.jpg',
+    age: 24.3,
     document: null,
     mrz: null,
   })
   assert.equal(judge(decision, WORKFLOW), null, 'an uppercase APPROVED counts')
+  // The estimate is a number, or none.
+  for (const age_estimation of [null, '24.3', Number.NaN, undefined]) {
+    const step = { ...decisionBody().liveness_checks[0], age_estimation }
+    assert.equal(parseDecision(decisionBody({ liveness_checks: [step] })).age, null, String(age_estimation))
+  }
 })
 
 test("an ID check's decision: every text field read on the document, by Didit's names, and the face match; nothing else", () => {
@@ -235,9 +243,18 @@ test("an ID check's decision: every text field read on the document, by Didit's 
       { sessionId: '', source: 'session', templateId: '', vendorData: 'id-c0ffee00-0000-4000-8000-000000000003', similarity: 88 },
       { sessionId: '', source: '', templateId: '', vendorData: '', similarity: 0 },
     ],
+    // The selfie the verifier takes is the first step's: only its own matches tell whether it is a face the number holds.
+    selfieMatches: [
+      { sessionId: '11111111-2222-3333-4444-555555555555', source: 'session', templateId: '', vendorData: 'id-c0ffee00-0000-4000-8000-000000000001', similarity: 98.1 },
+      { sessionId: '', source: 'retained_template', templateId: 'aaaaaaaa-1c3a-4e8f-b7d5-0a1c2e3f4a5b', vendorData: '', similarity: 91 },
+      { sessionId: '66666666-2222-3333-4444-555555555555', source: '', templateId: '', vendorData: 'id-c0ffee00-0000-4000-8000-000000000001', similarity: 90 },
+      { sessionId: '', source: 'list_entry', templateId: '', vendorData: '', similarity: 0 },
+      { sessionId: '', source: 'retained_template', templateId: '', vendorData: VENDOR_DATA, similarity: 0 },
+    ],
     // Approved: no warning set its status, whatever the steps' own warnings say.
     risks: [],
     faceImage: 'https://example.com/selfie.jpg',
+    age: null,
     // The first document step's text, as Didit read it; a field with no text (null, empty, a number, a list) is absent.
     document: {
       address: 'Calle Mayor 1, 28001 Madrid',
@@ -485,7 +502,7 @@ test('a session Didit does not know is no decision; anything else unexpected thr
   })
 })
 
-test('no age check: an age Didit estimates or reads is no reason of the verifier\'s, and an approved ID of a 17-year-old passes like any other', () => {
+test('Didit\'s own age warnings are no reason of the verifier\'s: an approved ID of a 17-year-old passes Didit\'s judging, and the verifier\'s own floors refuse it later (server.ts)', () => {
   assert.equal(CODES.includes('too_young' as never), false, 'no code for it')
   const all = REASONS.flatMap(([, risks]) => [...risks]) as string[]
   for (const risk of ['AGE_BELOW_MINIMUM', 'MINIMUM_AGE_NOT_MET', 'AGE_NOT_DETECTED']) {

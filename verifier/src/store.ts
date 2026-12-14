@@ -29,7 +29,8 @@
 //                  still gets its code when it asks, for that number only; it goes with its `opened`
 //                  row, a day after the session opened
 //   face_tries     for each number: how many of its face sessions Didit finished, signed or refused,
-//                  so it opens no face session after FACE_TRIES; it goes when the face signature they
+//                  or all FACE_TRIES once its own face is deleted after an ID check refused
+//                  `under_18` (server.ts), so it opens no face session after FACE_TRIES; it goes when the face signature they
 //                  gave is forgotten at start (`dropUnsigned`)
 //   gifts          each number given its face signature's gift (gift.ts), so a person gets one; with
 //                  a hash of the reference it was given for and when its session was first signed, so
@@ -80,7 +81,7 @@
 // The file is this verifier's own: it opens no file the old verifier wrote, whose
 // stamps are signed for other numbers by other keys (README.md, FAQ).
 
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 
 import type { Check, Expected } from './didit.ts'
@@ -112,7 +113,7 @@ export const ID_TRIES = 3
 /** How many face sessions Didit may finish for a number, signed or refused, before it opens no more: one free face check. */
 export const FACE_TRIES = 1
 
-export type Remembered = 'ok' | 'session_used' | 'not_paid' | 'payment_used'
+export type Remembered = 'ok' | 'session_used' | 'not_paid' | 'payment_used' | 'under_18'
 
 /** A key's signature as the file keeps it, beside its number and key: its facts, and its 64 bytes. */
 export type KeptSignature = { facts: bigint; signature: Uint8Array }
@@ -178,6 +179,7 @@ export class Store {
   readonly #tryBack: StatementSync
   readonly #refuse: StatementSync
   readonly #refusal: StatementSync
+  readonly #minorRefused: StatementSync
   readonly #toPoll: StatementSync
   readonly #toRefuse: StatementSync
   readonly #gone: StatementSync
@@ -199,6 +201,9 @@ export class Store {
   readonly #facesEnded: StatementSync
   readonly #askDeletion: StatementSync
   readonly #deletion: StatementSync
+  readonly #deleteNow: StatementSync
+  readonly #forgetFace: StatementSync
+  readonly #useFaceTries: StatementSync
   readonly #undo: StatementSync
   readonly #deletionsDue: StatementSync
   readonly #ran: StatementSync
@@ -279,6 +284,9 @@ export class Store {
     // Only a session opened and giving no signature is refused, and its first code stays.
     this.#refuse = this.#db.prepare('INSERT OR IGNORE INTO refused (session_id, code, owner, gone) SELECT session_id, ?, ?, 0 FROM opened WHERE session_id = ?')
     this.#refusal = this.#db.prepare('SELECT code, owner FROM refused WHERE session_id = ?')
+    this.#minorRefused = this.#db.prepare(
+      "SELECT 1 FROM refused WHERE code = 'under_18' AND (session_id = ? OR session_id IN (SELECT session_id FROM opened WHERE payment = ?)) LIMIT 1",
+    )
     this.#toPoll = this.#db.prepare('SELECT session_id, kind, opened_at FROM opened WHERE session_id NOT IN (SELECT session_id FROM refused) ORDER BY opened_at')
     this.#toRefuse = this.#db.prepare('SELECT r.session_id, o.kind FROM refused r JOIN opened o ON o.session_id = r.session_id WHERE r.gone = 0 ORDER BY o.opened_at')
     this.#gone = this.#db.prepare('UPDATE refused SET gone = 1 WHERE session_id = ?')
@@ -308,6 +316,9 @@ export class Store {
     // Asked while one waits, the first stays; asked after one ran, it waits again.
     this.#askDeletion = this.#db.prepare('INSERT INTO deletions (owner, runs_at, done_at) VALUES (?, ?, NULL) ON CONFLICT (owner) DO UPDATE SET runs_at = excluded.runs_at, done_at = NULL WHERE done_at IS NOT NULL')
     this.#deletion = this.#db.prepare('SELECT runs_at, done_at FROM deletions WHERE owner = ?')
+    this.#deleteNow = this.#db.prepare('INSERT INTO deletions (owner, runs_at, done_at) VALUES (?, ?, NULL) ON CONFLICT (owner) DO UPDATE SET runs_at = excluded.runs_at, done_at = NULL')
+    this.#forgetFace = this.#db.prepare("DELETE FROM signatures WHERE number = ? AND key = 'face'")
+    this.#useFaceTries = this.#db.prepare('INSERT INTO face_tries (number, tries) VALUES (?, ?) ON CONFLICT (number) DO UPDATE SET tries = MAX(tries, excluded.tries)')
     // Only before its day: from then the sweep may be running it, and a purge can't be taken back.
     this.#undo = this.#db.prepare('DELETE FROM deletions WHERE owner = ? AND done_at IS NULL AND runs_at > ?')
     this.#deletionsDue = this.#db.prepare('SELECT owner FROM deletions WHERE done_at IS NULL AND runs_at <= ? ORDER BY runs_at')
@@ -352,6 +363,10 @@ export class Store {
       const signedAt = this.#signedAt.get(input.sessionId)?.signed_at as number | undefined
       if (signedAt === undefined || signedAt <= input.since) return 'session_used'
     } else if (input.payment) {
+      // A session refused under 18, or another its payment opened, never signs: a request beside
+      // the refused one, asked across midnight on the birthday, is not taken (`remember` checks it
+      // again inside its transaction).
+      if (this.#minorRefused.get(input.sessionId, input.payment)) return 'under_18'
       const paid = this.#payment.get(input.payment)
       if (!paid) return 'not_paid'
       if (paid.used) return 'payment_used'
@@ -403,7 +418,8 @@ export class Store {
         // changes the face signature handed back, and any face signature gives the same verification
         // proof. Every ID and strong signature is kept, one for each document checked.
         const { face, id, strong } = input.signatures
-        if (face && !held.face) add('face', face)
+        // A session asked again never puts back a face signature the file forgot (a minor's own face).
+        if (face && !held.face && !again) add('face', face)
         if (id) add('id', id)
         if (strong) add('strong', strong)
         // Didit keeps one face template a number, of any check: this session's when it holds none, as
@@ -520,6 +536,28 @@ export class Store {
   askDeletion(vendorData: string, runsAt: number): number {
     this.#askDeletion.run(owner(vendorData), runsAt)
     return this.#deletion.get(owner(vendorData))!.runs_at as number
+  }
+
+  /**
+   * The number's face deleted at once, for a minor's own face (server.ts): a deletion due at `at`,
+   * also in place of one that waits, so the next sweep runs it and no undo can stop it.
+   */
+  deleteFaceNow(vendorData: string, at: number): void {
+    this.#deleteNow.run(owner(vendorData), at)
+  }
+
+  /** The file's copy of the number's face signature forgotten, so `POST /signature` never hands it back. Its ID and strong signatures stay. */
+  forgetFaceSignature(number: bigint): void {
+    this.#forgetFace.run(toBytes32(number))
+  }
+
+  /**
+   * The number's free face tries counted as used, for a minor's own face deleted (server.ts), so it
+   * opens no new face check; the same counter as any try, and nothing about age. A number with no try
+   * left keeps its count.
+   */
+  useFaceTries(number: bigint): void {
+    this.#useFaceTries.run(toBytes32(number), FACE_TRIES)
   }
 
   /**
@@ -663,7 +701,9 @@ export class Store {
 
   /** A refusal of an opened session, by its code and its `vendor_data` at Didit; the first one stays. */
   refuse(sessionId: string, code: string, vendorData: string): void {
-    this.#refuse.run(code, ownerOf(vendorData, sessionId), sessionId)
+    // An under-18 refusal keeps no owner that ties it to the number: random bytes, so nothing in the
+    // file links it to the number's face or deletion; the session asked again answers `session_used`.
+    this.#refuse.run(code, code === 'under_18' ? randomBytes(32) : ownerOf(vendorData, sessionId), sessionId)
   }
 
   /** The code a session was refused with, if it was, and whether it was opened under this `vendor_data`. */

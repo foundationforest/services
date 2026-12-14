@@ -101,7 +101,8 @@
 // One free face check: a face session for N that Didit finished (approved, declined or in review) and
 // that an app asked a signature of, signed or refused, is N's try, once (store.ts); after FACE_TRIES, N
 // opens no face session, `face_tries_used`: a lost signature comes back from `POST /signature`, and a
-// face refused takes the ID check. Nor does N while Didit keeps its face, `face_kept`: Didit keeps it
+// face refused takes the ID check. A face Didit estimates under FACE_AGE is refused, `face_young`, a try
+// like any other refusal. Nor does N while Didit keeps its face, `face_kept`: Didit keeps it
 // with no user, so its face workflow, which declines a face it has seen, would refuse N's own.
 //
 // One payment opens up to ID_TRIES ID sessions in its first 22 hours (store.ts), of either way, all
@@ -109,7 +110,8 @@
 // gives the signatures of one of the sessions it opened. Its price is only held until then: taken
 // when that session's own signature, ID or strong, is new, its document not yet signed for N under
 // that key, and cancelled when it is not, whatever signatures beside it are new. Cancelled too:
-// when its check is refused as a person, a document or a face seen before (KNOWN); when its newest
+// when its check is refused as a person, a document or a face seen before (KNOWN), or as a person
+// under 18, whose birth date the check read (ADULT_AGE); when its newest
 // session, its last try, is refused; when the person cancels the check (`POST /id/cancel`); and by
 // the search for old holds (`sweepHolds`), half an hour after its check ended: an ID check ends 23 hours
 // after its payment was held, at the latest (ID_CHECK_FOR_MS), so the hold goes within 24 hours. A
@@ -416,6 +418,25 @@ export const PAYMENT_KEPT_MS = 30 * OPEN_FOR_MS
 export const SAME_FACE = 90
 
 /**
+ * 16: the face check refuses a face Didit estimates younger, `face_young`, so the app can offer the
+ * ID check. The highest age any EU country sets for a child's own yes; Didit's estimate is off by one
+ * to two years on average at these ages, so a floor at 18 would send many young adults to the paid
+ * check. A face Didit gives no estimate for is not refused. The estimate is kept nowhere.
+ */
+export const FACE_AGE = 16
+
+/** 18: the ID check refuses a person whose birth date says younger, `under_18`, and ends the payment. */
+export const ADULT_AGE = 18
+
+/** Whether a birth date, YYYY-MM-DD as Didit reads it, says under `age` on the UTC day of `at`. */
+export function under(age: number, birth: string, at: number): boolean {
+  const [year, month, day] = birth.trim().split('-').map(Number) as [number, number, number]
+  const today = new Date(at)
+  const [y, m, d] = [today.getUTCFullYear(), today.getUTCMonth() + 1, today.getUTCDate()]
+  return y - year < age || (y - year === age && (m < month || (m === month && d < day)))
+}
+
+/**
  * Every minute: each session whose signature was first signed an hour ago or more deleted in Didit,
  * keeping its face template when its number had none there (store.ts) and still has its face, for the
  * days left till that face's day (`keepDays`), and the template's id kept, with the day Didit says it
@@ -659,6 +680,9 @@ const UNFINISHED = new Set<string>([...NOT_A_TRY, 'expired'] satisfies string[])
  * another number. Not `different_face`: a selfie in bad light may pass on the next try.
  */
 const KNOWN = new Set<string>(['known_person', 'known_document', 'known_face'] satisfies Code[])
+
+/** The refusals that end an ID check's payment whichever try it was: one seen before (KNOWN), and a person under 18. */
+const ENDS_PAYMENT = new Set<string>([...KNOWN, 'under_18'] satisfies string[])
 // Not `known_name`: another ID, one that shows a national number, may pass.
 
 /** The verifier's request handler, and `idle`: once every check now in the queue of last steps (`settle`) is done, kept and taken. */
@@ -925,7 +949,7 @@ export function handler(deps: VerifierDeps): Handler {
   async function sameFace(sessionId: string, decision: Decision, number: bigint, photo: Uint8Array): Promise<void> {
     const face = store.heldFace(decision.vendorData, now())
     if (!face) return
-    const listed = face.template === null ? undefined : decision.matches.find((match) => match.source === 'retained_template' && match.templateId === face.template)
+    const listed = face.template === null ? undefined : decision.selfieMatches.find((match) => match.source === 'retained_template' && match.templateId === face.template)
     const found = listed ? [listed] : await faceSearch(photo)
     const own = (match: FaceMatch) =>
       match.source === 'retained_template'
@@ -1005,6 +1029,14 @@ export function handler(deps: VerifierDeps): Handler {
     let signature
     try {
       const decision = await decided('face', sessionId, number)
+      // Asked again within its hour after the file forgot the number's face signature (a minor's own
+      // face): not signed again.
+      if (again && !store.signatures(number).face) throw new HttpError(409, 'session_used')
+      // A face Didit estimates under FACE_AGE: refused, using a try, so it is not tried again until the
+      // estimate moves. Its estimate goes no further than this line.
+      if (!again && !store.holds(sessionId) && decision.age !== null && decision.age < FACE_AGE) throw refuse(sessionId, decision, 'face_young')
+      // Counted, so a Didit that stops sending the estimate shows: nothing of the person or the session.
+      if (!again && decision.age === null) log("verifier: a face check's report carried no age estimate")
       const { photo, embedded } = await selfie('face', sessionId, decision)
       // A face session opened before N's face was kept, as by an ID check meanwhile. Read again here:
       // a request beside this one, as from a second tab, may have signed this session meanwhile, and so
@@ -1020,6 +1052,9 @@ export function handler(deps: VerifierDeps): Handler {
     // Checked again, for good, inside one transaction: the session may have given a signature for
     // another number while this request waited for Didit.
     kept(store.remember({ sessionId, number, vendorData: vendorData(number), kind: 'face', since: since(), signedAt: now(), faceUntil: faceUntil(now()), signatures: { face: toKept(signature) } }))
+    // Answered from what is kept: a session asked again while an under-18 ID check forgot the number's
+    // face signature hands nothing back.
+    if (again && !store.signatures(number).face) throw new HttpError(409, 'session_used')
     const answer: Record<string, unknown> = { signature }
     if (gift) answer.gift = giveGift('face', toBytes32(number), gift.reference, sessionId)
     return [200, answer]
@@ -1068,7 +1103,7 @@ export function handler(deps: VerifierDeps): Handler {
    * payment sent, which gave no signature yet. The session that signed them, sent again within its
    * hour, gives them again with their lists beside them, using nothing. A refusal that ends the
    * payment cancels its hold: a person, a document or a face seen before
-   * (KNOWN), always; any other refusal of a session that will never pass, a face not the number's
+   * (KNOWN), or a person under 18, always; any other refusal of a session that will never pass, a face not the number's
    * among them, only for the payment's newest session, its last try, so an older one asked about
    * later never cancels a hold whose newest session may still pass.
    */
@@ -1089,7 +1124,7 @@ export function handler(deps: VerifierDeps): Handler {
     } catch (error) {
       const ends = error instanceof HttpError && error.status === 403 && !NOT_A_TRY.has(error.message)
       // A session signed meanwhile, by a request beside this one, never ends its payment.
-      if (!again && ends && !store.holds(sessionId) && (KNOWN.has(error.message) || store.lastTry(sessionId))) {
+      if (!again && ends && !store.holds(sessionId) && (ENDS_PAYMENT.has(error.message) || store.lastTry(sessionId))) {
         // In the queue an ID check's last steps take (`settle`): outside it, the hold could be cancelled
         // between another of its sessions' keep and its take, giving that signature for free.
         await settle(async () => {
@@ -1174,16 +1209,42 @@ export function handler(deps: VerifierDeps): Handler {
     // Signed again within its hour, the session's scrambled copies are kept already.
     const person = again ? null : personOf(decision, now())
     if (!again && !person) throw refuse(sessionId, decision, 'id_unclear')
+    // Under 18 by the birth date read: nothing of the person is made, and the face comes first.
+    const minor = !again && under(ADULT_AGE, person!.birth, now())
     // Slow on purpose, and on its own thread, outside the queue below.
-    const copy = person ? await copyOf(deps.hashKeys.copies, person) : undefined
-    const national = again ? null : nationalOf(decision)
+    const copy = person && !minor ? await copyOf(deps.hashKeys.copies, person) : undefined
+    const national = again || minor ? null : nationalOf(decision)
     const mark = national ? await markOf(deps.hashKeys.copies, decision.vendorData, national) : undefined
-    const twoPeople = again ? new Set<string>() : await namesakes(copy, decision)
-    const numbers = again ? [] : await numbersOf(deps.hashKeys.copies, decision)
-    if (!again && numbers.length === 0) throw refuse(sessionId, decision, 'id_unclear')
+    const twoPeople = again || minor ? new Set<string>() : await namesakes(copy, decision)
+    const numbers = again || minor ? [] : await numbersOf(deps.hashKeys.copies, decision)
+    if (!again && !minor && numbers.length === 0) throw refuse(sessionId, decision, 'id_unclear')
     const { photo, embedded } = await selfie(kind, sessionId, decision)
     again ||= store.holds(sessionId)
+    // The face the number holds, if any, read before the comparison: only a selfie that is that face
+    // gets past it.
+    const held = !again && minor ? store.heldFace(decision.vendorData, now()) : undefined
     if (!again) await sameFace(sessionId, decision, number, photo)
+    if (minor && !again) {
+      // A minor's own face: deleted at the next sweep, as a deletion due now (none waits 28 days, and
+      // none can be undone), and the file's copy of its face signature gone, so it is never handed
+      // back. Its free face tries count as used, so it opens no new face check: the counter every
+      // try moves, and nothing that says the number is a minor's. Its gifts stay as they are.
+      // A request beside this one may have signed this session meanwhile (asked after midnight on the
+      // birthday): that signature stands, and this one neither refuses nor deletes.
+      if (store.holds(sessionId)) throw new HttpError(409, 'session_used')
+      // Only the face compared: read again after the comparison, and acted on only if it is still the
+      // one held before it. With no face Didit still holds, the selfie can't be told to be the number's
+      // own, so nothing is deleted or forgotten: anyone under 18 who knows a number could otherwise
+      // wipe its face signature.
+      const still = store.heldFace(decision.vendorData, now())
+      if (held && still && still.until === held.until && still.template === held.template) {
+        store.deleteFaceNow(decision.vendorData, now())
+        store.forgetFaceSignature(number)
+        store.useFaceTries(number)
+      }
+      // Refused, and the payment ended, its hold cancelled (idSignature).
+      throw refuse(sessionId, decision, 'under_18')
+    }
     const salts = saltsOf(deps.hashKeys.salt, sessionId)
     const list = idList(embedder.model, embedded, document, confirmedBy, salts)
     // An ID check is a face check and a document, and the strong way is the photo way and the
