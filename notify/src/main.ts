@@ -11,6 +11,9 @@
 //   FROM                who the emails are from (Forest <notifications@forest.foundation>)
 //   SEND_HOUR           the local hour, 0 to 23, from which a morning email may go (8)
 //   MAX_CONFIRMS_A_DAY  confirmation messages a day over all emails (1000)
+//   WAITLIST_SEGMENT    the id of the waitlist's segment at Resend: without it, there is no
+//                       waitlist
+//   MAX_WAITLIST_A_DAY  emails added to the waitlist a day (1000)
 //   PORT                where it listens, a port from 1 to 65535 (8080)
 
 import { resolve } from 'node:path'
@@ -28,6 +31,8 @@ if (!resendKey) throw new Error('RESEND_API_KEY is not set')
 const webhookSecret = env.RESEND_WEBHOOK_SECRET || undefined
 if (webhookSecret && !/^whsec_[A-Za-z0-9+/=]+$/.test(webhookSecret)) throw new Error('RESEND_WEBHOOK_SECRET is whsec_ and base64')
 const from = env.FROM || 'Forest <notifications@forest.foundation>'
+const waitlistSegment = env.WAITLIST_SEGMENT || undefined
+if (waitlistSegment && !/^[A-Za-z0-9_-]{1,100}$/.test(waitlistSegment)) throw new Error("WAITLIST_SEGMENT is a segment's id at Resend: letters, digits and dashes")
 const whole = (name: string, fallback: string, min: number, max: number) => {
   const text = env[name] || fallback
   const n = Number(text)
@@ -36,11 +41,12 @@ const whole = (name: string, fallback: string, min: number, max: number) => {
 }
 const sendHour = whole('SEND_HOUR', '8', 0, 23)
 const maxConfirmsADay = whole('MAX_CONFIRMS_A_DAY', '1000', 1, 10_000_000)
+const maxWaitlistADay = whole('MAX_WAITLIST_A_DAY', '1000', 1, 10_000_000)
 const port = whole('PORT', '8080', 1, 65_535)
 
-const notify = new Notify({ dataDir: resolve(env.DATA_DIR ?? './data'), publicUrl, appUrl, resendKey, from, sendHour, maxConfirmsADay, ...(webhookSecret && { webhookSecret }) })
+const notify = new Notify({ dataDir: resolve(env.DATA_DIR ?? './data'), publicUrl, appUrl, resendKey, from, sendHour, maxConfirmsADay, maxWaitlistADay, ...(webhookSecret && { webhookSecret }), ...(waitlistSegment && { waitlistSegment }) })
 await notify.listen(port, true)
-console.log(`notify at ${publicUrl}, listening on port ${port}, sending from ${sendHour}:00 local, bounces ${webhookSecret ? 'taken' : 'not taken'}`)
+console.log(`notify at ${publicUrl}, listening on port ${port}, sending from ${sendHour}:00 local, bounces ${webhookSecret ? 'taken' : 'not taken'}, waitlist ${waitlistSegment ? 'open' : 'off'}`)
 notify.run()
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

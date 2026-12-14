@@ -19,15 +19,15 @@ export type Sent = { to: string; subject: string; text: string; headers: Record<
  * `POST /contacts` keeps each contact's whole body, by its email; an email already a contact is
  * refused, 409.
  *
- * `refuse` makes it answer 500 to everything; `lose` takes the next message, then drops the
- * connection before answering, as a lost answer; `before`, when set, runs before each message is
- * taken.
+ * `refuse` makes it answer 500 to everything. `lose` drops the connection on the next message, its
+ * answer lost: `'after'` once it has taken it, `'before'` without taking it. `before`, when set, runs
+ * before each message is taken.
  */
 export class FakeResend {
   readonly sent: Sent[] = []
   readonly contacts = new Map<string, Record<string, unknown>>()
   refuse = false
-  lose = false
+  lose: 'after' | 'before' | false = false
   before: ((to: string) => Promise<void>) | undefined
   clock: () => number = Date.now
   url = ''
@@ -55,16 +55,16 @@ export class FakeResend {
         const before = this.keys.get(key)
         if (before !== undefined && before !== text) return answer(409, { name: 'invalid_idempotent_request' })
         const b = JSON.parse(text) as { to: string[]; subject: string; text: string; headers?: Record<string, string> }
+        const lose = this.lose
+        this.lose = false
+        if (lose === 'before') return void req.socket.destroy()
         const at = this.clock()
         await this.before?.(b.to[0]!)
         if (before === undefined) {
           this.keys.set(key, text)
           this.sent.push({ to: b.to[0]!, subject: b.subject, text: b.text, headers: b.headers ?? {}, key, at })
         }
-        if (this.lose) {
-          this.lose = false
-          return void req.socket.destroy()
-        }
+        if (lose === 'after') return void req.socket.destroy()
         answer(200, { id: key })
       })
     })
@@ -114,6 +114,7 @@ export class World {
       from: 'Forest <notifications@forest.foundation>',
       sendHour: 8,
       maxConfirmsADay: 1000,
+      maxWaitlistADay: 1000,
       resendUrl: this.resend.url,
       now: () => this.clock,
       log: () => {},
