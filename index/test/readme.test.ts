@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import { ROUTES } from '../src/api.ts'
 import { CHOICES } from '../src/choices.ts'
 import { FOLDER_WHYS, PROOF_WHYS } from '../src/count.ts'
+import { CONNECTION_WHYS, FEEDBACK_WHYS, HANDSHAKE_SAYS } from '../src/feedback.ts'
 import { Index } from '../src/index.ts'
 import { LISTING_WHYS } from '../src/listings.ts'
 import { readLists } from '../src/lists.ts'
@@ -50,6 +51,17 @@ test('why a folder or a proof does not count, and why a listing is not listed: i
   assert.deepEqual(table('### Which folders count', 0).map(([why]) => quoted(why!)[0]), [...FOLDER_WHYS])
   assert.deepEqual(table('### Which folders count', 1).map(([why]) => quoted(why!)[0]), [...PROOF_WHYS])
   assert.deepEqual(table('### Which listings are listed').map(([why]) => quoted(why!)[0]), [...LISTING_WHYS])
+})
+
+test('why a review, a report or a connection does not count, and what a handshake that does not hold says: in the order the code checks', () => {
+  const said = table('### Reviews, reports and connections', 0)
+  assert.deepEqual(said.map(([why]) => quoted(why!)[0]), [...FEEDBACK_WHYS])
+  // A report skips a review's score and listing.
+  assert.ok(said.every(([, , review]) => review === 'yes'))
+  assert.deepEqual(said.filter(([, , , report]) => report !== 'yes').map(([why]) => quoted(why!)[0]), ['score', 'listing'])
+  assert.deepEqual(table('### Reviews, reports and connections', 1).map(([why]) => quoted(why!)[0]), [...CONNECTION_WHYS])
+  const handshake = readme.split('\n### The handshake\n')[1]!.split('\n### ')[0]!.replace(/\s+/g, ' ')
+  assert.deepEqual(quoted(handshake).filter((q) => q.startsWith('it')), Object.values(HANDSHAKE_SAYS))
 })
 
 test('its API is every route it answers, and no other', () => {

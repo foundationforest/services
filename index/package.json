@@ -11,10 +11,11 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/main.ts",
     "places": "node --disable-warning=ExperimentalWarning scripts/places.ts",
-    "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=tap --test-force-exit test/*.test.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=tap test/*.test.ts",
     "check": "tsc --noEmit"
   },
   "dependencies": {
+    "@foundationforest/conversations": "file:../standard/conversations",
     "@foundationforest/hosts": "file:../standard/hosts",
     "@foundationforest/keys": "file:../standard/keys",
     "@foundationforest/shapes": "file:../shapes/format",
