@@ -153,7 +153,10 @@ pay a knock with one. [Its choices](#its-choices) caps a buy, a spend and a requ
 
 **What each write costs** is its size at its rate ([Its choices](#its-choices)), rounded up to a
 millionth, with no minimum: a balance takes a write's exact price, often under a thousandth of a
-cent, which no piece could.
+cent, which no piece could. A write refused because no balance it can be paid from holds its price
+says so in words, and gives the price beside them in the refusal's `payment` field, which the
+standard leaves to each host: credits as decimal text, as the directory gives them (`"0.0036"`),
+never the balance.
 
 | Write | Paid |
 |---|---|

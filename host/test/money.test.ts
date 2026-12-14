@@ -202,6 +202,7 @@ describe('what a write costs', () => {
       assert.deepEqual([balance(host, a), balance(host, b)], [ba - priceOf(1000, filePerKB), bb - priceOf(big.length, filePerKB)], 'the next, as the newest cannot pay')
       const refused = await put(host.url, lone, 'image/png')
       assert.deepEqual([refused.status, refused.answer.error, refused.answer.message], [400, 'refused', `costs 1.11 credits, more than any balance of the folders and conversations naming it here holds; credits come in at ${PATHS.redeem}, and pieces are sold at ${DIRECTORY_PATH}`])
+      assert.equal(refused.answer.payment, '1.11', 'its price beside the words, in its own field')
       assert.equal((await read(host.url, `/v1/files/${names[1]!.sha256}`)).status, 200)
       assert.equal(host.store.file(fileOf(lone, 'image/png').sha256), undefined, 'not kept')
       // A newer folder that names the same hash with another type does not pay for these bytes.
@@ -326,6 +327,7 @@ describe('free, and refused', () => {
       const large = entry(f.writer, 'listing/large', body('x'.repeat(20_000)), t)
       const [r] = await post(host.url, '/v1/entries', large.bytes)
       assert.deepEqual([r!.error, r!.message], ['refused', `costs ${creditsText(data(large))} credits, more than its folder's balance here holds; credits come in at ${PATHS.redeem}, and pieces are sold at ${DIRECTORY_PATH}`])
+      assert.equal(r!.payment, creditsText(data(large)), 'its price in its own field, never the balance')
       assert.ok(!r!.message!.includes(String(left)) && !r!.message!.includes(creditsText(left)), 'never the balance')
 
       const key = newConversationKey()

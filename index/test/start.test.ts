@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { CHOICES } from '../src/choices.ts'
 import { Index } from '../src/index.ts'
+import { APPLICATION_ID, LAYOUTS } from '../src/store.ts'
 import { LISTED, PINNED, scratch } from './world.ts'
 
 const start = (dataDir: string, cellDegrees: number = CHOICES.cellDegrees) => new Index({ dataDir, lists: { hosts: [], verifiers: LISTED }, url: 'https://index.test', shapes: PINNED, choices: { ...CHOICES, cellDegrees }, log: () => {} })
@@ -31,4 +32,22 @@ test('a file with tables and no layout of this index is refused, and left as it 
   const before = readFileSync(file)
   assert.throws(() => start(dataDir), /has tables and no layout/)
   assert.deepEqual(readFileSync(file), before)
+})
+
+test('a file of an older layout takes the new one, and a first-seen row the older count left behind goes at the next count', async () => {
+  const dataDir = scratch()
+  mkdirSync(join(dataDir, 'index'))
+  const db = new DatabaseSync(join(dataDir, 'index', 'index.sqlite'))
+  db.exec(`PRAGMA application_id = ${APPLICATION_ID}`)
+  for (const step of LAYOUTS.slice(0, 2)) db.exec(step)
+  db.exec('PRAGMA user_version = 2')
+  // A row no proof shows: the older count could leave one when it stopped before its end.
+  db.prepare('INSERT INTO seen (key, profile_id, first) VALUES (?, ?, ?)').run('a key', 'a profile id', 1)
+  db.close()
+  const index = start(dataDir)
+  const plain = (sql: string) => index.store.all(sql).map((r) => ({ ...r }))
+  assert.deepEqual([plain('PRAGMA user_version'), plain('SELECT key, profile_id FROM seen_check')], [[{ user_version: LAYOUTS.length }], [{ key: 'a key', profile_id: 'a profile id' }]])
+  await index.pass()
+  assert.deepEqual([plain('SELECT * FROM seen'), plain('SELECT * FROM seen_check')], [[], []])
+  await index.close()
 })

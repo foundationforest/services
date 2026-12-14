@@ -104,8 +104,12 @@ export const CHOICES = {
 
 export type Choices = typeof CHOICES
 
-/** A hook's answer: take it, or refuse it with a reason the host answers as `refused`. */
-export type Take = { take: true } | { take: false; reason: string }
+/**
+ * A hook's answer: take it, or refuse it with a reason the host answers as `refused`, and, when what
+ * is missing is payment, the `payment` field the standard lets a refusal carry, the host's own: here,
+ * what the write costs, in credits as decimal text, never the balance.
+ */
+export type Take = { take: true } | { take: false; reason: string; payment?: string }
 
 /**
  * An entry that passed every check, before it is stored, and its size on the wire. Never asked about

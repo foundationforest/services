@@ -44,9 +44,7 @@ test('its choices are choices.ts’s', () => {
 test('its API lists every code a host answers, and no other; for the credit routes, every code of the money’s own; for the push route, the pushes’', () => {
   const routeOf = (request: string) => (/\/credits\/|private-token-issuer-directory/.test(request) ? 'money' : /\/push\b/.test(request) ? 'push' : 'host')
   const codes = (route: string) => new Set(table('## Its API').filter(([request]) => routeOf(request!) === route).flatMap((cells) => quoted(cells[2]!)))
-  // `stopped` is this host's own, for a folder whose writes whoever runs it stopped (Removals): the
-  // standard names no such code.
-  assert.deepEqual([...codes('host')].sort(), [...ALL_CODES.filter((c) => c !== 'locked' && c !== 'unreachable'), 'stopped'].sort(), 'locked is a reader’s code and unreachable a client’s, never a host’s')
+  assert.deepEqual([...codes('host')].sort(), ALL_CODES.filter((c) => c !== 'locked' && c !== 'unreachable').sort(), 'locked is a reader’s code and unreachable a client’s, never a host’s')
   assert.deepEqual([...codes('money')].sort(), [...MONEY_CODES].sort())
   assert.deepEqual([...codes('push')].sort(), [...PUSH_CODES].sort())
 })

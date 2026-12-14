@@ -24,7 +24,8 @@ test('a folder with a proof under a listed key counts, and the index says so at 
   const profile = profileOf(a, [host.url], T)
   const proof = await ownProof(a, T + 1)
   const listing = entry(a.writer, 'listing/1', { title: 'A People folder lists nothing' }, T + 2)
-  await put(host.url, profile, proof, listing, entry(a.writer, 'review/1', { text: 'not kept in this step' }, T + 3))
+  const review = entry(a.writer, 'review/1', { text: 'A People folder reviews nothing' }, T + 3)
+  await put(host.url, profile, proof, listing, review, entry(a.writer, 'photo/1', { text: 'not kept' }, T + 4))
   await index.pass()
 
   const seen = Number(index.store.get('SELECT first FROM seen')!.first)
@@ -38,16 +39,17 @@ test('a folder with a proof under a listed key counts, and the index says so at 
     ignored: [],
     // A listing in People does not fit, in the shapes' own words.
     listings: { listed: 0, notListed: [{ id: '1', entry: listing.id, why: 'fits', says: index.pinned.shapes.checkEntry('people', 'listing', listing.fields.body) }] },
+    removed: [],
   })
   assert.deepEqual((await get(url, `/v1/profiles/${a.profileId}`)).body, { profileId: a.profileId, counts: true, folders: [{ folder: a.folder, counts: true, why: null }] })
 
   const about = (await get(url, '/')).body
   assert.equal(about.url, 'https://index.test')
-  assert.deepEqual(about.hosts, [{ host: host.url, cursor: 4, read: about.hosts[0].read, failed: null }])
+  assert.deepEqual(about.hosts, [{ host: host.url, cursor: 5, read: about.hosts[0].read, failed: null }])
   assert.equal(typeof about.hosts[0].read, 'number')
   assert.deepEqual(about.verifiers, LISTED)
-  assert.deepEqual(about.paths, ['profile', 'proof/verification/<verifier key>', 'listing/<id>'])
-  assert.deepEqual(about.remembers, ['/v1/seen'])
+  assert.deepEqual(about.paths, ['profile', 'proof/verification/<verifier key>', 'listing/<id>', 'review/<id>', 'report/<id>', 'connection/<id>'])
+  assert.deepEqual(about.remembers, ['/v1/seen', '/v1/links'])
   assert.deepEqual([about.folders, about.counted, about.profileIds, about.readSeconds, about.listings], [1, 1, 1, 30, 0])
   assert.match(about.shapes, /^[0-9a-f]{40}$/)
 
@@ -55,8 +57,11 @@ test('a folder with a proof under a listed key counts, and the index says so at 
   assert.deepEqual((await get(url, '/v1/seen?after=1')).body, { seen: [], cursor: 1 })
 
   // Only the kept paths are kept, and a second pass with nothing new changes nothing.
-  assert.deepEqual(index.store.all('SELECT path FROM entries ORDER BY path').map((r) => r.path), ['listing/1', 'profile', PROOFS + face.key])
-  const tables = ['entries', 'seen', 'folders', 'proofs', 'listings']
+  assert.deepEqual(index.store.all('SELECT path FROM entries ORDER BY path').map((r) => r.path), ['listing/1', 'profile', PROOFS + face.key, 'review/1'])
+  // A review in People is held and says why it does not count.
+  const said = (await get(url, `/v1/folders/${a.folder}/feedback`)).body
+  assert.deepEqual([said.feedback.map((f: { path: string; why: string }) => [f.path, f.why]), said.cursor], [[['review/1', 'people']], null])
+  const tables = ['entries', 'seen', 'folders', 'proofs', 'listings', 'feedback', 'links']
   const before = tables.map((table) => rows(index, table))
   await index.pass()
   assert.deepEqual(tables.map((table) => rows(index, table)), before)
