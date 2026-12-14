@@ -2,7 +2,7 @@
 
 An index: it reads hosts, checks every entry and every verification proof itself, and says which
 folders count, by profile id, which listings are listed and which reviews, reports and connections
-count. Anyone can search, read the ratings and trust and take both signed lists. The Forest
+count. Anyone can search, read the ratings and trust and take both signed lists. The Open Forest
 Foundation runs this one ([How we run it](#how-we-run-it)). Anyone can run an index. The main way is
 this code with their own lists and index key. It keeps [one file](#what-it-keeps) and its signing
 secret separately. It keeps no request or search.

@@ -38,7 +38,7 @@ test('the consent screens, the line the person ticks, the right to cancel and th
 
 test("the codes README.md's Its API lists are CODES, each once", () => {
   const errors = README.slice(README.indexOf('Errors are `{"error": "<code>"}`'), README.indexOf('## How we run it'))
-  const listed = [...errors.matchAll(/`(?:\d{3} )?([a-zA-Z_]+)`/g)].map(([, code]) => code!)
+  const listed = [...errors.matchAll(/`(?:\d{3} )?([a-zA-Z_][a-zA-Z0-9_]*)`/g)].map(([, code]) => code!)
   assert.equal(new Set(CODES).size, CODES.length, 'no code twice in the list')
   assert.deepEqual(new Set(listed), new Set(CODES))
 })

@@ -2,7 +2,7 @@
   "name": "@forest/index",
   "version": "0.0.0",
   "private": true,
-  "description": "The Forest Foundation's index: it reads the hosts it lists, keeps each folder's profile entry and its verification proofs, checks every entry and every proof itself, and says which folders count, by profile id, as JSON. One process over one SQLite file.",
+  "description": "The Open Forest Foundation's index: it reads the hosts it lists, keeps each folder's profile entry and its verification proofs, checks every entry and every proof itself, and says which folders count, by profile id, as JSON. One process over one SQLite file.",
   "license": "Apache-2.0",
   "type": "module",
   "engines": {

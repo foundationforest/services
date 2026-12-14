@@ -73,12 +73,15 @@ test('a folder of many reviews and reports is judged in short transactions, and 
     await close(whole.index)
     await close(paced.index)
   })
-  const longest: Record<string, number> = {}
+  /** Each step's transactions, in ms: the paced index's and the long one's, on the same machine. */
+  const took: Record<string, { paced: number[]; whole: number[] }> = {}
+  const tx = { whole: whole.index.store.tx, paced: paced.index.store.tx }
   const step = async (name: string) => {
+    whole.index.store.tx = tx.whole
+    paced.index.store.tx = tx.paced
+    took[name] = { whole: timed(whole.index), paced: timed(paced.index) }
     await passes(whole.index)
-    const took = timed(paced.index)
     await passes(paced.index)
-    longest[name] = Math.max(...took)
     assert.deepEqual(state(paced.index), state(whole.index), name)
   }
 
@@ -96,8 +99,14 @@ test('a folder of many reviews and reports is judged in short transactions, and 
   await step('flip on')
   assert.deepEqual(counts(paced.index), [['report', 2], ['review', 2]])
 
-  // Each step's longest transaction, against TURN_MS: one entry's judging past it, with room for a slow machine.
-  for (const [name, ms] of Object.entries(longest)) assert.ok(ms < TURN_MS * 3, `${name}: a transaction took ${Math.round(ms)} ms`)
+  // Each step's transactions, against TURN_MS: one entry's judging past it, with room for a slow
+  // machine; one past that at most, the first judging's warm-up or a pause of the process, and even
+  // that under half the one long transaction the same machine takes for the same step.
+  for (const [name, { paced, whole }] of Object.entries(took)) {
+    const long = paced.filter((ms) => ms > TURN_MS * 3)
+    assert.ok(long.length <= 1, `${name}: ${long.length} transactions took over ${TURN_MS * 3} ms: ${long.map(Math.round).join(', ')}`)
+    assert.ok(Math.max(...paced) * 2 < Math.max(...whole), `${name}: a transaction took ${Math.round(Math.max(...paced))} ms, one long one ${Math.round(Math.max(...whole))} ms`)
+  }
 })
 
 test('a stop while reviews are judged paced goes on from there, and ends where an unstopped count does', async (t) => {

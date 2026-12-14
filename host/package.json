@@ -2,7 +2,7 @@
   "name": "@forest/host",
   "version": "0.0.0",
   "private": true,
-  "description": "The Forest Foundation's host: it answers the eleven requests of the standard's host API, keeps each profile's folder, its files and the conversations at it in one SQLite file and on a disk or in an S3 bucket, keeps only what counts, and charges every write by its size, from balances it keeps for folders and conversations, which credits fill and blind pieces it sells pay into; and pings the apps that ask when a knock reaches their folder.",
+  "description": "The Open Forest Foundation's host: it answers the eleven requests of the standard's host API, keeps each profile's folder, its files and the conversations at it in one SQLite file and on a disk or in an S3 bucket, keeps only what counts, and charges every write by its size, from balances it keeps for folders and conversations, which credits fill and blind pieces it sells pay into; and pings the apps that ask when a knock reaches their folder.",
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
