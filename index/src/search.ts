@@ -32,7 +32,7 @@
 import { idBytesOf } from '@foundationforest/hosts'
 import type { Asked, Named } from '@foundationforest/shapes'
 import type { Choices } from './choices.ts'
-import { LONG, type Namer, type Pinned, SIDES, type Side, WIDE, dateFilters, filter, fold, heldFields, listingAnswer, matches, placeFilters, wordsOf } from './listings.ts'
+import { dateFilters, filter, fold, heldFields, listingAnswer, LONG, matches, type Namer, type Pinned, placeFilters, type Side, SIDES, waits, WIDE, wordsOf } from './listings.ts'
 import { MAX_LENGTH, MIN_LETTERS, type Places } from './places.ts'
 import type { Row, Store } from './store.ts'
 
@@ -331,7 +331,8 @@ export function search(store: Store, pinned: Pinned, choices: Choices, q: Query,
     // left out, and every listing would pass when any has the words; `rowid < ?` would not seek.
     if (fts !== null && driver !== 'words' && !store.get('SELECT 1 FROM words WHERE words MATCH ? AND rowid = ?', fts, BigInt(n))) return null
     const row = store.get('SELECT * FROM listings WHERE n = ? AND listed = 1', n)
-    if (!row) return null
+    // One whose folder changed or went since is not listed till it is worked out again (listings.ts).
+    if (!row || waits(store, row.folder, row.id)) return null
     const fields = heldFields(store, String(row.folder), String(row.id), String(row.entry))
     const body = fields?.body
     if (!body) return null

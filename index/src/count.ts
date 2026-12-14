@@ -80,7 +80,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises'
 import { type Entry, MAX_FUTURE_MS, PROFILE_PATH, checkProfileSignature, hostsOf, isDelete, isNewer, keysOf, readEntry, startOf, viewFolder } from '@foundationforest/hosts'
 import { checkVerificationProof } from '@foundationforest/verifiers'
 import { type FeedbackContext, type ToPut, type WriterState, carriesHandshake, dueLinks, handshakeSigned, linkFolder, putPaced, rejudgeFolder, writerOf } from './feedback.ts'
-import { type ListingContext, putListing, relistFolder } from './listings.ts'
+import { type ListingContext, type ListingToPut, putListingsPaced, relistFolder } from './listings.ts'
 import type { Removed, Verifier } from './lists.ts'
 import { keepIndexProofs, updateTotals } from './index-proofs.ts'
 import { LISTINGS, PROOFS, isListing, kindOf } from './paths.ts'
@@ -197,16 +197,16 @@ function dependsOn(e: Entry | null, hosts: string[]): string {
 }
 
 /**
- * What a folder with nothing held leaves: its listings go, its links end, and so do its proofs and
- * its answer. Inside a transaction. Its reviews, reports and connections go after it, paced, each
- * path left touched till then: what it gives back.
+ * What a folder with nothing held leaves: its links end, and so do its proofs and its answer. Inside
+ * a transaction. Its listings are queued in one write and go after it (`relistQueued`), shown as not
+ * listed from now; its reviews, reports and connections go after it, paced, each path left touched
+ * till then: what it gives back.
  */
 function forget(c: CountContext, folder: string): ToPut[] {
   const { store, now } = c
   const state = writerOf(store, folder)
-  const ctx: ListingContext = { store, ...c.listings }
   const fctx: FeedbackContext = { store, ...c.feedback }
-  for (const r of store.all('SELECT id FROM listings WHERE folder = ?', folder)) putListing(ctx, folder, String(r.id), null, state)
+  relistFolder(store, folder)
   linkFolder(fctx, folder, null, null, now)
   toCheck(store, folder, null)
   store.run('DELETE FROM proofs WHERE folder = ?', folder)
@@ -219,9 +219,14 @@ function forget(c: CountContext, folder: string): ToPut[] {
   return store.all('SELECT path FROM feedback WHERE folder = ? ORDER BY path', folder).map((r) => ({ path: String(r.path), current: null }))
 }
 
-/** The reviews, reports and connections a count left, put paced, then the count is done. */
-async function finish(c: CountContext, folder: string, viewed: number, items: ToPut[], state: WriterState, again: boolean): Promise<void> {
-  const finished = await putPaced({ store: c.store, ...c.feedback, ...(c.stop && { stop: c.stop }) }, folder, items, state, again)
+/** What a count's transaction left to put after it, with the folder's state: its listings, its reviews, reports and connections, and whether each kind is put again though its entry is the same. */
+type Left = { listings: ListingToPut[]; relist: boolean; items: ToPut[]; state: WriterState; again: boolean }
+
+/** The listings, then the reviews, reports and connections a count left, put paced, then the count is done. */
+async function finish(c: CountContext, folder: string, viewed: number, left: Left): Promise<void> {
+  const stop = c.stop && { stop: c.stop }
+  if (!(await putListingsPaced({ store: c.store, ...c.listings, ...stop }, folder, left.listings, left.state, left.relist))) return
+  const finished = await putPaced({ store: c.store, ...c.feedback, ...stop }, folder, left.items, left.state, left.again)
   if (finished) c.afterCount?.(folder, viewed)
 }
 
@@ -233,7 +238,7 @@ async function countFolder(c: CountContext, folder: string, listed: Map<string, 
       store.run('DELETE FROM entries WHERE folder = ?', folder)
       return forget(c, folder)
     })
-    return finish(c, folder, 0, gone, NONE, false)
+    return finish(c, folder, 0, { listings: [], relist: false, items: gone, state: NONE, again: false })
   }
   const removed = c.removed?.entries.get(folder)
   const dropped: Held[] = []
@@ -383,25 +388,26 @@ async function countFolder(c: CountContext, folder: string, listed: Map<string, 
     await nextTurn()
   }
   if (c.stop?.aborted) return
-  const ctx: ListingContext = { store, ...c.listings }
   const fctx: FeedbackContext = { store, ...c.feedback }
   const workedText = JSON.stringify(paths)
-  // Its reviews, reports and connections are put after the transaction, paced: their paths stay touched till then.
-  const said = paths.filter((p) => kindOf(p))
+  // Its listings and its reviews, reports and connections are put after the transaction, paced: their paths stay touched till then.
+  const said = paths.filter((p) => isListing(p) || kindOf(p))
   const saidText = JSON.stringify(said)
   /** What is put after the transaction, with the folder's state and whether it changed. */
-  let left: { items: ToPut[]; state: WriterState; again: boolean } = { items: [], state: NONE, again: false }
+  let left: Left = { listings: [], relist: false, items: [], state: NONE, again: false }
 
   store.tx(() => {
     for (const h of dropped) store.run('DELETE FROM entries WHERE host = ? AND id = ?', h.host, h.e.id)
     if (whole) {
       store.run('DELETE FROM touched WHERE folder = ?', folder)
       store.run('DELETE FROM touched_at WHERE folder = ? AND path NOT IN (SELECT value FROM json_each(?))', folder, saidText)
+      // A whole count views paths nothing touched: each put after the transaction is marked till then, as a touched one is, so a stop leaves it to count again.
+      store.run('INSERT OR IGNORE INTO touched_at (folder, path) SELECT ?, value FROM json_each(?)', folder, saidText)
     } else {
       store.run('DELETE FROM touched_at WHERE folder = ? AND path IN (SELECT value FROM json_each(?)) AND path NOT IN (SELECT value FROM json_each(?))', folder, workedText, saidText)
     }
     if (!store.get('SELECT 1 FROM entries WHERE folder = ? LIMIT 1', folder)) {
-      left = { items: forget(c, folder), state: NONE, again: false }
+      left = { listings: [], relist: false, items: forget(c, folder), state: NONE, again: false }
       return
     }
     const state = writerOf(store, folder)
@@ -445,28 +451,26 @@ async function countFolder(c: CountContext, folder: string, listed: Map<string, 
     keepIndexProofs(store, c.indexKey, folder, paths, current, after, whole || state.profileId !== after.profileId)
     linkFolder(fctx, folder, after.profileId, label, now)
 
-    // Its listings: those at the paths worked out from their current entry, and when the folder's
-    // state changed, the others from theirs. Its reviews, reports and connections at the paths worked
-    // out are put after, paced, and when its state changed, every one it holds is queued to judge
-    // again (judgeQueued), but for those, which are judged as they are put.
+    // Its listings and its reviews, reports and connections at the paths worked out are put after,
+    // paced, from their current entry. When what the folder counts as changed, every listing it holds
+    // is queued to work out again from its own (relistQueued), and when its state changed, every
+    // review, report and connection to judge again (judgeQueued), but for those at the paths worked
+    // out, which are put again as they are put.
     const changed = state.counts !== after.counts || state.label !== after.label
     const moved = changed || state.profileId !== after.profileId
-    const done = new Set<string>()
+    const listings: ListingToPut[] = []
     const items: ToPut[] = []
     for (const path of paths) {
       const e = current.get(path)
       const at = e && !isDelete(e) ? { id: e.id, fields: e.fields } : null
-      if (isListing(path)) {
-        const id = path.slice(LISTINGS.length)
-        done.add(id)
-        putListing(ctx, folder, id, at, after, changed)
-      } else if (kindOf(path)) items.push({ path, current: at, signed: at ? signatures.get(at.id) : undefined })
+      if (isListing(path)) listings.push({ id: path.slice(LISTINGS.length), current: at })
+      else if (kindOf(path)) items.push({ path, current: at, signed: at ? signatures.get(at.id) : undefined })
     }
-    if (changed) relistFolder(ctx, folder, after, done)
+    if (changed) relistFolder(store, folder)
     if (moved) rejudgeFolder(store, folder)
-    left = { items, state: after, again: moved }
+    left = { listings, relist: changed, items, state: after, again: moved }
   })
-  return finish(c, folder, viewed, left.items, left.state, left.again)
+  return finish(c, folder, viewed, left)
 }
 
 /** A current proof entry, checked under a key the list names; its check kept from before when it is the same entry for the same label. */

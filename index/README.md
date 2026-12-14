@@ -116,9 +116,10 @@ current one: whether there is one and whether it deletes, its `start`, its keys,
 names that this index reads. Else it views the paths that changed and those holding something that
 does not count, and checks its proofs again, from the entries held, for its label and the list: a
 forged or repeated profile entry, or the same keys written again, costs one profile check, not every
-listing's. It views 50 paths at a time, with requests answered between, and writes its answer and its
-listings in one transaction at the end; its reviews, reports and connections follow, judged in
+listing's. It views 50 paths at a time, with requests answered between, and writes its answer in one
+transaction at the end; its listings, then its reviews, reports and connections, follow in
 transactions of about 50 ms each ([Reviews, reports and connections](#reviews-reports-and-connections)).
+Each path is marked to count again till it is put, so a stop loses none.
 
 ### What the count drops
 
@@ -154,7 +155,10 @@ holds, in this order; if one does not, `why` is the first that does not:
 
 Each listing is worked out from its current entry when its path is counted, and the folder's others
 again, from the entries held, with nothing viewed, when whether the folder counts or its label
-changes. When `SHAPES` or `cellDegrees` changes, every listing is worked out again the same way,
+changes. Those others are queued in the count's one write and worked out after it, about 50 ms at a
+time with requests answered between, and so are the listings of a folder that went. Till a queued
+one is worked out it shows as not listed, `why` `folder`: no listing shows as listed once its folder
+has stopped counting. When `SHAPES` or `cellDegrees` changes, every listing is worked out again the same way,
 from the one held last back to the first, a few hundred at a time with requests answered between; till then, some
 were worked out with the commits it moves from, and the answers say so.
 
@@ -533,7 +537,7 @@ and only the lists due.
 
 ### What it keeps
 
-One SQLite file of its own, `DATA_DIR/index/index.sqlite`, twenty-six tables, each column here in
+One SQLite file of its own, `DATA_DIR/index/index.sqlite`, twenty-seven tables, each column here in
 backticks. Nothing else in `DATA_DIR` is touched; `secure_delete` overwrites what it deletes. A copy
 of the file taken with its journal at one moment, as a snapshot of the volume takes them, opens; the
 file copied alone while it writes may not. Its layout grows: a later step adds its tables at the
@@ -560,6 +564,7 @@ and its choices are loaded before the file is opened, so one that cannot be had 
 | `links` | [Links](#links), in the order made (`n`): the `folder`, the profile id (`profile_id`) and its `label`; when the folder stopped counting with it (`ended`), and when it goes if nothing hangs on it then (`due`) | While its folder counts with it, then till `linkYears` have passed since and nothing hangs on it |
 | `reported` | How many reports count about each profile id (`profile_id`, `reports`) | While one does |
 | `rejudge` | Each review, report or connection to judge again (`folder`, `path`): what it waited on changed, or its link went | Till it is judged |
+| `relist` | Each listing to work out again (`folder`, `id`): whether its folder counts or its label changed, or its folder went | Till it is worked out |
 | `judged_with` | The shapes' commit the reviews, reports and connections are judged with (`shapes`); while a move is judged, where those still to judge again end (`at`) | Till they move |
 | `seen_check` | Each first-seen time to check (`key`, `profile_id`): a count took a proof of it away | Till a count leaves nothing touched |
 | `totals` | How many `folders`, how many `counted` and how many profile `ids` they give | Updated with each folder |
@@ -814,9 +819,10 @@ loopback, and holds this README's tables and three of its promises to the code.
 - The [indexes standard](https://github.com/foundationforest/standards/blob/main/indexes/README.md) measured about 80 ms to check a reports proof for 24 labels and 17 ms to check a trust proof.
 - When a folder gets or loses a link, what waits on it is queued in one write, about 4 ms for
   10,000. A folder's own reviews, reports and connections are judged after its count, about 50 ms at
-  a time, so 10,000 with handshakes take 15 to 20 s to show what changed. Its listings are worked
-  out in its count's one transaction: a folder of 2,000 that starts or stops counting holds every
-  request for about 0.1 to 0.2 s.
+  a time, so 10,000 with handshakes take 15 to 20 s to show what changed. Its listings follow the
+  same way: when a folder of 2,000 starts or stops counting they take about 0.4 s to be worked out,
+  and show as not listed meanwhile. Marking the paths a whole count puts, and queueing a folder's
+  listings, are one write each, about 4 ms and 3 ms for 10,000.
 - After its lists change, its answers follow the old lists till the next count ends, while `GET /`
   shows the new ones at once.
 - If its clock steps back, an entry it counted while up to ten minutes ahead keeps counting till its

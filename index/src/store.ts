@@ -37,12 +37,17 @@
 //   judged_with   the shapes commit they are judged with, and while a move is judged, how far
 //   seen_check    each first-seen row a count may have left with no folder showing it
 //
+// Layout 5, listings in short transactions:
+//
+//   relist        each listing to work out again: its folder changed what it counts as, or went
+//
 // Only entries come from the hosts; seen and links come from the counts. Folders, proofs, listings
 // and feedback are worked out from them, the lists and the shapes, and hosts, touched, touched_at,
-// counted_with, shaped_with, rejudge and judged_with say how far it got. A page's entries, its
+// counted_with, shaped_with, relist, rejudge and judged_with say how far it got. A page's entries, its
 // cursor and the folders it touched are written in one transaction, and a folder's results, what it
-// drops, its seen rows, its links, its listings, its feedback and the end of its touched marks in
-// another, so a stop anywhere loses nothing and counts nothing twice.
+// drops, its seen rows, its links and the end of its touched marks in another; its listings and its
+// feedback follow in short ones, each with the end of its own mark (`touched_at`, `relist`,
+// `rejudge`), so a stop anywhere loses nothing and counts nothing twice.
 //
 // Layouts: the file's `user_version` is how many of LAYOUTS it has had run. A later step adds its
 // tables as one more step at the end, and never changes one already there; on open, the steps a
@@ -238,8 +243,14 @@ const FOURTH = `
   DELETE FROM judged_with;
 `
 
+// Layout 5. A folder that changes what it counts as, or goes, no longer has its listings worked out
+// in its count's transaction: each is queued here in one write and worked out after (listings.ts).
+const FIFTH = `
+  CREATE TABLE relist (folder TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (folder, id)) WITHOUT ROWID;
+`
+
 /** Every layout, in order; a later step adds one at the end. */
-export const LAYOUTS = [FIRST, SECOND, THIRD, FOURTH]
+export const LAYOUTS = [FIRST, SECOND, THIRD, FOURTH, FIFTH]
 
 export type Row = Record<string, SQLInputValue>
 

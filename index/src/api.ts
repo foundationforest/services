@@ -235,7 +235,8 @@ function folder(index: Index, id: string): Answer {
     folder: id, counts: f.counts === 1, why: f.why, profileId: f.profile_id, removed,
     profile: f.profile === null ? null : { entry: f.profile, time: f.time, label: f.label, hosts: JSON.parse(String(f.hosts)) as string[] },
     listings: {
-      listed: f.listed,
+      // None while it does not count, also in the moment before its listings are worked out again.
+      listed: f.counts === 1 ? f.listed : 0,
       notListed: index.store.all('SELECT id, entry, why, says FROM listings WHERE folder = ? AND listed = 0 ORDER BY id LIMIT ?', id, index.choices.folderListings),
     },
   }
@@ -416,8 +417,10 @@ function markets(index: Index) {
 function listing(index: Index, folder: string, id: string): Answer {
   if (!idBytesOf(folder) || !isListing(LISTINGS + id)) return fail(400, 'bad_request')
   const row = index.store.get('SELECT * FROM listings WHERE folder = ? AND id = ?', folder, id)
-  if (!row) return fail(404, 'unknown')
-  return ok(listingAnswer(index.store, row, heldFields(index.store, folder, id, String(row.entry)), index.lists.hosts, namer(index.pinned, index.places)))
+  // Its entry no longer held: a count dropped it, and its row goes with the next few put (count.ts). Nothing of it is held to show.
+  const fields = row && heldFields(index.store, folder, id, String(row.entry))
+  if (!row || !fields) return fail(404, 'unknown')
+  return ok(listingAnswer(index.store, row, fields, index.lists.hosts, namer(index.pinned, index.places)))
 }
 
 /**
