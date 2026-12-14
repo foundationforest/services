@@ -25,12 +25,24 @@
 //   shaped_with   the shapes commit and the grid the listings are worked out with, and while a move
 //                 to others is being worked out, how far it has got and the commits it moves from
 //
-// Only entries come from the hosts; seen comes from the counts. Folders, proofs and listings are
-// worked out from them, the lists and the shapes, and hosts, touched, touched_at, counted_with and
-// shaped_with say how far it got. A page's entries, its cursor and the folders it touched are
-// written in one transaction, and a folder's results, what it drops, its seen rows, its listings and
-// the end of its touched marks in another, so a stop anywhere loses nothing and counts nothing
-// twice.
+// Layout 3, reviews, reports and connections:
+//
+//   feedback      each current review, report and connection of those folders: what it is about,
+//                 whether it counts, and if not why (feedback.ts)
+//   links         each folder and profile id it has counted with: what a handshake's giver needs,
+//                 kept while the folder counts with it, then till linkYears have passed since and
+//                 no review or report hangs on it
+//   reported      how many reports count about each profile id
+//   rejudge       each review, report or connection to judge again: what it waited on changed
+//   judged_with   the shapes commit they are judged with, and while a move is judged, how far
+//   seen_check    each first-seen row a count may have left with no folder showing it
+//
+// Only entries come from the hosts; seen and links come from the counts. Folders, proofs, listings
+// and feedback are worked out from them, the lists and the shapes, and hosts, touched, touched_at,
+// counted_with, shaped_with, rejudge and judged_with say how far it got. A page's entries, its
+// cursor and the folders it touched are written in one transaction, and a folder's results, what it
+// drops, its seen rows, its links, its listings, its feedback and the end of its touched marks in
+// another, so a stop anywhere loses nothing and counts nothing twice.
 //
 // Layouts: the file's `user_version` is how many of LAYOUTS it has had run. A later step adds its
 // tables as one more step at the end, and never changes one already there; on open, the steps a
@@ -38,15 +50,16 @@
 // seen included. A file from a newer index, one it did not make, or one with tables and no layout,
 // is refused and left as it is.
 //
-// A copy of the volume taken at any moment opens: a rollback journal (`journal_mode = DELETE`) with
-// `synchronous = FULL`. What it drops is overwritten in the file (`secure_delete`), and the words
+// A copy of the file taken with its journal at one moment, as a snapshot of the volume takes them,
+// opens: a rollback journal (`journal_mode = DELETE`) with `synchronous = FULL`; the file copied alone
+// while it writes may not. What it drops is overwritten in the file (`secure_delete`), and the words
 // index drops a listing's rows at once (FTS5's own `secure-delete`); the three-character pieces
 // themselves, with no row left, go when SQLite next merges that part of the index.
 
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite'
 
 /** Marks the file as this index's, "Fidx". */
-const APPLICATION_ID = 0x46696478
+export const APPLICATION_ID = 0x46696478
 
 /** Layout 1: what this step keeps. */
 const FIRST = `
@@ -127,8 +140,64 @@ const SECOND = `
   CREATE TABLE shaped_with (shapes TEXT NOT NULL, cells REAL NOT NULL, at INTEGER, before TEXT NOT NULL);
 `
 
+/**
+ * Layout 3: reviews, reports and connections. A `feedback` row is one current entry at `review/`,
+ * `report/` or `connection/`; its rowid is the order its rows were last written, which a move of the
+ * shapes walks down. Each partial index is one question asked by one lookup: a writer's newest about
+ * a profile id (`feedback_ranked`), what was said about a profile id, by a profile id, or of a listing,
+ * one row a writer (`newest = 1`), the connection back, what waits on a folder, and what hangs on a
+ * link or names its folder. A file from layout 2 gets every first-seen row to check once, so one a
+ * count of that step left with no folder showing it goes too.
+ */
+const THIRD = `
+  CREATE TABLE feedback (
+    folder TEXT NOT NULL,
+    path TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    entry TEXT NOT NULL,
+    time INTEGER NOT NULL,
+    writer TEXT,
+    subject TEXT,
+    about TEXT,
+    named TEXT,
+    listing TEXT,
+    giver TEXT,
+    signed INTEGER,
+    waits TEXT,
+    ranked INTEGER NOT NULL,
+    newest INTEGER NOT NULL,
+    counts INTEGER NOT NULL,
+    why TEXT,
+    says TEXT,
+    UNIQUE (folder, path)
+  );
+  CREATE INDEX feedback_ranked ON feedback (kind, writer, about, time, entry) WHERE ranked = 1;
+  CREATE INDEX feedback_about ON feedback (kind, about, time, entry) WHERE newest = 1;
+  CREATE INDEX feedback_by ON feedback (kind, writer, time, entry) WHERE newest = 1;
+  CREATE INDEX feedback_listing ON feedback (listing, time, entry) WHERE newest = 1 AND listing IS NOT NULL;
+  CREATE INDEX feedback_back ON feedback (writer, about) WHERE kind = 'connection' AND newest = 1 AND counts = 1;
+  CREATE INDEX feedback_waits ON feedback (waits) WHERE waits IS NOT NULL;
+  CREATE INDEX feedback_giver ON feedback (giver, about) WHERE giver IS NOT NULL;
+  CREATE INDEX feedback_named ON feedback (named) WHERE named IS NOT NULL;
+  CREATE TABLE links (
+    n INTEGER PRIMARY KEY AUTOINCREMENT,
+    folder TEXT NOT NULL,
+    profile_id TEXT NOT NULL,
+    label TEXT NOT NULL,
+    ended INTEGER,
+    due INTEGER,
+    UNIQUE (folder, profile_id)
+  );
+  CREATE INDEX links_due ON links (due) WHERE due IS NOT NULL;
+  CREATE TABLE reported (profile_id TEXT PRIMARY KEY, reports INTEGER NOT NULL) WITHOUT ROWID;
+  CREATE TABLE rejudge (folder TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (folder, path)) WITHOUT ROWID;
+  CREATE TABLE judged_with (shapes TEXT NOT NULL, at INTEGER);
+  CREATE TABLE seen_check (key TEXT NOT NULL, profile_id TEXT NOT NULL, PRIMARY KEY (key, profile_id)) WITHOUT ROWID;
+  INSERT INTO seen_check (key, profile_id) SELECT key, profile_id FROM seen;
+`
+
 /** Every layout, in order; a later step adds one at the end. */
-const LAYOUTS = [FIRST, SECOND]
+export const LAYOUTS = [FIRST, SECOND, THIRD]
 
 export type Row = Record<string, SQLInputValue>
 
