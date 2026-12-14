@@ -39,6 +39,7 @@ test('a folder with a proof under a listed key counts, and the index says so at 
     ignored: [],
     // A listing in People does not fit, in the shapes' own words.
     listings: { listed: 0, notListed: [{ id: '1', entry: listing.id, why: 'fits', says: index.pinned.shapes.checkEntry('people', 'listing', listing.fields.body) }] },
+    removed: [],
   })
   assert.deepEqual((await get(url, `/v1/profiles/${a.profileId}`)).body, { profileId: a.profileId, counts: true, folders: [{ folder: a.folder, counts: true, why: null }] })
 
