@@ -2,10 +2,11 @@
 // logged of a request. The README's Its API gives each route's answer (test/readme.test.ts holds ROUTES to
 // it). An id goes in the path, so a link can name it; what is asked about is public anyway.
 //
-// Errors are `{ error }`: 400 `bad_request` (a search's adds `why`, the parameter and what it
-// takes), 404 `unknown` (a route or an id it does not hold), 405 `method`, 503 `not_ready`, and 500 `failed`, a
-// failure of its own, logged with its route and never with the id or the search asked: an error
-// SQLite raises on a search is logged by its code alone, since its words can quote the search.
+// Errors are `{ error }`: 400 `bad_request` (a search's and the place picker's add `why`, the
+// parameter and what it takes), 404 `unknown` (a route or an id it does not hold), 405 `method`,
+// 503 `not_ready`, and 500 `failed`, a failure of its own, logged with its route and never with the
+// id, the search or the place's name asked: an error SQLite raises on a search or a place's name is
+// logged by its code alone, since its words can quote them.
 //
 // The two signed lists are served whole. The others are paged: a folder's reviews, reports and connections by path, `feedbackPage` a page;
 // what was said about a profile id, by one, or of a listing, newest first, the cursor
@@ -19,8 +20,9 @@ import { setImmediate as turn } from 'node:timers/promises'
 import { type Body, idBytesOf, readEntry } from '@foundationforest/hosts'
 import { profileIdNumber } from '@foundationforest/keys'
 import type { Index } from './index.ts'
-import { heldFields, listingAnswer, shapesOf } from './listings.ts'
+import { captionOf, heldFields, listingAnswer, namer, shapesOf } from './listings.ts'
 import { KEPT, LISTINGS, PROOFS, isListing } from './paths.ts'
+import { CREDIT, type Places } from './places.ts'
 import { by } from './publication.ts'
 import { parseQuery, search } from './search.ts'
 import type { Row, Store } from './store.ts'
@@ -41,6 +43,7 @@ export const ROUTES = [
   'GET /v1/listings?<filters>',
   'GET /v1/listings/<folder id>/<listing id>',
   'GET /v1/listings/<folder id>/<listing id>/reviews?after=<cursor>',
+  'GET /v1/places?q=<words>',
 ] as const
 
 /**
@@ -92,7 +95,7 @@ const ok = (body: unknown): Answer => ({ status: 200, body })
 const fail = (status: number, error: string, why?: string): Answer => ({ status, body: why === undefined ? { error } : { error, why } })
 
 /** Each route by its first segment after /v1/, with how many segments follow it, and the last segment's words where a route ends in one. */
-const SEGMENTS: Record<string, number[]> = { reports: [0], trust: [0], folders: [1, 2], profiles: [1, 2], seen: [0], links: [0], removed: [0], markets: [0], listings: [0, 2, 3] }
+const SEGMENTS: Record<string, number[]> = { reports: [0], trust: [0], folders: [1, 2], profiles: [1, 2], seen: [0], links: [0], removed: [0], markets: [0], listings: [0, 2, 3], places: [0] }
 const ENDS: Record<string, string[]> = { folders: ['feedback'], profiles: ['reviews', 'connections'], listings: ['reviews'] }
 
 export function serve(index: Index): Server {
@@ -131,6 +134,7 @@ function answer(index: Index, req: IncomingMessage, res: ServerResponse): void {
       else if (kind === 'links') out = links(index, q)
       else if (kind === 'removed') out = removed(index, q)
       else if (kind === 'markets') out = ok(markets(index))
+      else if (kind === 'places') out = places(index, q)
       else if (end) out = listingReviews(index, ids[0]!, ids[1]!, q)
       else if (ids.length) out = listing(index, ids[0]!, ids[1]!)
       else out = listings(index, q)
@@ -179,7 +183,18 @@ function about(index: Index) {
     counted: totals.counted,
     profileIds: totals.ids,
     listings: count(index, 'SELECT coalesce(sum(listed), 0) AS n FROM tally'),
+    places: placesOf(index.places),
   }
+}
+
+/** The place file's credit and where it came from: when it was built and each file it was built from, times in ms. */
+const placesOf = (places: Places) => {
+  const ms = (time: string | null) => {
+    const t = time === null ? NaN : Date.parse(time)
+    return Number.isNaN(t) ? null : t
+  }
+  const about = places.about()
+  return { credit: CREDIT, built: ms(about.built), sources: about.sources.map((s) => ({ url: s.url, bytes: s.bytes, sha256: s.sha256, modified: ms(s.modified) })), counts: about.counts }
 }
 
 const num = (v: Row[string] | undefined): number | null => (v === null || v === undefined ? null : Number(v))
@@ -402,20 +417,45 @@ function listing(index: Index, folder: string, id: string): Answer {
   if (!idBytesOf(folder) || !isListing(LISTINGS + id)) return fail(400, 'bad_request')
   const row = index.store.get('SELECT * FROM listings WHERE folder = ? AND id = ?', folder, id)
   if (!row) return fail(404, 'unknown')
-  return ok(listingAnswer(index.store, row, heldFields(index.store, folder, id, String(row.entry)), index.lists.hosts))
+  return ok(listingAnswer(index.store, row, heldFields(index.store, folder, id, String(row.entry)), index.lists.hosts, namer(index.pinned, index.places)))
 }
 
-/** A page of a search. */
-function listings(index: Index, params: URLSearchParams): Answer {
-  const q = parseQuery(index.pinned, index.choices, params)
-  if ('why' in q) return fail(400, 'bad_request', q.why)
-  if (q.order === 'top' && !index.publication.lists.size) return fail(503, 'not_ready')
+/**
+ * What a search or a place's name asks, answered; an error SQLite raises on it is a 500 logged by
+ * its code alone, since its words can quote what was asked.
+ */
+function asked(index: Index, route: string, answer: () => Answer): Answer {
   try {
-    return ok({ order: q.order, ...search(index.store, index.pinned, index.choices, q, index.now(), index.lists.hosts) })
+    return answer()
   } catch (err) {
     const e = err as { code?: unknown; errcode?: unknown; errstr?: unknown }
     if (e?.code !== 'ERR_SQLITE_ERROR') throw err
-    index.log(`500 GET /v1/listings: SQLite ${String(e.errcode)} ${String(e.errstr)}`)
+    index.log(`500 GET ${route}: SQLite ${String(e.errcode)} ${String(e.errstr)}`)
     return fail(500, 'failed')
   }
+}
+
+/** A page of a search, with the place it was asked for and that place's caption. */
+function listings(index: Index, params: URLSearchParams): Answer {
+  return asked(index, '/v1/listings', () => {
+    const q = parseQuery(index.pinned, index.choices, params, index.places)
+    if ('why' in q) return fail(400, 'bad_request', q.why)
+    if (q.order === 'top' && !index.publication.lists.size) return fail(503, 'not_ready')
+    const n = namer(index.pinned, index.places)
+    const place = q.where?.value as { lat: string; lon: string; radiusKm: number } | undefined
+    const where = place ? { lat: place.lat, lon: place.lon, radiusKm: place.radiusKm, caption: q.where!.caption ?? captionOf(n, place) } : null
+    return ok({ order: q.order, where, ...search(index.store, index.pinned, index.choices, q, index.now(), index.lists.hosts, n) })
+  })
+}
+
+/** The place picker: up to 8 places whose names start with these words, best first, each a place as the shapes write one. */
+function places(index: Index, params: URLSearchParams): Answer {
+  for (const key of new Set(params.keys())) if (key !== 'q') return fail(400, 'bad_request', `${key}: not a parameter this route takes`)
+  const q = params.getAll('q')
+  if (q.length !== 1) return fail(400, 'bad_request', q.length ? 'q: given once at most' : "q: the start of a place's name")
+  return asked(index, '/v1/places', () =>
+    ok({
+      places: index.places.find(q[0]!).map((p) => ({ name: p.name, context: p.context, caption: p.caption, country: p.country, lat: String(p.lat), lon: String(p.lon), radiusKm: p.radiusKm })),
+    }),
+  )
 }

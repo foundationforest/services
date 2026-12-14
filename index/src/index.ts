@@ -1,7 +1,8 @@
-// The index: it opens its file, sets its hosts, its verifier list and its shapes against what the
-// file says it was read, counted and listed with, then makes passes, and answers what it worked out
-// (api.ts). A pass counts every folder left touched, reads each host it lists from its cursor, at
-// most CHOICES.pages of each (read.ts), then counts every folder that read touched (count.ts).
+// The index: it opens its place file, read-only (places.ts), and its own file, sets its hosts, its
+// verifier list and its shapes against what the file says it was read, counted and listed with, then
+// makes passes, and answers what it worked out (api.ts). A pass counts every folder left touched,
+// reads each host it lists from its cursor, at most CHOICES.pages of each (read.ts), then counts
+// every folder that read touched (count.ts).
 //
 // Passes never overlap. The next starts at once while a host has more to read than a pass reads,
 // else `readSeconds` after one ends. Nothing waits on a pass: it starts after the index listens,
@@ -23,6 +24,7 @@ import { guardedFetch } from './fetch.ts'
 import { Pinned, relist } from './listings.ts'
 import { type Lists, type Removal, type Removed, removedOf } from './lists.ts'
 import { PROOFS, isKept } from './paths.ts'
+import { openPlaces, type Places } from './places.ts'
 import { KEPT_TEXT, type ReadContext, readHost } from './read.ts'
 import { Store } from './store.ts'
 import { checkPending } from './index-proofs.ts'
@@ -50,6 +52,8 @@ export type IndexOptions = {
   shapes?: Pinned
   /** Its choices, CHOICES unless a test changes some. */
   choices?: Partial<Choices>
+  /** Its place file, places.sqlite, as `npm run places` builds it (places.ts). */
+  places: string
   /** How long one transaction of judging runs, TURN_MS (feedback.ts) unless a test gives its own. */
   turnMs?: number
 }
@@ -70,6 +74,7 @@ export class Index {
   readonly log: (line: string) => void
   readonly pinned: Pinned
   readonly choices: Choices
+  readonly places: Places
   private readonly turnMs: number | undefined
   private readonly fetch: typeof fetch
   private readonly afterPage: ReadContext['afterPage']
@@ -86,9 +91,16 @@ export class Index {
     this.choices = { ...CHOICES, ...o.choices }
     const cells = this.choices.cellDegrees
     if (!(cells > 0 && cells <= 360 && Math.abs(360 / cells - Math.round(360 / cells)) < 1e-9)) throw new Error(`cellDegrees is ${cells}: it must divide 360, so the grid closes round the world`)
-    const dir = join(o.dataDir, 'index')
-    mkdirSync(dir, { recursive: true })
-    this.store = new Store(join(dir, 'index.sqlite'))
+    // The place file too, read-only: a start without it stops before the file is made.
+    this.places = openPlaces(o.places)
+    try {
+      const dir = join(o.dataDir, 'index')
+      mkdirSync(dir, { recursive: true })
+      this.store = new Store(join(dir, 'index.sqlite'))
+    } catch (err) {
+      this.places.close()
+      throw err
+    }
     this.lists = o.lists
     this.removals = o.lists.removed ?? []
     this.removed = removedOf(this.removals)
@@ -282,7 +294,7 @@ export class Index {
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   }
 
-  /** Stop: the pass running ends between two pages or two folders, then the file closes. */
+  /** Stop: the pass running ends between two pages or two folders, then the files close. */
   async close(): Promise<void> {
     this.stopping.abort()
     clearTimeout(this.timer)
@@ -294,5 +306,6 @@ export class Index {
     await this.publication.close()
     await this.passing?.catch(() => undefined)
     this.store.close()
+    this.places.close()
   }
 }

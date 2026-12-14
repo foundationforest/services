@@ -28,6 +28,7 @@ import { type Fields, readEntry } from '@foundationforest/hosts'
 import { type Asked, type Named, type Shapes, loadShapes } from '@foundationforest/shapes'
 import { endMove } from './feedback.ts'
 import { LISTINGS } from './paths.ts'
+import type { Places } from './places.ts'
 import { by } from './publication.ts'
 import type { Row, Store } from './store.ts'
 
@@ -140,10 +141,20 @@ export function wordsOf(asked: Asked[], body: { [key: string]: unknown }): strin
 }
 
 /**
+ * The accents FTS5 drops wherever they stand, after a letter of any script (its
+ * sqlite3Fts5UnicodeIsdiacritic): 25 of the common ones written apart from their letter, the stress
+ * in `па́рк` among them. A test holds this list to what SQLite does.
+ */
+export const DROPPED = /[\u0300-\u0304\u0306-\u030c\u030f\u0311\u031b\u0323-\u0328\u032d\u032e\u0330\u0331]/g
+
+/**
  * Text as the words index compares it: case aside in every script with case, and accents aside on
- * Latin letters only, as FTS5's `trigram remove_diacritics 1` does; then composed again (NFC), so a
+ * Latin letters, as FTS5's `trigram remove_diacritics 1` does; then composed again (NFC), so a
  * Hangul syllable, a voiced kana or a letter with its mark counts as the one character the index
- * sees. Used to tell a word under three characters, which the index cannot find, and to look for one.
+ * sees; then without the accents it drops in any script (DROPPED), which it does not count either:
+ * `па́` is two characters to it, and a word it sees as shorter than three would be left out of its
+ * search and found in every listing. Used to tell a word under three characters, which the index
+ * cannot find, and to look for one.
  * JavaScript lowercases a final capital sigma to ς, which SQLite folds to σ, as it folds Σ: so ς is σ
  * here too.
  */
@@ -154,6 +165,7 @@ export const fold = (text: string): string =>
     .normalize('NFD')
     .replace(/(\p{Script=Latin})\p{Mn}+/gu, '$1')
     .normalize('NFC')
+    .replace(DROPPED, '')
 
 /** A filter value: what `filters` lists a listed listing under, and what search walks. */
 export const filter = {
@@ -392,8 +404,48 @@ export function shapesOf(store: Store): { shapes: string | null; shapesMove: { t
   return { shapes: null, shapesMove: { to: String(row.shapes), from: JSON.parse(String(row.before)) as string[] } }
 }
 
-/** A listing as every route shows it: its row, its folder's, and its entry as held; `read`, the hosts this index reads. */
-export function listingAnswer(store: Store, row: Row, fields: Fields | null, read: readonly string[]) {
+/**
+ * What names the places of one answer's listings: the shapes, the place file, and each circle's
+ * caption once found, so a circle asked twice in one answer is looked up once.
+ */
+export type Namer = { pinned: Pinned; places: Places; named: Map<string, string | null> }
+
+export const namer = (pinned: Pinned, places: Places): Namer => ({ pinned, places, named: new Map() })
+
+/** A circle's caption (places.ts), or null for one no town is near, or for what is no place. */
+export function captionOf(n: Namer, answer: unknown): string | null {
+  if (typeof answer !== 'object' || answer === null) return null
+  const { lat, lon, radiusKm } = answer as { [key: string]: unknown }
+  if (typeof lat !== 'string' || typeof lon !== 'string' || typeof radiusKm !== 'number') return null
+  const circle = { lat: Number(lat), lon: Number(lon), radiusKm }
+  const key = `${circle.lat} ${circle.lon} ${radiusKm}`
+  if (!n.named.has(key)) n.named.set(key, n.places.caption(circle))
+  return n.named.get(key)!
+}
+
+/**
+ * The captions of a listing's places: by place field, one for an answer and a list for several, as
+ * its body holds them. Only for a body that fits the shapes as a listing of its label, so each is
+ * a place, and a field holds as many as `several` allows; else none.
+ */
+export function captionsOf(n: Namer, label: string | null, fields: Fields | null): { [field: string]: string | null | Array<string | null> } {
+  const body = fields?.body
+  const asked = n.pinned.fields(label)
+  if (!body || !asked || n.pinned.shapes.checkEntry(label!, 'listing', body, fields.files) !== null) return {}
+  const captions: { [field: string]: string | null | Array<string | null> } = {}
+  for (const f of asked) {
+    if (f.type !== 'place' || !Object.hasOwn(body, f.name)) continue
+    const v = body[f.name]
+    captions[f.name] = Array.isArray(v) ? v.map((a) => captionOf(n, a)) : captionOf(n, v)
+  }
+  return captions
+}
+
+/**
+ * A listing as every route shows it: its row, its folder's, its entry as held, and its places'
+ * captions; `read`, the hosts this index reads.
+ */
+export function listingAnswer(store: Store, row: Row, fields: Fields | null, read: readonly string[], n: Namer) {
   const f = store.get('SELECT counts, label, profile_id, hosts FROM folders WHERE folder = ?', row.folder)
   // Only hosts this index reads: a profile entry can name any origin.
   const hosts = f ? (JSON.parse(String(f.hosts)) as string[]).filter((h) => read.includes(h)) : []
@@ -413,6 +465,7 @@ export function listingAnswer(store: Store, row: Row, fields: Fields | null, rea
     why: row.why ?? null,
     says: row.says ?? null,
     body: open ? (fields.body ?? null) : null,
+    captions: open ? captionsOf(n, (f?.label as string | null | undefined) ?? null, fields) : {},
     // Where each file is fetched: from each host its folder names that this index reads, by its hash, as hosts writes it.
     files: open ? (fields.files ?? []).map((file) => ({ ...file, urls: hosts.map((h) => `${h}/v1/files/${file.sha256}`) })) : [],
   }

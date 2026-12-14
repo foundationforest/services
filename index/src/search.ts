@@ -22,14 +22,18 @@
 //      so every page moves on.
 //
 // What a search can ask is bounded too: a place or a date filter takes one answer, any other list
-// at most LIST different ones, and `q` at most WORDS words of WORD_LENGTH characters.
+// at most LIST different ones, and `q` at most WORDS words of WORD_LENGTH characters. A `where`
+// given by name is one find in the place file (places.ts), and its caption one more (api.ts), both
+// before the walk, so neither counts toward searchMs; a listing's captions are made as it is shown,
+// so they do. The README's Place names bounds each.
 //
 // Nothing about a search is kept.
 
 import { idBytesOf } from '@foundationforest/hosts'
 import type { Asked, Named } from '@foundationforest/shapes'
 import type { Choices } from './choices.ts'
-import { LONG, type Pinned, SIDES, type Side, WIDE, dateFilters, filter, fold, heldFields, listingAnswer, matches, placeFilters, wordsOf } from './listings.ts'
+import { LONG, type Namer, type Pinned, SIDES, type Side, WIDE, dateFilters, filter, fold, heldFields, listingAnswer, matches, placeFilters, wordsOf } from './listings.ts'
+import { MAX_LENGTH, MIN_LETTERS, type Places } from './places.ts'
 import type { Row, Store } from './store.ts'
 
 /** Top has its own cursor and needs one market. */
@@ -57,7 +61,8 @@ export type Query = {
   /** Words of three characters or more, for the words index; the shorter ones, folded. */
   words: string[]
   short: string[]
-  where: { value: unknown; group: string[] | null } | undefined
+  /** A place, with its caption when it was found by name. */
+  where: { value: unknown; group: string[] | null; caption?: string } | undefined
   when: { value: unknown; group: string[] | null } | undefined
   fields: FieldFilter[]
   folder: string | undefined
@@ -83,8 +88,11 @@ function groupOf(values: string[][], all: string): string[] | null {
   return [...new Set([...values.flat(), all])]
 }
 
-/** The query in a search's parameters, or why it is not one. */
-export function parseQuery(pinned: Pinned, choices: Choices, params: URLSearchParams): Query | Bad {
+/** Why the words given for `where` name no place. */
+export const NO_PLACE = `where: no place found for these words: a place's name, ${MIN_LETTERS} letters to ${MAX_LENGTH} characters, or a place in JSON, { "lat", "lon", "radiusKm" }`
+
+/** The query in a search's parameters, or why it is not one; `places`, the place file, for a `where` given by name. */
+export function parseQuery(pinned: Pinned, choices: Choices, params: URLSearchParams, places: Places): Query | Bad {
   const seen = new Set<string>()
   for (const key of params.keys()) {
     if (seen.has(key)) return { why: `${key}: given once at most` }
@@ -127,21 +135,33 @@ export function parseQuery(pinned: Pinned, choices: Choices, params: URLSearchPa
     return why === null ? null : { why: `${key}: ${why}` }
   }
   type Typed = { value: unknown; group: string[] | null }
+  const checked = (key: string, field: Named, read: (v: unknown) => string[] | null, catchAll: string, value: unknown): Typed | Bad => {
+    const bad = wrong(key, field, value)
+    if (bad) return bad
+    // An answer that fits and gives the index no values drives nothing, and `match` still checks it.
+    const values = read(value)
+    return { value, group: values ? groupOf([values], catchAll) : null }
+  }
   // One answer: a place or a date is one area or one stretch, and one keeps the lists a search walks few.
   const typed = (key: string, field: Named, read: (v: unknown) => string[] | null, catchAll: string, what: string): Typed | Bad | undefined => {
     const text = params.get(key)
     if (text === null) return undefined
     const v = json(text)
     if (v === null || Array.isArray(v.value)) return { why: `${key}: ${what}, in JSON, one` }
-    const bad = wrong(key, field, v.value)
-    if (bad) return bad
-    // An answer that fits and gives the index no values drives nothing, and `match` still checks it.
-    const values = read(v.value)
-    return { value: v.value, group: values ? groupOf([values], catchAll) : null }
+    return checked(key, field, read, catchAll, v.value)
   }
   const place = (v: unknown) => placeFilters(v, choices.cellDegrees)
-  // where and when are checked as a place and a date, whatever a market names its own fields.
-  const where = typed('where', { name: 'where', type: 'place' }, place, WIDE, 'a place as the shapes write one, { "lat", "lon", "radiusKm" }')
+  // where and when are checked as a place and a date, whatever a market names its own fields. A
+  // where that is no JSON object or list is a place's name: the circle places.ts finds for it, as
+  // the shapes write one. So `true`, `null` or `12`, which parse as JSON, are words like any other.
+  const WHERE: Named = { name: 'where', type: 'place' }
+  const whereText = params.get('where')
+  const whereJson = whereText === null ? null : json(whereText)
+  const named = whereText !== null && (whereJson === null || typeof whereJson.value !== 'object' || whereJson.value === null) ? places.where(whereText) : undefined
+  if (named === null) return { why: NO_PLACE }
+  const where = named
+    ? { ...checked('where', WHERE, place, WIDE, { lat: String(named.lat), lon: String(named.lon), radiusKm: named.radiusKm }), caption: named.name }
+    : typed('where', WHERE, place, WIDE, 'a place as the shapes write one, { "lat", "lon", "radiusKm" }')
   if (where && 'why' in where) return where as Bad
   const when = typed('when', { name: 'when', type: 'date' }, dateFilters, LONG, 'a date as the shapes write one')
   if (when && 'why' in when) return when as Bad
@@ -174,7 +194,7 @@ export function parseQuery(pinned: Pinned, choices: Choices, params: URLSearchPa
     const group = field.type === 'choice' ? list.map((x) => filter.choice(market, name, x as string)) : null
     fields.push({ field, values: list, group })
   }
-  return { order: order === 'top' ? order : 'newest', below, market, side, words, short, where: where as Typed | undefined, when: when as Typed | undefined, fields, folder, after: afterText === null ? undefined : Number(afterText) }
+  return { order: order === 'top' ? order : 'newest', below, market, side, words, short, where: where as Query['where'], when: when as Typed | undefined, fields, folder, after: afterText === null ? undefined : Number(afterText) }
 }
 
 /** The listings' `n`, newest first, below a cursor: one list, or several merged. */
@@ -251,8 +271,8 @@ const ftsOf = (words: string[]) => words.map((w) => `"${w.replaceAll('"', '""')}
 
 export type Found = { listings: ReturnType<typeof listingAnswer>[]; cursor: string | null }
 
-/** One page of a search, at the index's clock; `read`, the hosts this index reads. */
-export function search(store: Store, pinned: Pinned, choices: Choices, q: Query, now: number, read: readonly string[]): Found {
+/** One page of a search, at the index's clock; `read`, the hosts this index reads; `namer`, what names its places. */
+export function search(store: Store, pinned: Pinned, choices: Choices, q: Query, now: number, read: readonly string[], namer: Namer): Found {
   const started = performance.now()
   const late = () => performance.now() - started >= choices.searchMs
   const today = new Date(now).toISOString().slice(0, 10)
@@ -307,7 +327,8 @@ export function search(store: Store, pinned: Pinned, choices: Choices, q: Query,
       if (!store.get('SELECT 1 FROM filters WHERE n = ? AND filter IN (SELECT value FROM json_each(?)) LIMIT 1', n, g)) return null
     }
     if (lateAfterOne()) return 'late'
-    // FTS5 needs an integer for rowid. A JS number binds as a REAL and can match a different listing.
+    // A number is bound as a real, and FTS5 reads its rowid by an integer only: `rowid = ?` would be
+    // left out, and every listing would pass when any has the words; `rowid < ?` would not seek.
     if (fts !== null && driver !== 'words' && !store.get('SELECT 1 FROM words WHERE words MATCH ? AND rowid = ?', fts, BigInt(n))) return null
     const row = store.get('SELECT * FROM listings WHERE n = ? AND listed = 1', n)
     if (!row) return null
@@ -357,12 +378,12 @@ export function search(store: Store, pinned: Pinned, choices: Choices, q: Query,
     if (hit === 'late') break
     visited++
     last = 'cursor' in walk ? walk.cursor() : String(n)
-    if (hit && q.folder !== undefined) found.push(listingAnswer(store, hit.row, hit.fields, read))
+    if (hit && q.folder !== undefined) found.push(listingAnswer(store, hit.row, hit.fields, read, namer))
     else if (hit) {
       const id = String(store.get('SELECT profile_id FROM folders WHERE folder = ?', hit.row.folder)?.profile_id)
       if (!shown.has(id)) {
         shown.add(id)
-        found.push(listingAnswer(store, hit.row, hit.fields, read))
+        found.push(listingAnswer(store, hit.row, hit.fields, read, namer))
       }
     }
   }

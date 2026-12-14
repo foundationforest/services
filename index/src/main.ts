@@ -7,11 +7,14 @@
 //   PUBLIC_URL    where it is reached, an https origin, shown at GET / (required)
 //   READ_SECONDS  seconds from the end of one pass to the start of the next (30)
 //
-// Every fetch goes through the guard as it is (fetch.ts), loopback never allowed.
+// Every fetch goes through the guard as it is (fetch.ts), loopback never allowed. Its place file is
+// index/places.sqlite, which the image builds (deploy/Dockerfile) and `npm run places` makes.
 
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Index, READ_SECONDS } from './index.ts'
 import { readLists } from './lists.ts'
+import { FILE } from './places.ts'
 
 const env = process.env
 
@@ -25,9 +28,10 @@ const portText = env.PORT ?? '8080'
 const port = Number(portText)
 if (!/^[0-9]{1,5}$/.test(portText) || port < 1 || port > 65_535) throw new Error('PORT is a port, a whole number from 1 to 65535')
 
+const places = fileURLToPath(new URL(`../${FILE}`, import.meta.url))
 const secret = env.INDEX_SECRET
 if (!secret || !/^[0-9a-f]{64}$/.test(secret)) throw new Error('INDEX_SECRET must be 32 bytes in lowercase hex')
-const index = new Index({ secret: Uint8Array.from(Buffer.from(secret, 'hex')), dataDir: resolve(env.DATA_DIR ?? './data'), lists: readLists(), url, readSeconds })
+const index = new Index({ secret: Uint8Array.from(Buffer.from(secret, 'hex')), dataDir: resolve(env.DATA_DIR ?? './data'), lists: readLists(), url, readSeconds, places })
 await index.listen(port, true)
 console.log(`index at ${url}, listening on port ${port}, reading ${index.lists.hosts.join(' ')} every ${readSeconds} s, counting ${index.lists.verifiers.length} verifier keys`)
 index.run()

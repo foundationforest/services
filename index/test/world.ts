@@ -1,7 +1,8 @@
 // What the tests share: scratch directories, two verifier keys this index lists and one it does not,
 // persons with their folders and real verification proofs, the real host on loopback, a host that
-// serves whatever a test gives it, an index reading through the guard with loopback allowed, and the
-// pinned shapes, from which a test picks a market by what its listings ask, never by its name.
+// serves whatever a test gives it, an index reading through the guard with loopback allowed, with the
+// place file built from the sample in geonames.ts, and the pinned shapes, from which a test picks a
+// market by what its listings ask, never by its name.
 
 import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
@@ -26,6 +27,7 @@ import { Index, type IndexOptions } from '../src/index.ts'
 import { Pinned } from '../src/listings.ts'
 import type { Verifier } from '../src/lists.ts'
 import { PROOFS } from '../src/paths.ts'
+import { buildFixture, serveSources } from './geonames.ts'
 
 export const testSecret = crypto.getRandomValues(new Uint8Array(32))
 export const scratch = () => mkdtempSync(join(tmpdir(), 'index-'))
@@ -168,10 +170,24 @@ export function concat(parts: Uint8Array[]): Uint8Array {
   return out
 }
 
+let sample: Promise<string> | undefined
+/** The place file built from geonames.ts's sample, once a process, every index's unless a test gives its own. */
+export function samplePlaces(): Promise<string> {
+  sample ??= (async () => {
+    const sources = await serveSources()
+    try {
+      return (await buildFixture(sources)).file
+    } finally {
+      await sources.close()
+    }
+  })()
+  return sample
+}
+
 /** An index of these hosts, in a scratch directory unless given, reading through the guard with loopback allowed. */
 export async function startIndex(hosts: string[], o: Partial<IndexOptions> = {}): Promise<{ index: Index; url: string; logs: string[] }> {
   const logs: string[] = []
-  const index = new Index({ secret: testSecret, dataDir: scratch(), lists: { hosts, verifiers: LISTED }, url: 'https://index.test', fetch: guardedFetch({ loopback: true }), log: (l) => logs.push(l), ...o })
+  const index = new Index({ secret: testSecret, dataDir: scratch(), lists: { hosts, verifiers: LISTED }, url: 'https://index.test', fetch: guardedFetch({ loopback: true }), log: (l) => logs.push(l), places: await samplePlaces(), ...o })
   return { index, url: await index.listen(), logs }
 }
 

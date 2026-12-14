@@ -1,11 +1,11 @@
 # index
 
 An index: it reads hosts, checks every entry and every verification proof itself, and says which
-folders count, by profile id, which listings are listed and which reviews, reports and connections
-count. Anyone can search, read the ratings and trust and take both signed lists. The Open Forest
-Foundation runs this one ([How we run it](#how-we-run-it)). Anyone can run an index. The main way is
-this code with their own lists and index key. It keeps [one file](#what-it-keeps) and its signing
-secret separately. It keeps no request or search.
+folders count, by profile id, which listings are listed, with a name for each of their places, and
+which reviews, reports and connections count. Anyone can search, read the ratings and trust and take
+both signed lists. The Open Forest Foundation runs this one ([How we run it](#how-we-run-it)). Anyone
+can run an index. The main way is this code with their own lists and index key. It keeps
+[one file](#what-it-keeps) and its signing secret separately. It keeps no request or search.
 
 ## How it works
 
@@ -24,6 +24,8 @@ secret separately. It keeps no request or search.
 | subject | Whom a review, a report or a connection is about: `{ profileId }`, or `{ folder }` for a profile with no verification |
 | handshake | One signed line a person gives someone they deal with, saying it is dealing with them, signed by their main key: a review or a report carries the one its subject gave its writer |
 | shapes | [foundationforest/shapes](https://github.com/foundationforest/shapes) at the commit in the repo's `SHAPES`: each market, its roles, what their listings hold, and the package that checks a listing, a review, a report or a connection (`checkEntry`) and matches two answers (`match`) |
+| place | A circle, as the shapes write one: `{ lat, lon, radiusKm }`, its point in decimal text and its radius in whole km |
+| caption | One line that names a place for people: a town's name and what it stands within, `Chamberí, Madrid` |
 | feed | A host's `GET /v1/entries?after=<cursor>`: everything it holds, in the order it took it, a page at a time, each page with the cursor after it |
 | pass | One count of what is left to count, one read of every host it lists from its cursor, at most `pages` pages of each, then one count of what that read changed |
 
@@ -167,8 +169,8 @@ host its folder names that this index reads, `<host>/v1/files/<sha256>`, as host
 |---|---|---|
 | `market`, `side` | Listings of that market, on that side (`offers` or `requests`) | One list a market and side, and one a side |
 | `folder` | Listings of that folder | One list a folder |
-| `q` | Listings holding every word, at most 10 of at most 32 characters: text answers as written, choices in the shapes' words, never the contact, so no one finds every listing by a phone number. Case aside as SQLite folds it, Latin, Greek and Cyrillic among others. Accents aside on Latin letters, and, in a word of three characters or more, a common accent written apart from its letter in any script, as the stress in `па́рк`, which finds `парк`; outside Latin, a letter written with its accent as one character keeps it, so `ё` is not `е` | Every three characters of a listing's words (SQLite's FTS5, `trigram`); a shorter word, none: it is looked for in each listing another filter finds |
-| `where` | Listings with a place, in any market, that meets this one place, `{ lat, lon, radiusKm }` | Each place under the grid cells, `cellDegrees` a side, of the box around its circle, at most 16, else under one list for wider ones |
+| `q` | Listings holding every word, at most 10 of at most 32 characters: text answers as written, choices in the shapes' words, never the contact, so no one finds every listing by a phone number. Case aside as SQLite folds it, Latin, Greek and Cyrillic among others. Accents aside on Latin letters, and a common accent written apart from its letter in any script, as the stress in `па́рк`, which finds `парк`; outside Latin, a letter written with its accent as one character keeps it, so `ё` is not `е` | Every three characters of a listing's words (SQLite's FTS5, `trigram`); a shorter word, none: it is looked for in each listing another filter finds |
+| `where` | Listings with a place, in any market, that meets this one place: in JSON, `{ lat, lon, radiusKm }`, or a place's name, which becomes the place of the first town [Place names](#place-names) finds for it; anything that is no JSON object or list is read as a name | Each place under the grid cells, `cellDegrees` a side, of the box around its circle, at most 16, else under one list for wider ones |
 | `when` | Listings with a date, in any market, that shares a moment with this one date, as the shapes write a date | Each date under the weeks it holds, two days each side, at most 8, else under one list for longer ones |
 | `f.<field>` | With `market`: listings answering that field of the market, in JSON, that match it: one place or one date, else an answer or a list of 1 to 16 different ones, any of which may match | A choice, one list a value; a place or a date, as `where` and `when`; a number, a price or spots, none |
 
@@ -201,7 +203,79 @@ or not as it takes it (`q` at most 10 words of at most 32 characters, with no NU
 one; any other field's list 1 to 16 different answers, one given twice counted once); a market the
 shapes do not hold; a field the market does not ask, one that is text, a photo or a link, which are
 read, not matched, or a field without `market`; an answer that does not fit, in `checkAnswer`'s words;
-JSON that does not parse.
+JSON that does not parse; words for `where` that name no town.
+
+### Place names
+
+Its place file, `index/places.sqlite`, names places: a place's name becomes a place, and a place
+gets a caption. It is built from GeoNames' files ([Its place names](#its-place-names) says when) and
+opened read-only, and it is the only one asked, so the words typed and a place's point never leave
+the index.
+
+| In the file | From GeoNames |
+|---|---|
+| Each town | Each populated place and city section in `cities500`, GeoNames' file of places of more than 500 people and of seats of government down to its fourth level, however small, but those no longer there: abandoned, historical or destroyed |
+| Its size | A band by how many live there, below, which gives its radius |
+| Its context | Its district, state and country (`admin2Codes.txt`, `admin1CodesASCII.txt`, `countryInfo.txt`), each part once, and none that repeats its name |
+| Its other names | Each of its other names, in any language or script, once |
+| Its caption | Its name, then the first of what it stands within that is not its name: a section's city (the town with the most people within 30 km of it, in its country), its state, its country |
+
+| People, from | Radius |
+|---|---|
+| 0 | 1 km |
+| 10,000 | 2 km |
+| 50,000 | 3 km |
+| 200,000 | 5 km |
+| 1,000,000 | 10 km |
+| 5,000,000 | 20 km |
+
+A name is found by its words, each compared folded: accents and every script's vowel signs aside,
+case aside, a Greek word's last sigma as σ, split at anything that is not a letter or a digit. A
+town matches when each word typed starts a word of one of its names, its own or another, or of its
+name and context together. Fewer than 2 letters or digits, all the words together, or more than 100
+characters find nothing. The first 8 come back, in this order:
+
+1. a name holding every word, before a match that needs the context;
+2. a town of 200,000 people or more;
+3. the name that matched typed whole; a town whose own name holds every word is matched by its
+   own, even when another of its names is what was typed whole;
+4. its own name before another;
+5. then by band, by how many live there, by name and by context.
+
+The name shown is the one that matched; of a town's other names that match, the one closest to what
+was typed, so "ciudad de mexico" shows Ciudad de México.
+
+A place's caption is a town's: of the 8 towns nearest its point, rounded to two decimals, within 30
+degrees of arc (about 3,336 km), nearest first, the first whose radius times 5 reaches the place's,
+so a city names a wide place and a village a small one; else the nearest. A place with no town that
+near, far out at sea or deep in Antarctica, has none.
+
+Each runs on the index's own thread, bounded by how the file is laid out:
+
+- **Finding:** the file numbers its towns biggest first, and its text search lists each start of 1
+  to 4 letters as a word of its own, so a question reads the first 8 of a few lists, never every
+  town a short start matches; a question of 3 or more different words reads only names and contexts
+  of that many words or more. It also reads every name that is, whole, a run of the words typed,
+  with every namesake of each, and keeps the first 8 of each: the question's 100 characters bound
+  how many runs it holds.
+- **A caption:** the towns' points are kept in a quadtree, searched nearest first, so it reads the
+  squares near the point and the towns in the few smallest, however far the nearest town is.
+
+| Request | What it asks the place file | Slowest measured |
+|---|---|---|
+| `GET /v1/places?q=` | One find | 8 ms |
+| `GET /v1/listings` with `where` by name | One find, before the page | 8 ms |
+| A page of `GET /v1/listings` | A caption for `where`, before the search, and one for each place of the up to `searchPage` listings it shows, each place once, within `searchMs`. At the pinned shapes a listing holds one place at most, so 21 at most | 22 ms, 1 a caption |
+| `GET /v1/listings/<folder id>/<listing id>` | A caption for each of its places | 1 ms a place |
+| `GET /` | Nothing: read at start | 0 |
+
+Measured on the file in [Its place names](#its-place-names), on one core, each question the best of
+3 runs: finding over every start of 1, 2 and 3 letters, the commonest of 4 and 5, pairs and triples
+of one-letter words, 4,000 random mixes of common starts up to 100 characters, and questions
+filled with the commonest whole names; a caption over
+every point of a 1 degree grid, and 40,000 more points, at random and near towns; a page of 21
+captions at the 21 slowest points of the grid, 20 times. The slowest captions are for points far
+out at sea.
 
 ### Reviews, reports and connections
 
@@ -496,6 +570,9 @@ and its choices are loaded before the file is opened, so one that cannot be had 
 | `signed_lists` | Each `kind`, its signing's `time` and `days`, how many `lines`, the `digest` used to tell a change and the signed `bytes` | Till signed again or its key changes |
 | `worked_out` | The current `generation`, public `key`, whether work waits (`dirty`), the last calculation's `time`, when another is `due`, how many `rounds` and whether they `settled` | Updated on each calculation |
 
+Its place file, `index/places.sqlite`, is the image's, opened read-only: no question leaves anything
+in it, nor in its own file.
+
 A listing's body is read from `entries` when shown, never copied. The words index keeps its own
 tables, `words_config`, `words_data`, `words_docsize` and `words_idx`; a listing's rows go from them
 at once (FTS5's `secure-delete`), and a three-character piece no listing has any more goes when
@@ -536,9 +613,10 @@ A refusal says why in its own words, naming no network address and no URL a redi
 ## Its API
 
 JSON except for the two signed lists, to GET and HEAD, to anyone (`access-control-allow-origin: *`). An id goes in the path, so a link can
-name it. Times are ms since 1970. Errors are `{ error }`: 400 `bad_request` (a search's with `why`,
-the parameter and what it takes), 404 `unknown` (a route, or an id it holds nothing of), 405
-`method`, and 500 `failed`, logged with its route and never the id or the search asked.
+name it. Times are ms since 1970. Errors are `{ error }`: 400 `bad_request` (a search's and the place
+picker's with `why`, the parameter and what it takes), 404 `unknown` (a route, or an id it holds
+nothing of), 405 `method`, and 500 `failed`, logged with its route and never the id, the search or
+the place's name asked.
 
 The two lists and Top rated give 503 `not_ready` only before the first publication under this
 index key. `GET /` shows `numbers` as `{ time, settled, rounds }` for
@@ -565,7 +643,7 @@ where `giver` names its folder; a connection's `counts` and `why` take in `back`
 
 | Request | Answer |
 |---|---|
-| `GET /` | `{ about, indexKey, numbers, signings: { reports, trust }, url, hosts: [{ host, cursor, read, failed }], verifiers: [{ key, name, confidence, until? }], shapes, shapesMove, paths, remembers, readSeconds, removed, folders, counted, profileIds, listings }`: its lists, and how many lines `lists/removed.json` holds; the shapes' commit the listings were worked out with, `null` while a move is worked out, and then `shapesMove`, `{ to, from }`, the commit it moves to and those some listings still come from; how far it read each host, how many folders it holds, how many count, how many profile ids they give, and how many listings are listed; and `remembers`, the routes where what it remembers is published whole. `folders` is how many it has counted: one read and not counted yet answers `uncounted` at its own route |
+| `GET /` | `{ about, indexKey, numbers, signings: { reports, trust }, url, hosts: [{ host, cursor, read, failed }], verifiers: [{ key, name, confidence, until? }], shapes, shapesMove, paths, remembers, readSeconds, removed, folders, counted, profileIds, listings, places: { credit, built, sources: [{ url, bytes, sha256, modified }], counts: { towns, countries, names, gone } } }`: its lists, and how many lines `lists/removed.json` holds; the shapes' commit the listings were worked out with, `null` while a move is worked out, and then `shapesMove`, `{ to, from }`, the commit it moves to and those some listings still come from; how far it read each host, how many folders it holds, how many count, how many profile ids they give, and how many listings are listed; `remembers`, the routes where what it remembers is published whole; and `places`, where its place names come from: the credit GeoNames' license asks for, when the file was built, each file it was built from with its bytes, SHA-256 and the time GeoNames gave it as its last change, how many towns, countries and other names it holds, and how many it left out as no longer there. `folders` is how many it has counted: one read and not counted yet answers `uncounted` at its own route |
 | `GET /v1/reports` | `application/octet-stream`, the whole signed reports list |
 | `GET /v1/trust` | `application/octet-stream`, the whole signed trust list |
 | `GET /v1/folders/<folder id>` | `{ folder, counts, why, profileId, profile: { entry, time, label, hosts } \| null, proofs: [{ key, entry, time, name, profileId, seen, why }], indexProofs: [<index proof>], ignored: [{ entry, path, why }], listings: { listed, notListed: [{ id, entry, why, says }] }, removed: [{ entry, date, reason }] }`: a folder as [Which folders count](#which-folders-count) works it out, `why` `uncounted` and the rest empty between its read and its count, or `removed`, the rest empty, for one [removed](#removals) whole; its `removed` lines; `profileId` when it counts, and each proof's own; `ignored`, what it holds that does not count; how many of its listings are listed, and the first `folderListings` of the others, by id, with why |
@@ -577,9 +655,10 @@ where `giver` names its folder; a connection's `counts` and `why` take in `back`
 | `GET /v1/links?after=<n>` | `{ links: [{ folder, profileId, label, ended }], cursor }`: each [link](#links) kept, `ended` `null` while its folder counts with it, `seenPage` a page in the order made, as `GET /v1/seen` pages |
 | `GET /v1/removed?after=<n>` | `{ removed: [{ n, date, reason, folder, entry }], cursor }`: `lists/removed.json`'s lines, each with its place in it from 1 (`n`), `seenPage` a page after the cursor given (0 when none); a page with none is the end |
 | `GET /v1/markets` | `{ shapes, shapesMove, markets: [{ name, summary, status, icon, roles: [{ role, listings }], offers, requests }] }`: each market the shapes hold, as their directory gives it, with how many of its listings are listed on each side |
-| `GET /v1/listings?<filters>` | `{ order, listings: [<listing>], cursor }`: a page of a [search](#search), its filters `market`, `side`, `q`, `where`, `when`, `f.<field>` and `folder`, with `order` (`newest` by default, or `top` with `market`) and `after` (the cursor a page gave) |
-| `GET /v1/listings/<folder id>/<listing id>` | `<listing>`: `{ folder, id, entry, time, label, market, role, side, profileId, by, listed, why, says, body, files: [{ sha256, type, size, urls }] }`, listed or not; `market`, `role` and `side` null where the label names no role the shapes hold, `profileId` its folder's when it counts, `body` null and `files` empty when locked, and `urls` where each file is fetched, one a host its folder names that this index reads |
+| `GET /v1/listings?<filters>` | `{ order, where: { lat, lon, radiusKm, caption } \| null, listings: [<listing>], cursor }`: a page of a [search](#search), its filters `market`, `side`, `q`, `where`, `when`, `f.<field>` and `folder`, with `order` (`newest` by default, or `top` with `market`) and `after` (the cursor a page gave); `where`, the place searched, as given or as found by its name, with its caption |
+| `GET /v1/listings/<folder id>/<listing id>` | `<listing>`: `{ folder, id, entry, time, label, market, role, side, profileId, by, listed, why, says, body, captions: { <field>: caption \| [captions] }, files: [{ sha256, type, size, urls }] }`, listed or not; `market`, `role` and `side` null where the label names no role the shapes hold, `profileId` its folder's when it counts, `body` null and `files` empty when locked; `captions`, by place field, its place's caption, or a list for a field of several, null where no town is near, and none when locked, when the label names no role or when the body does not fit; and `urls` where each file is fetched, one a host its folder names that this index reads |
 | `GET /v1/listings/<folder id>/<listing id>/reviews?after=<cursor>` | `{ folder, id, reviews: [<said>], cursor }`: the reviews that name this listing among each writer's newest about each profile id, so one replaced by a newer review elsewhere no longer shows here; newest first, `feedbackPage` a page, whether the listing is held or not |
+| `GET /v1/places?q=<words>` | `{ places: [{ name, context, caption, country, lat, lon, radiusKm }] }`: up to 8 towns found for these words, best first, as [Place names](#place-names) finds them, for a place picker: the name that matched, its context, its caption, its country in two letters, and its place, `lat` and `lon` in decimal text as the shapes write them; none for fewer than 2 letters, more than 100 characters or no match. `q` given once, and nothing else |
 
 ## How we run it
 
@@ -619,6 +698,23 @@ The numbers are in `src/trust.ts`.
 | Largest move of a settled round | `tolerance` | 0.000000001 |
 | Rounds before giving up | `maxRounds` | 10,000 |
 
+### Its place names
+
+`npm run places` builds `index/places.sqlite` from GeoNames' four files at
+`https://download.geonames.org/export/dump/`, about 16.5 MB, checks it with the index's own code
+(`scripts/checks.ts`), and keeps it only if every check passes. The image does the same in a stage of
+its own, so a check that fails fails the image: about 30 seconds and 750 MB of memory, for a file of
+about 190 MB. The names are as of that stage's build, which a builder that keeps its cache reuses
+until one of the three files it copies changes; `GET /` dates it and each file it was built from.
+
+| Choice | In `places.ts` | Here |
+|---|---|---|
+| Towns a question gives at most | `MAX` | 8 |
+| Letters and digits a question holds at least, all its words together | `MIN_LETTERS` | 2 |
+| Characters a question holds at most | `MAX_LENGTH` | 100 |
+| Kilometres within which a section's city is | `NEAR_KM` | 30 |
+| Kilometres within which a caption's town is | `FAR_KM` | 3,336, 30 degrees of arc |
+
 ### Its shapes
 
 `SHAPES`, at the repo root, holds the commit of the shapes it reads; `standard.sh` fetches them into
@@ -652,22 +748,25 @@ counting. Devices need proofs under the new key.
 ### The image and the commands
 
 One replica, never more, since everything it keeps is in one SQLite file written by one process,
-and a volume for `DATA_DIR`. `deploy/Dockerfile`, built from the repo root: Node 24.23.0 and git,
-`standard.sh`, `npm ci --omit=dev`, then `node src/main.ts`.
+and a volume for `DATA_DIR`. `deploy/Dockerfile`, built from the repo root: the place file in a
+stage of its own, then Node 24.23.0 and git, `standard.sh`, `npm ci --omit=dev`, the place file, and
+`node src/main.ts`. Its build reaches mirror.gcr.io, Debian's packages, github.com, the npm registry
+and download.geonames.org.
 
 ```
 ./standard.sh                     # from the repo root: the standard at STANDARD, the shapes at SHAPES
 cd host && npm ci                 # the tests start the real host
 cd ../index && npm ci             # the standard's packages and the shapes', linked from ../standard/ and ../shapes/
-npm run check && npm test
+npm run check && npm test         # the tests build their place file from a small sample
+npm run places                    # index/places.sqlite, from GeoNames
 PUBLIC_URL=https://index.example npm start  # with INDEX_SECRET set
 ```
 
 `test/` runs it on loopback against the real host and against hosts that lie, with real proofs,
 listings in markets picked from the shapes by what they ask, and reviews, reports and connections
-with real handshakes, signed lists and proofs back from the device over several passes,
-with and without lines in `lists/removed.json`, and holds
-this README's tables and three of its promises to the code.
+with real handshakes, signed lists and proofs back from the device over several passes, with and
+without lines in `lists/removed.json`, with place names built from a small GeoNames sample served on
+loopback, and holds this README's tables and three of its promises to the code.
 
 ## Promises
 
@@ -675,8 +774,8 @@ this README's tables and three of its promises to the code.
   is read with the standard's `readEntry` and viewed with `viewFolder`, and each proof under a key
   its list names is checked with `checkVerificationProof`, here, whatever a host says.
 - **It has no hidden input.** Its answers come from what the hosts have served, the files in
-  `lists/`, the shapes at the commit `GET /` names, what it remembers, published whole at the routes
-  `GET /` lists, and the time.
+  `lists/`, the shapes at the commit `GET /` names, GeoNames' place names as of the files `GET /`
+  names, what it remembers, published whole at the routes `GET /` lists, and the time.
 - **It keeps only what hosts serve publicly, and never a network address.**
 - **Every folder it holds can be read here, and one that does not count says why.**
 - **No sign-up, no login, no request logged.** It logs only a host it could not read, a folder it
@@ -752,6 +851,18 @@ this README's tables and three of its promises to the code.
   read again.
 - A removal reaches only this index: another index, or a host that did not remove it, can still show
   it.
+- Its place names are GeoNames' as of the image's build, and GeoNames keeps no old files, so no one
+  can fetch the same ones again: two copies tell whether they hold the same names by the SHA-256s
+  `GET /` gives.
+- It names the towns and city sections in GeoNames' `cities500`: most villages of 500 people or
+  fewer, a street, a postcode or a region find nothing by their name, and a country's or a state's
+  finds its towns by context.
+- `where` by name takes the first town found, so of many towns with one name, the biggest: the
+  answer says which, and the place picker shows the others.
+- A caption names a town near the place, not the place: one in the countryside takes the nearest
+  town's name, and one past 30 degrees of arc from every town has none.
+- A context names states and countries as GeoNames does, countries in English, whatever the language
+  of the name typed.
 
 ## FAQ
 

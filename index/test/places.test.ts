@@ -2,8 +2,9 @@
 // (what it keeps and leaves out, the context lines, other names, what a name stands alone with, the
 // bands, what it keeps of each source, the checks that stop it, a busy source asked again, the zip
 // it opens), then finding and naming with the index's own code (how words match in every script,
-// the other name shown, the order, at most 8, the places nearest a point across 180 degrees and from
-// a pole, the rounding, the name a circle gets), and the two answers, Where and a circle's name.
+// the other name shown, the order, at most 8, many words, the places nearest a point across 180
+// degrees and from a pole, against every place and never past 30 degrees, the rounding, the name a
+// circle gets), and the two answers, Where and a circle's name.
 
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -12,10 +13,10 @@ import { after, before, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 
 import { citiesOf, unzip } from '../scripts/places.ts'
-import { alone, BANDS, captionOf, closest, type Counts, openPlaces, type Place, type Places } from '../src/places.ts'
+import { alone, BANDS, captionOf, closest, type Counts, FAR_KM, kmToBox, marked, openPlaces, type Place, type Places, words } from '../src/places.ts'
 import { buildFixture, serveSources, type Sources, tmp, zip } from './geonames.ts'
 
-type Kept = { name: string; context: string; lat: number; lon: number; radiusKm: number; country: string; band: number; people: number; within: string }
+type Kept = { id: number; name: string; context: string; lat: number; lon: number; radiusKm: number; country: string; band: number; people: number; within: string }
 let sources: Sources
 let file: string
 let counts: Counts
@@ -172,6 +173,23 @@ test('in every script: a word with vowel signs is one word, and accents that are
   assert.equal(first('กรุงเทพ').name, 'กรุงเทพมหานคร', 'the start of a word in Thai')
   assert.equal(first('αθηνα').name, 'Αθήνα', 'typed without its accent')
   assert.equal(first('ΑΘΉΝΑ').name, 'Αθήνα', 'in capitals')
+  // A Greek word typed in capitals lowers to a last ς: either sigma folds to σ.
+  assert.deepEqual(words('ΠΕΙΡΑΙΑΣ'), ['πειραιασ'])
+  assert.deepEqual(words('Πειραιάς'), words('πειραιασ'))
+})
+
+test('many words: begun or whole, in any order, each once, and a word that starts another counts as that one', () => {
+  assert.equal(first('s n d l g').name, 'San Nicolás de los Garza')
+  assert.equal(first('garza los de nicolas san').name, 'San Nicolás de los Garza')
+  assert.equal(first('sa san s nicolás').name, 'San Nicolás de los Garza', 'sa and s start san')
+  assert.equal(first('san san san nicolas nicolas').name, 'San Nicolás de los Garza')
+  assert.deepEqual(places.find('s n d l g x'), [], 'every word must match')
+  assert.deepEqual(places.find(Array(50).fill('s').join(' ')).length, 8, 'one word typed 50 times')
+  // The text search holds each text with a mark for each count of different words from 3: a question
+  // of 5 different words reads only texts of 5 or more.
+  assert.equal(marked('san nicolas de los garza nuevo leon mexico'), 'san nicolas de los garza nuevo leon mexico §3 §4 §5 §6 §7 §8')
+  assert.equal(marked('pinar 1'), 'pinar 1')
+  assert.equal(marked('a b a b'), 'a b a b')
 })
 
 test('each place found: its name, context, caption, point, radius and country, and nothing else', () => {
@@ -256,13 +274,59 @@ test('too few letters, in all the words together, or too many characters find no
   assert.ok(places.find('m d').length > 0, 'two letters in two words are enough too')
 })
 
-test('nearest: up to 8 places nearest a point, nearest first, places at one point by band, people and name; across 180 degrees and from a pole', () => {
+test('nearest: up to 8 places nearest a point, nearest first, places at one point by band, people and name; across 180 degrees and from a pole; none past 30 degrees of arc', () => {
   assert.deepEqual(named(places.nearest({ lat: 25.66, lon: -100.37 })).slice(0, 3), ['San Pedro Garza García | Nuevo León, Mexico', 'Monterrey | Nuevo León, Mexico', 'San Nicolás de los Garza | Nuevo León, Mexico'])
   assert.deepEqual(places.nearest({ lat: -29.9, lon: 28.4 }).map((p) => p.name), [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `Pinar ${n}`))
   assert.equal(places.nearest({ lat: -16.69, lon: -179.99 })[0]!.name, 'Matei', 'across 180 degrees')
-  assert.equal(places.nearest({ lat: 89.99, lon: 0 }).length, 8, 'from the pole')
+  assert.deepEqual(places.nearest({ lat: 89.99, lon: 0 }).map((p) => p.name), ['Barrio Norte', 'Villa Polar'], 'from the pole, all within 30 degrees')
+  // Levuka, at -17.68, 178.83: 29.92 degrees south of it, and 30.12.
+  assert.equal(Math.round(FAR_KM), 3336, '30 degrees of arc')
+  assert.deepEqual(places.nearest({ lat: -47.6, lon: 178.83 }).map((p) => p.name), ['Levuka'])
+  assert.deepEqual(places.nearest({ lat: -47.8, lon: 178.83 }), [], 'no town within 30 degrees')
+  assert.equal(places.caption({ lat: -47.8, lon: 178.83, radiusKm: 5 }), null)
+  assert.deepEqual(places.nearest({ lat: -90, lon: 0 }), [])
   assert.deepEqual(places.nearest({ lat: 91, lon: 0 }), [], 'off the globe')
   assert.deepEqual(places.nearest({ lat: Number.NaN, lon: 0 }), [])
+})
+
+const R = 6371.0088, RAD = Math.PI / 180
+const km = (lat1: number, lon1: number, lat2: number, lon2: number) =>
+  2 * R * Math.asin(Math.sqrt(Math.sin(((lat2 - lat1) * RAD) / 2) ** 2 + Math.cos(lat1 * RAD) * Math.cos(lat2 * RAD) * Math.sin(((lon2 - lon1) * RAD) / 2) ** 2))
+
+test('nearest gives what reading every place gives: the 8 nearest within 30 degrees, then by id, from every point of a 3 degree grid and every town', () => {
+  const points: Array<[number, number]> = kept.map((p) => [p.lat, p.lon])
+  for (let lat = -90; lat <= 90; lat += 3) for (let lon = -180; lon <= 180; lon += 3) points.push([lat, lon])
+  for (const [lat, lon] of points) {
+    const [a, b] = [Math.round(lat * 100) / 100, Math.round(lon * 100) / 100]
+    const all = kept
+      .map((p) => ({ p, d: km(a, b, p.lat, p.lon) }))
+      .filter((x) => x.d <= FAR_KM)
+      .sort((x, y) => x.d - y.d || x.p.id - y.p.id)
+      .slice(0, 8)
+    assert.deepEqual(named(places.nearest({ lat, lon })), all.map((x) => `${x.p.name} | ${x.p.context}`), `${lat}, ${lon}`)
+  }
+})
+
+test("a box's fewest km: none inside it, along a meridian north or south, across 180 degrees, and never more than to any of its points", () => {
+  assert.equal(kmToBox(10, 10, 0, 20, 0, 20), 0)
+  assert.ok(Math.abs(kmToBox(30, 10, 0, 20, 0, 20) - 10 * RAD * R) < 1e-9)
+  assert.ok(Math.abs(kmToBox(0, 179.5, -1, 1, -180, -179) - km(0, 179.5, 0, -180)) < 1e-6, 'across 180 degrees')
+  assert.ok(Math.abs(kmToBox(60, 0, 50, 70, 90, 100) - km(60, 0, 70, 90)) < 1e-6, 'past 90 degrees east, its nearest is a corner nearer the pole')
+  // Squares of a quadtree at random: never more than to a point of a 21 by 21 grid over each, and
+  // never less than to the nearest of them by more than the grid's step.
+  let seed = 3
+  const random = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31), seed / 2 ** 31)
+  for (let i = 0; i < 2000; i++) {
+    const level = 1 + Math.floor(random() * 10), side = 2 ** level
+    const x = Math.floor(random() * side), y = Math.floor(random() * side)
+    const [west, east, south, north] = [-180 + (x * 360) / side, -180 + ((x + 1) * 360) / side, -90 + (y * 180) / side, -90 + ((y + 1) * 180) / side]
+    const [lat, lon] = [random() * 180 - 90, random() * 360 - 180]
+    const bound = kmToBox(lat, lon, south, north, west, east)
+    let fewest = Infinity
+    for (let j = 0; j <= 20; j++) for (let k = 0; k <= 20; k++) fewest = Math.min(fewest, km(lat, lon, south + ((north - south) * j) / 20, west + ((east - west) * k) / 20))
+    assert.ok(bound <= fewest + 1e-6, `${lat}, ${lon} to ${south}..${north}, ${west}..${east}`)
+    assert.ok(bound >= fewest - km(south, west, south + (north - south) / 20, west + (east - west) / 20) - 1e-6, `${lat}, ${lon} to ${south}..${north}, ${west}..${east}`)
+  }
 })
 
 test('every point is rounded to two decimals before it is used', () => {
