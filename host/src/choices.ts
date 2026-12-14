@@ -49,6 +49,8 @@ export const CHOICES = {
    * Bytes a profile entry that leaves, naming this host no longer, may add free above the largest its
    * folder has paid for here: a full list of hosts, the standard's eight, each at most 270 bytes in
    * the entry's text (`https://`, a DNS name's 253 characters, `:65535`, its quotes and a comma).
+   * Up to the one held and these, leaving is never refused, whatever its size, and never put to the
+   * hook (host.ts).
    */
   leavingRoom: 2_160,
   /** The most pieces one buy may ask for: 5 credits, and a hundred blind signatures, about 45 ms. */
@@ -112,7 +114,8 @@ export type Take = { take: true } | { take: false; reason: string; payment?: str
 /**
  * An entry that passed every check, before it is stored, and its size on the wire. Never asked about
  * a profile entry for a folder the host holds that is no larger than the one it holds: the standard
- * says a host MUST NOT refuse that, so the request code takes it without asking.
+ * says a host MUST NOT refuse that, so the request code takes it without asking. Nor about one that
+ * leaves, no larger than the one held and `leavingRoom`, which this host never refuses either.
  */
 export type EntryAsk = { entry: Entry; size: number }
 /** A file's bytes that passed every check, already written, before the host keeps them: the folders whose current entries name them, and the addresses of the conversations whose items do. */

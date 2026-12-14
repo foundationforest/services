@@ -179,13 +179,21 @@ export class Host {
     }
     const { folder, path } = e.fields
     const profile = this.heldProfile(profiles, folder)
+    const held = path === PROFILE_PATH && profile !== undefined && this.names(profile.entry) ? profile.size : undefined
     // The standard's MUST NOT: a profile entry for a folder held here, no larger than the one held,
-    // is never refused by this host's choice, its size included. Only such an entry gets past a size
-    // the host would refuse, and only such an entry is never put to the hook.
-    const owed = path === PROFILE_PATH && profile !== undefined && this.names(profile.entry) && size <= profile.size
-    if (size > this.choices.maxEntry && !owed) return { id: e.id, ...this.tooLarge() }
+    // is never refused by this host's choice, its size included. And its own: leaving, a profile entry
+    // that names this host no longer, a delete at `profile` among them, no larger than the one held
+    // and a full list of hosts (`leavingRoom`), so a folder can always leave, stopped or not, and no
+    // more than a list of hosts goes in free. Only such an entry gets past a size the host would
+    // refuse, and only such an entry is never put to the hook.
+    const free = held !== undefined && (size <= held || (!this.names(e) && size <= held + this.choices.leavingRoom))
+    if (size > this.choices.maxEntry && !free) return { id: e.id, ...this.tooLarge() }
     const checked = checkEntryIn(e, here)
     if (checked) return checked
+    if (this.store.isRemoved('entry', e.id)) return { id: e.id, ok: false, error: 'refused', message: 'removed here by whoever runs this host' }
+    // A folder stopped writing here can still leave and keep an update that does not grow, as above,
+    // and take an entry down; anything else is refused with a code of its own.
+    if (!free && !isDelete(e) && this.store.isStopped(folder)) return { id: e.id, ok: false, error: 'stopped', message: 'this folder was stopped writing here by whoever runs this host: it can leave, and take entries down' }
     if (path === PROFILE_PATH) {
       // Its own choices, for a folder it does not hold: its first profile entry only when it names
       // this host; after that, only a delete at `profile`, or a profile entry that names this host
@@ -193,7 +201,7 @@ export class Host {
       const naming = this.names(e)
       if (!naming && !profile) return { id: e.id, ok: false, error: 'refused', message: "this host takes a folder's first profile entry only when it names this host" }
       if (!naming && !isDelete(e) && !this.names(profile!.entry)) return { id: e.id, ok: false, error: 'refused', message: 'of a folder this host does not hold, it takes only a delete at profile, or a profile entry that names this host' }
-      if (!owed) {
+      if (!free) {
         const take = this.hooks.entry({ entry: e, size }, payment)
         if (!take.take) return { id: e.id, ok: false, error: 'refused', message: take.reason, ...(take.payment !== undefined && { payment: take.payment }) }
       }
@@ -222,6 +230,7 @@ export class Host {
    */
   private fileAsk(sha256: string, type: string, declared: number | undefined): { read: number } | Answer {
     if (!isMediaType(type)) return { ok: false, error: 'shape', message: 'content-type is a media type, type/subtype in lower case' }
+    if (this.store.isRemoved('file', sha256)) return { ok: false, error: 'refused', message: 'removed here by whoever runs this host' }
     const names = this.store.names(sha256)
     if (!names.length) return { ok: false, error: 'unnamed', message: 'no current entry or item here names these bytes' }
     const sizes = names.filter((n) => n.type === type && (declared === undefined || n.size === declared)).map((n) => n.size)
@@ -246,11 +255,13 @@ export class Host {
         void this.sweep()
         throw err
       }
-      // Written; now, in one transaction, still named, then the hook, then kept: else deleted.
+      // Written; now, in one transaction, not removed while it was written, still named, then the
+      // hook, then kept: else deleted.
       const answer = this.store.tx((): Answer => {
         const names = this.store.names(sha256)
         let out: Answer
-        if (!names.length) out = { ok: false, error: 'unnamed', message: 'no current entry or item here names these bytes' }
+        if (this.store.isRemoved('file', sha256)) out = { ok: false, error: 'refused', message: 'removed here by whoever runs this host' }
+        else if (!names.length) out = { ok: false, error: 'unnamed', message: 'no current entry or item here names these bytes' }
         else if (!names.some((n) => n.type === type && n.size === size)) out = { ok: false, error: 'shape', message: 'no current entry or item here names these bytes with this type and size' }
         else {
           const take = this.hooks.file({ sha256, type, size, ...this.store.namedBy(sha256, type, size) }, payment)
@@ -332,6 +343,7 @@ export class Host {
     } catch (err) {
       return refusal(err)
     }
+    if (this.store.isRemoved('conversation', item.fields.address)) return { ok: false, error: 'refused', message: 'this conversation was deleted here by whoever runs this host' }
     const hash = sha256Hex(item.bytes)
     const number = this.store.itemNumber(hash)
     if (number !== undefined) return { number, ok: true, message: 'already here' }
