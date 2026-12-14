@@ -36,20 +36,21 @@ test('a folder with a proof under a listed key counts, and the index says so at 
     profileId: a.profileId,
     profile: { entry: profile.id, time: T, label: 'people', hosts: [host.url] },
     proofs: [{ key: face.key, entry: proof.id, time: T + 1, name: NAME, profileId: a.profileId, seen, why: null }],
+    indexProofs: [],
     ignored: [],
     // A listing in People does not fit, in the shapes' own words.
     listings: { listed: 0, notListed: [{ id: '1', entry: listing.id, why: 'fits', says: index.pinned.shapes.checkEntry('people', 'listing', listing.fields.body) }] },
     removed: [],
   })
-  assert.deepEqual((await get(url, `/v1/profiles/${a.profileId}`)).body, { profileId: a.profileId, counts: true, folders: [{ folder: a.folder, counts: true, why: null }] })
+  assert.deepEqual((await get(url, `/v1/profiles/${a.profileId}`)).body, { profileId: a.profileId, counts: true, confidence: 75, trust: null, voice: null, tag: null, rating: null, connections: null, reports: null, judgment: null, folders: [{ folder: a.folder, counts: true, why: null }] })
 
   const about = (await get(url, '/')).body
   assert.equal(about.url, 'https://index.test')
   assert.deepEqual(about.hosts, [{ host: host.url, cursor: 5, read: about.hosts[0].read, failed: null }])
   assert.equal(typeof about.hosts[0].read, 'number')
   assert.deepEqual(about.verifiers, LISTED)
-  assert.deepEqual(about.paths, ['profile', 'proof/verification/<verifier key>', 'listing/<id>', 'review/<id>', 'report/<id>', 'connection/<id>'])
-  assert.deepEqual(about.remembers, ['/v1/seen', '/v1/links'])
+  assert.deepEqual(about.paths, ['profile', 'proof/verification/<verifier key>', 'proof/reports/<index key>', 'proof/trust/<index key>', 'listing/<id>', 'review/<id>', 'report/<id>', 'connection/<id>'])
+  assert.deepEqual(about.remembers, ['/v1/seen', '/v1/links', '/v1/reports', '/v1/trust'])
   assert.deepEqual([about.folders, about.counted, about.profileIds, about.readSeconds, about.listings], [1, 1, 1, 30, 0])
   assert.match(about.shapes, /^[0-9a-f]{40}$/)
 
@@ -84,7 +85,7 @@ test('one profile id in two folders counts as one, with both folders', async (t)
   await index.pass()
 
   const both = [a.folder, again.folder].sort().map((folder) => ({ folder, counts: true, why: null }))
-  assert.deepEqual((await get(url, `/v1/profiles/${a.profileId}`)).body, { profileId: a.profileId, counts: true, folders: both })
+  assert.deepEqual((await get(url, `/v1/profiles/${a.profileId}`)).body, { profileId: a.profileId, counts: true, confidence: 75, trust: null, voice: null, tag: null, rating: null, connections: null, reports: null, judgment: null, folders: both })
   const about = (await get(url, '/')).body
   assert.deepEqual([about.folders, about.counted, about.profileIds], [2, 2, 1])
 })

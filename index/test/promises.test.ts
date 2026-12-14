@@ -48,7 +48,7 @@ test('no hidden input: the same hosts, lists and clock give the same answers, wh
     const { remembers } = (await get(url, '/')).body as { remembers: string[] }
     assert.ok(remembers.length)
     const routes = [...[a, b, c, d].map((p) => `/v1/folders/${p.folder}`), ...[a, b, c, d].map((p) => `/v1/profiles/${p.profileId}`), ...remembers]
-    const got = await Promise.all(routes.map(async (route) => [route, await get(url, route)] as const))
+    const got = await Promise.all(routes.map(async (route) => [route, route === '/v1/reports' || route === '/v1/trust' ? await fetch(url + route).then(async (r) => ({ status: r.status, bytes: await r.bytes() })) : await get(url, route)] as const))
     for (const route of remembers) assert.equal(got.find(([r]) => r === route)![1].status, 200, route)
     answers.push(got)
     await index.close()
@@ -118,7 +118,7 @@ test('every folder it holds can be read here: one read and not counted yet says 
   await index.read()
   assert.deepEqual(await get(url, `/v1/folders/${a.folder}`), {
     status: 200,
-    body: { folder: a.folder, counts: false, why: 'uncounted', profileId: null, profile: null, proofs: [], ignored: [], listings: { listed: 0, notListed: [] }, removed: [] },
+    body: { folder: a.folder, counts: false, why: 'uncounted', profileId: null, profile: null, proofs: [], indexProofs: [], ignored: [], listings: { listed: 0, notListed: [] }, removed: [] },
   })
   await index.count()
   assert.equal((await get(url, `/v1/folders/${a.folder}`)).body.why, 'unverified')

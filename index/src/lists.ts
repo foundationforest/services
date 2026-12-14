@@ -12,9 +12,7 @@
 
 import { readFileSync } from 'node:fs'
 import { idBytesOf, normalizeOrigin } from '@foundationforest/hosts'
-// The standard's own check of a verifier key, which its package does not export yet: reached in its
-// dist/, as the tests reach the circuit.
-import { pointOf } from '../node_modules/@foundationforest/verifiers/dist/key.js'
+import { pointOf } from '@foundationforest/verifiers'
 
 export type Verifier = { key: string; name: string; confidence: number; until?: number }
 /** A line of removed.json: the day and why, and what it names, if anything. */

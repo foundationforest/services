@@ -1,29 +1,34 @@
-// What the index answers: JSON, to GET and HEAD, to anyone (CORS `*`), with no sign-up and nothing
+// What the index answers: signed lists and JSON, to GET and HEAD, to anyone (CORS `*`), with no sign-up and nothing
 // logged of a request. The README's Its API gives each route's answer (test/readme.test.ts holds ROUTES to
 // it). An id goes in the path, so a link can name it; what is asked about is public anyway.
 //
 // Errors are `{ error }`: 400 `bad_request` (a search's adds `why`, the parameter and what it
-// takes), 404 `unknown` (a route or an id it does not hold), 405 `method`, and 500 `failed`, a
+// takes), 404 `unknown` (a route or an id it does not hold), 405 `method`, 503 `not_ready`, and 500 `failed`, a
 // failure of its own, logged with its route and never with the id or the search asked: an error
 // SQLite raises on a search is logged by its code alone, since its words can quote the search.
 //
-// Every list is a page: a folder's reviews, reports and connections by path, `feedbackPage` a page;
+// The two signed lists are served whole. The others are paged: a folder's reviews, reports and connections by path, `feedbackPage` a page;
 // what was said about a profile id, by one, or of a listing, newest first, the cursor
 // `<time>.<entry id>`; first seen, links and removed.json's lines in the order made, `seenPage` a
 // page. Each row shown costs
 // a few lookups by index, so no request holds the index.
 
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http'
+import { pipeline } from 'node:stream/promises'
+import { setImmediate as turn } from 'node:timers/promises'
 import { type Body, idBytesOf, readEntry } from '@foundationforest/hosts'
 import { profileIdNumber } from '@foundationforest/keys'
 import type { Index } from './index.ts'
 import { heldFields, listingAnswer, shapesOf } from './listings.ts'
 import { KEPT, LISTINGS, PROOFS, isListing } from './paths.ts'
+import { by } from './publication.ts'
 import { parseQuery, search } from './search.ts'
 import type { Row, Store } from './store.ts'
 
 export const ROUTES = [
   'GET /',
+  'GET /v1/reports',
+  'GET /v1/trust',
   'GET /v1/folders/<folder id>',
   'GET /v1/folders/<folder id>/feedback?after=<path>',
   'GET /v1/profiles/<profile id>',
@@ -42,19 +47,52 @@ export const ROUTES = [
  * Where it publishes, whole, what it remembers beyond what the hosts serve: the README's promise 2
  * points to this list, so a route that adds to what it remembers is added here.
  */
-export const REMEMBERS = ['/v1/seen', '/v1/links'] as const
+export const REMEMBERS = ['/v1/seen', '/v1/links', '/v1/reports', '/v1/trust'] as const
 
 /** What GET / says it is: true of any copy, whoever runs it. */
-const ABOUT = 'A Forest index: it reads the hosts it lists, checks every entry and verification proof itself, and says which folders count, by profile id, which listings are listed, with a search, and which reviews, reports and connections count, at /v1/. Its code: https://github.com/foundationforest/services/tree/main/index'
+const ABOUT = 'A Forest index: it reads the hosts it lists, checks every entry and verification proof itself, and says which folders count, by profile id, which listings are listed, with a search, which reviews, reports and connections count, and how much trust each profile has. It signs its reports and trust lists at /v1/. Its code: https://github.com/foundationforest/services/tree/main/index'
 
 const HEADERS = { 'access-control-allow-origin': '*', 'content-type': 'application/json; charset=utf-8' }
 
-type Answer = { status: number; body: unknown }
+type Answer = { status: number; body: unknown; arrays?: Record<string, AsyncGenerator<string>>; ignored?: string }
+
+/** The two unbounded JSON answers. Seek the next batch after yielding, never holding
+ * a statement or a transaction open for a slow reader. */
+async function* array(read: (after: string) => Row[], key: string, show: (row: Row) => unknown) {
+  let after = ''
+  for (;;) {
+    const rows = read(after)
+    if (!rows.length) return
+    yield (after ? ',' : '') + rows.map((r) => JSON.stringify(show(r))).join(',')
+    if (rows.length < 100) return
+    after = String(rows.at(-1)![key])
+    await turn()
+  }
+}
+
+async function* json(out: Answer) {
+  yield JSON.stringify(out.body).slice(0, -1)
+  if (out.ignored) {
+    yield ',"ignored":'
+    // Already JSON. The ids, paths and reasons here are ASCII.
+    for (let i = 0; i < out.ignored.length; i += 65536) {
+      yield out.ignored.slice(i, i + 65536)
+      if (i + 65536 < out.ignored.length) await turn()
+    }
+  }
+  for (const [name, items] of Object.entries(out.arrays!)) {
+    yield `,"${name}":[`
+    yield* items
+    yield ']'
+  }
+  yield '}'
+}
+
 const ok = (body: unknown): Answer => ({ status: 200, body })
 const fail = (status: number, error: string, why?: string): Answer => ({ status, body: why === undefined ? { error } : { error, why } })
 
 /** Each route by its first segment after /v1/, with how many segments follow it, and the last segment's words where a route ends in one. */
-const SEGMENTS: Record<string, number[]> = { folders: [1, 2], profiles: [1, 2], seen: [0], links: [0], removed: [0], markets: [0], listings: [0, 2, 3] }
+const SEGMENTS: Record<string, number[]> = { reports: [0], trust: [0], folders: [1, 2], profiles: [1, 2], seen: [0], links: [0], removed: [0], markets: [0], listings: [0, 2, 3] }
 const ENDS: Record<string, string[]> = { folders: ['feedback'], profiles: ['reviews', 'connections'], listings: ['reviews'] }
 
 export function serve(index: Index): Server {
@@ -79,7 +117,15 @@ function answer(index: Index, req: IncomingMessage, res: ServerResponse): void {
       if (!known) out = fail(404, 'unknown')
       else if (req.method !== 'GET' && req.method !== 'HEAD') out = fail(405, 'method')
       else if (route === '/') out = ok(about(index))
-      else if (kind === 'folders') out = end ? folderFeedback(index, ids[0]!, q) : folder(index, ids[0]!)
+      else if (kind === 'reports' || kind === 'trust') {
+        const bytes = index.publication.lists.get(kind)
+        if (bytes) {
+          res.writeHead(200, { ...HEADERS, 'content-type': 'application/octet-stream', 'content-length': bytes.byteLength })
+          res.end(req.method === 'HEAD' ? undefined : bytes)
+          return
+        }
+        out = fail(503, 'not_ready')
+      } else if (kind === 'folders') out = end ? folderFeedback(index, ids[0]!, q) : folder(index, ids[0]!)
       else if (kind === 'profiles') out = end === 'reviews' ? profileReviews(index, ids[0]!, q) : end ? profileConnections(index, ids[0]!, q) : profile(index, ids[0]!)
       else if (kind === 'seen') out = seen(index, q)
       else if (kind === 'links') out = links(index, q)
@@ -93,15 +139,31 @@ function answer(index: Index, req: IncomingMessage, res: ServerResponse): void {
     index.log(`500 ${req.method} ${route}: ${(err as Error).stack ?? String(err)}`)
     out = fail(500, 'failed')
   }
-  res.writeHead(out.status, out.status === 405 ? { ...HEADERS, allow: 'GET, HEAD' } : HEADERS).end(JSON.stringify(out.body))
+  res.writeHead(out.status, out.status === 405 ? { ...HEADERS, allow: 'GET, HEAD' } : HEADERS)
+  if (req.method === 'HEAD') res.end()
+  else if (out.arrays) {
+    void pipeline(json(out), res).catch((err) => {
+      if (err.code !== 'ERR_STREAM_PREMATURE_CLOSE' && err.code !== 'ECONNRESET') index.log(`500 GET ${route}: ${err.code ?? 'stream failed'}`)
+    })
+  } else res.end(JSON.stringify(out.body))
 }
 
 const count = (index: Index, sql: string) => Number(index.store.get(sql)!.n)
 
 function about(index: Index) {
+  const totals = index.store.get('SELECT * FROM totals')!
+  const state = index.store.get('SELECT time, settled, rounds FROM worked_out')!
+  const signings = index.store.all('SELECT kind, time, days, lines FROM signed_lists')
+  const signing = (kind: string) => {
+    const l = signings.find((r) => r.kind === kind)
+    return l ? { time: l.time, days: l.days, lines: l.lines } : null
+  }
   const hosts = index.store.all('SELECT host, cursor, read, failed FROM hosts ORDER BY host')
   return {
     about: ABOUT,
+    indexKey: index.publication.key,
+    numbers: state.time === null ? null : { time: state.time, settled: state.settled === 1, rounds: state.rounds },
+    signings: { reports: signing('reports'), trust: signing('trust') },
     url: index.url,
     hosts: index.lists.hosts.map((h) => {
       const r = hosts.find((row) => row.host === h)!
@@ -113,9 +175,9 @@ function about(index: Index) {
     remembers: REMEMBERS,
     readSeconds: index.readSeconds,
     removed: index.removals.length,
-    folders: count(index, 'SELECT count(*) AS n FROM folders'),
-    counted: count(index, 'SELECT count(*) AS n FROM folders WHERE counts = 1'),
-    profileIds: count(index, 'SELECT count(DISTINCT profile_id) AS n FROM folders WHERE counts = 1'),
+    folders: totals.folders,
+    counted: totals.counted,
+    profileIds: totals.ids,
     listings: count(index, 'SELECT coalesce(sum(listed), 0) AS n FROM tally'),
   }
 }
@@ -129,50 +191,54 @@ const removedLines = (index: Index, id: string) =>
 function folder(index: Index, id: string): Answer {
   if (!idBytesOf(id)) return fail(400, 'bad_request')
   const removed = removedLines(index, id)
-  const none = { profileId: null, profile: null, proofs: [], ignored: [], listings: { listed: 0, notListed: [] }, removed }
+  const none = { profileId: null, profile: null, proofs: [], indexProofs: [], ignored: [], listings: { listed: 0, notListed: [] }, removed }
   // Named alone in removed.json: it says so, though nothing of it is held.
   if (index.removed.folders.has(id)) return ok({ folder: id, counts: false, why: 'removed', ...none })
   const f = index.store.get('SELECT * FROM folders WHERE folder = ?', id)
   // Held but not counted yet: it says so, as every folder it holds can be read here.
   if (!f && index.store.get('SELECT 1 FROM entries WHERE folder = ? LIMIT 1', id)) return ok({ folder: id, counts: false, why: 'uncounted', ...none })
   if (!f) return fail(404, 'unknown')
-  const proofs = index.store.all('SELECT * FROM proofs WHERE folder = ? ORDER BY path', id)
-  return ok({
-    folder: id,
-    counts: f.counts === 1,
-    why: f.why ?? null,
-    profileId: f.profile_id ?? null,
-    profile: f.profile === null ? null : { entry: f.profile, time: num(f.time), label: f.label ?? null, hosts: JSON.parse(String(f.hosts)) as string[] },
-    proofs: proofs.map((p) => ({
-      key: String(p.path).slice(PROOFS.length),
-      entry: p.entry,
-      time: num(p.time),
-      name: p.name ?? null,
-      profileId: p.profile_id ?? null,
-      seen: num(p.seen),
-      why: p.why ?? null,
-    })),
-    ignored: JSON.parse(String(f.ignored)) as unknown[],
-    listings: {
-      listed: Number(index.store.get('SELECT count(*) AS n FROM listings WHERE folder = ? AND listed = 1', id)!.n),
-      notListed: index.store
-        .all('SELECT id, entry, why, says FROM listings WHERE folder = ? AND listed = 0 ORDER BY id LIMIT ?', id, index.choices.folderListings)
-        .map((l) => ({ id: l.id, entry: l.entry, why: l.why, says: l.says ?? null })),
-    },
-    removed,
+  const read = (table: 'proofs' | 'index_proofs') => (after: string) =>
+    index.store.all(`SELECT * FROM ${table} WHERE folder = ? AND path > ? ORDER BY path LIMIT 100`, id, after)
+  const proofs = array(read('proofs'), 'path', (p) => ({
+    key: String(p.path).slice(PROOFS.length), entry: p.entry, time: p.time, name: p.name,
+    profileId: p.profile_id, seen: p.seen, why: p.why,
+  }))
+  const now = index.now()
+  const chosen = index.store.get('SELECT chosen FROM numbers WHERE generation = ? AND profile_id = ?', index.store.generation(), f.profile_id)?.chosen
+  const indexProofs = array(read('index_proofs'), 'path', (p) => {
+    const [, kind, key] = String(p.path).split('/')
+    const answer = JSON.parse(String(p.answer))
+    const why = p.why ?? (now < Number(p.signing) ? 'future' : now > Number(p.expires) ? 'outdated' : null)
+    return {
+      kind, key, entry: p.entry, time: p.time, signingTime: p.signing, days: answer?.days ?? null,
+      total: answer?.total ?? null, labels: answer?.labels ?? null, from: answer?.from ?? null, numbers: answer?.numbers ?? null,
+      counts: why === null, used: why === null && chosen === p.entry, why,
+    }
   })
+  const body = {
+    folder: id, counts: f.counts === 1, why: f.why, profileId: f.profile_id, removed,
+    profile: f.profile === null ? null : { entry: f.profile, time: f.time, label: f.label, hosts: JSON.parse(String(f.hosts)) as string[] },
+    listings: {
+      listed: f.listed,
+      notListed: index.store.all('SELECT id, entry, why, says FROM listings WHERE folder = ? AND listed = 0 ORDER BY id LIMIT ?', id, index.choices.folderListings),
+    },
+  }
+  return { ...ok(body), arrays: { proofs, indexProofs }, ignored: String(f.ignored) }
 }
 
 function profile(index: Index, id: string): Answer {
   if (!profileIdOk(id)) return fail(400, 'bad_request')
-  const folders = index.store.all(
-    `SELECT folders.folder, folders.counts, folders.why FROM folders
-     WHERE folders.folder IN (SELECT folder FROM proofs WHERE profile_id = ? AND why IS NULL) ORDER BY folders.folder`,
-    id,
-  )
-  if (!folders.length) return fail(404, 'unknown')
-  const list = folders.map((f) => ({ folder: f.folder, counts: f.counts === 1, why: f.why ?? null }))
-  return ok({ profileId: id, counts: list.some((f) => f.counts), folders: list })
+  const s = index.store
+  if (!s.get('SELECT 1 FROM proofs WHERE profile_id = ? AND why IS NULL LIMIT 1', id)) return fail(404, 'unknown')
+  const counts = !!s.get('SELECT 1 FROM folders WHERE profile_id = ? LIMIT 1', id)
+  const folders = array((after) => s.all(
+    `SELECT DISTINCT folder FROM proofs WHERE profile_id = ? AND why IS NULL AND folder > ? ORDER BY folder LIMIT 100`, id, after,
+  ), 'folder', ({ folder }) => {
+    const f = s.get('SELECT counts, why FROM folders WHERE folder = ?', folder)!
+    return { folder, counts: f.counts === 1, why: f.why }
+  })
+  return { ...ok({ profileId: id, counts, ...by(s, counts ? id : null, true) }), arrays: { folders } }
 }
 
 /** A whole number of `after`, 0 when none, or null for one written any other way. */
@@ -343,8 +409,9 @@ function listing(index: Index, folder: string, id: string): Answer {
 function listings(index: Index, params: URLSearchParams): Answer {
   const q = parseQuery(index.pinned, index.choices, params)
   if ('why' in q) return fail(400, 'bad_request', q.why)
+  if (q.order === 'top' && !index.publication.lists.size) return fail(503, 'not_ready')
   try {
-    return ok({ order: 'newest', ...search(index.store, index.pinned, index.choices, q, index.now(), index.lists.hosts) })
+    return ok({ order: q.order, ...search(index.store, index.pinned, index.choices, q, index.now(), index.lists.hosts) })
   } catch (err) {
     const e = err as { code?: unknown; errcode?: unknown; errstr?: unknown }
     if (e?.code !== 'ERR_SQLITE_ERROR') throw err

@@ -82,6 +82,7 @@ import { checkVerificationProof } from '@foundationforest/verifiers'
 import { type FeedbackContext, type ToPut, type WriterState, carriesHandshake, dueLinks, handshakeSigned, linkFolder, putPaced, rejudgeFolder, writerOf } from './feedback.ts'
 import { type ListingContext, putListing, relistFolder } from './listings.ts'
 import type { Removed, Verifier } from './lists.ts'
+import { keepIndexProofs, updateTotals } from './index-proofs.ts'
 import { LISTINGS, PROOFS, isListing, kindOf } from './paths.ts'
 import type { Store } from './store.ts'
 
@@ -114,6 +115,7 @@ export type CountContext = {
   store: Store
   /** The hosts this index reads. */
   hosts: string[]
+  indexKey: string
   verifiers: Verifier[]
   /** What removed.json names: none when not given. */
   removed?: Removed
@@ -208,7 +210,9 @@ function forget(c: CountContext, folder: string): ToPut[] {
   linkFolder(fctx, folder, null, null, now)
   toCheck(store, folder, null)
   store.run('DELETE FROM proofs WHERE folder = ?', folder)
-  store.run('DELETE FROM folders WHERE folder = ?', folder)
+  store.run('DELETE FROM index_proofs WHERE folder = ?', folder)
+  const held = store.run('DELETE FROM folders WHERE folder = ?', folder)
+  updateTotals(store, held > 0, false, state.profileId, null)
   store.run('DELETE FROM touched WHERE folder = ?', folder)
   store.run('DELETE FROM touched_at WHERE folder = ? AND path NOT IN (SELECT path FROM feedback WHERE folder = ?)', folder, folder)
   store.run('INSERT OR IGNORE INTO touched_at (folder, path) SELECT folder, path FROM feedback WHERE folder = ?', folder)
@@ -298,11 +302,13 @@ async function countFolder(c: CountContext, folder: string, listed: Map<string, 
     ? store
         .all(
           `SELECT path FROM entries WHERE folder = ? AND path != ? UNION SELECT path FROM proofs WHERE folder = ?
-           UNION SELECT ? || id FROM listings WHERE folder = ? UNION SELECT path FROM feedback WHERE folder = ? ORDER BY path`,
+           UNION SELECT ? || id FROM listings WHERE folder = ? UNION SELECT path FROM feedback WHERE folder = ?
+           UNION SELECT path FROM index_proofs WHERE folder = ? ORDER BY path`,
           folder,
           PROFILE_PATH,
           folder,
           LISTINGS,
+          folder,
           folder,
           folder,
         )
@@ -429,8 +435,14 @@ async function countFolder(c: CountContext, folder: string, listed: Map<string, 
       ahead === null ? null : Number(ahead) - MAX_FUTURE_MS,
     )
 
+    // A whole rebuild can start with the listings still in place and the folder gone.
+    if (!row) store.run('UPDATE folders SET listed = (SELECT count(*) FROM listings WHERE folder = ? AND listed = 1) WHERE folder = ?', folder, folder)
+
     // Its links: the profile id it counts with now, and when each other stopped.
     const after = { counts: why === null, label, profileId: why === null ? [...ids][0]! : null }
+    updateTotals(store, row !== undefined, true, state.profileId, after.profileId)
+    if (whole || paths.some((p) => p.startsWith(PROOFS))) store.run('UPDATE worked_out SET dirty = 1 WHERE dirty = 0')
+    keepIndexProofs(store, c.indexKey, folder, paths, current, after, whole || state.profileId !== after.profileId)
     linkFolder(fctx, folder, after.profileId, label, now)
 
     // Its listings: those at the paths worked out from their current entry, and when the folder's

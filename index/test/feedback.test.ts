@@ -111,7 +111,7 @@ test('a review and a report count with the handshake their subject gave, and eve
   )
   assert.equal(links.cursor, 2)
   assert.deepEqual((await get(url, '/v1/links?after=2')).body, { links: [], cursor: 2 })
-  assert.deepEqual((await get(url, '/')).body.remembers, ['/v1/seen', '/v1/links'])
+  assert.deepEqual((await get(url, '/')).body.remembers, ['/v1/seen', '/v1/links', '/v1/reports', '/v1/trust'])
 
   // A second pass with nothing new changes nothing.
   const before = ['feedback', 'links', 'reported'].map((table) => rows(index, table))

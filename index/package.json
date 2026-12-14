@@ -17,6 +17,7 @@
   "dependencies": {
     "@foundationforest/conversations": "file:../standard/conversations",
     "@foundationforest/hosts": "file:../standard/hosts",
+    "@foundationforest/indexes": "file:../standard/indexes",
     "@foundationforest/keys": "file:../standard/keys",
     "@foundationforest/shapes": "file:../shapes/format",
     "@foundationforest/verifiers": "file:../standard/verifiers",

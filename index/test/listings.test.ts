@@ -74,6 +74,7 @@ test('a market folder\'s listings are listed, say why when not, and are found by
   assert.deepEqual(shown, {
     folder: a.folder,
     id: 'one',
+    by: { confidence: 75, trust: null, voice: null, tag: null, rating: null },
     entry: one.id,
     time: T + 1,
     label: OFFER.label,

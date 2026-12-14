@@ -3,7 +3,7 @@
 //
 // The numbers:
 //
-//   badge      b = 1 - prod((100 - c) / 100) over the verifier names a profile's counted keys are
+//   confidence b = 1 - prod((100 - c) / 100) over the verifier names a profile's counted keys are
 //              under, c the highest confidence among that name's keys, the product taken in name
 //              order: that is its definition, bit for bit. A verifier signs one check with several
 //              keys, so they are one check; each other verifier is one more chance to catch someone
@@ -22,7 +22,7 @@
 //   ratings    a rater's reviews of one profile are one score, their mean, weighed by the rater's
 //              voice; a rating is the weighted average of its scores, each from 1 to 10, and Top
 //              rated adds `marketWeight` of the market's average, as one more rater, for order only
-//   shown      trust, voice and Judgment from 0 to 100 to the nearest `roundTo`, the badge from 0 to
+//   shown      trust, voice and Judgment from 0 to 100 to the nearest `roundTo`, the confidence from 0 to
 //              100, and a rating to one decimal
 //
 // Settling: voices depend on each other through connections and Judgment, so `settle` works in
@@ -51,7 +51,7 @@ export const TRUST = {
   reportWeight: 3,
   /** A person is New while their connections add up to less than this. */
   newUntil: 5,
-  /** Trust, voice and Judgment are shown, and the trust list holds them, from 0 to 100 to the nearest this, halves up. */
+  /** Trust, voice and Judgment show in steps of this size, halves up. The trust list holds trust, voice and New. */
   roundTo: 5,
   /** The reports list holds what reports weigh in whole numbers of 1/reportUnit of a report. */
   reportUnit: 100,
@@ -92,11 +92,11 @@ function checkVoices(what: string, voices: ReadonlyMap<string, number>): void {
 export type CountedKey = { name: string; confidence: number }
 
 /**
- * The badge: the chance that at least one verifier's check holds, 0 with none. A verifier's keys are
+ * The confidence: the chance that at least one verifier's check holds, 0 with none. A verifier's keys are
  * one check, at the highest confidence among them; each other verifier name is one more.
  */
-export function badgeOf(keys: readonly CountedKey[]): number {
-  for (const k of keys) if (!Number.isInteger(k.confidence) || k.confidence < 0 || k.confidence > 100) throw new RangeError(`badgeOf: the confidence of a key of ${k.name} is ${k.confidence}, not a whole number from 0 to 100`)
+export function confidenceOf(keys: readonly CountedKey[]): number {
+  for (const k of keys) if (!Number.isInteger(k.confidence) || k.confidence < 0 || k.confidence > 100) throw new RangeError(`confidenceOf: the confidence of a key of ${k.name} is ${k.confidence}, not a whole number from 0 to 100`)
   const highest = new Map<string, number>()
   for (const k of keys) highest.set(k.name, Math.max(highest.get(k.name) ?? 0, k.confidence))
   const missed = [...highest.keys()].sort(byId).reduce((left, name) => left * ((100 - highest.get(name)!) / 100), 1)
@@ -115,7 +115,7 @@ export function judgmentOf(kept: readonly number[]): number {
   return good / (good + bad)
 }
 
-export const voiceOf = (badge: number, trust: number, judgment: number) => badge * trust * judgment
+export const voiceOf = (confidence: number, trust: number, judgment: number) => confidence * trust * judgment
 
 export const isNew = (connections: number) => connections < TRUST.newUntil
 
@@ -126,7 +126,7 @@ export type Report = { id: string; writer: string; subject: string }
  * What each counted report weighs: its writer's voice shared equally among the reports that writer
  * wrote about someone else, 0 from a writer with none, and 0 for a report about its own writer; and
  * what the reports on each profile weigh, added up in report id order, before `inUnits`. The voices
- * are the ones each writer's market profile last showed, to the nearest 5 over 100, never settled
+ * are the ones each writer's market profile shows in a fresh trust proof, to the nearest 5 over 100, never settled
  * ones.
  */
 export function sharesOf(reports: readonly Report[], voices: ReadonlyMap<string, number>): { shares: Map<string, number>; on: Map<string, number> } {
@@ -152,8 +152,8 @@ export function sharesOf(reports: readonly Report[], voices: ReadonlyMap<string,
 /** What reports weigh as the reports list holds it: whole numbers of 1/reportUnit, halves up, first rounded to eight decimals so a half lands on its half, as `shown` does. */
 export const inUnits = (reports: number) => Math.round(Math.round(reports * TRUST.reportUnit * 1e6) / 1e6)
 
-/** A person with numbers: their badge, from 0 to 1, and what their reports weigh, added up: their reports proof's total over `reportUnit`. */
-export type Person = { id: string; badge: number; reports: number }
+/** A person with numbers: their confidence, from 0 to 1, and what their reports weigh, added up: their reports proof's total over `reportUnit`. */
+export type Person = { id: string; confidence: number; reports: number }
 /** Two people who each hold a connection about the other, in either order. */
 export type Connection = readonly [string, string]
 /** A person's numbers, as the last round read and worked them out. */
@@ -179,7 +179,7 @@ export function settle(people: readonly Person[], connections: readonly Connecti
   if (!Number.isSafeInteger(maxRounds) || maxRounds < 1) throw new RangeError(`settle: maxRounds is ${maxRounds}, not a whole number of 1 or more`)
   const each = inIdOrder('settle: the person', people, (p) => p.id)
   for (const p of each) {
-    inRange(`settle: the badge of ${p.id}`, p.badge, 0, 1)
+    inRange(`settle: the confidence of ${p.id}`, p.confidence, 0, 1)
     notNegative(`settle: the reports of ${p.id}`, p.reports)
   }
   // Each person by their place in id order, 0 to n - 1, and the people they are connected to by
@@ -207,7 +207,7 @@ export function settle(people: readonly Person[], connections: readonly Connecti
   let settled = false
   for (;;) {
     rounds++
-    for (let i = 0; i < n; i++) voice[i] = voiceOf(each[i]!.badge, trust[i]!, judgment[i]!)
+    for (let i = 0; i < n; i++) voice[i] = voiceOf(each[i]!.confidence, trust[i]!, judgment[i]!)
     for (let i = 0; i < n; i++) {
       let sum = 0
       for (const k of near[i]!) sum += voice[k]!
@@ -237,11 +237,11 @@ export function settle(people: readonly Person[], connections: readonly Connecti
 // Each shown number is first rounded to six decimals, so a half lands on its half: 0.575 times 100
 // is 57.4999… in floating point, and would otherwise round down. Adding 0 turns -0 into 0.
 
-/** Trust, voice or Judgment as shown, and as the trust list holds it: 0 to 100, to the nearest `roundTo`, halves up. */
+/** Trust, voice or Judgment as shown: 0 to 100, to the nearest `roundTo`, halves up. */
 export const shown = (x: number) => Math.round(Math.round(x * 1e6) / 1e4 / TRUST.roundTo) * TRUST.roundTo + 0
 
-/** A badge as shown: a whole number from 0 to 100, halves up. */
-export const badgeShown = (badge: number) => Math.round(Math.round(badge * 1e6) / 1e4) + 0
+/** Confidence as shown: a whole number from 0 to 100, halves up. */
+export const confidenceShown = (confidence: number) => Math.round(Math.round(confidence * 1e6) / 1e4) + 0
 
 /** A rating as shown: to one decimal, halves up. */
 export const ratingShown = (rating: number) => Math.round(Math.round(rating * 1e6) / 1e5) / 10 + 0
@@ -257,9 +257,9 @@ export const searchOrder = (sum: number, weight: number, average: number | null)
 
 /**
  * One market's ratings, for each of `profiles`, its counted profiles, and each review's weight. A
- * rater's reviews of one profile, one per listing, are one score, their mean, added in review id
+ * rater's reviews of one profile, if given several, are one score, their mean, added in review id
  * order, weighed by the rater's voice, and each review's weight is that shared equally among them.
- * The voices are the ones each writer's market profile last showed, to the nearest 5 over 100, never
+ * The voices are the ones each writer's market profile shows in a fresh trust proof, to the nearest 5 over 100, never
  * settled ones. A rater whose voice is 0, a rating of oneself, and one by or of a profile not among
  * `profiles`, count for nothing: weight 0. A profile no one rated sorts at the market's average.
  */
