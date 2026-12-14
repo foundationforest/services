@@ -9,8 +9,8 @@ import { stripTypeScriptTypes } from 'node:module'
 import { test } from 'node:test'
 
 import {
-  badgeOf,
-  badgeShown,
+  confidenceOf,
+  confidenceShown,
   type Connection,
   inUnits,
   isNew,
@@ -42,19 +42,19 @@ const FACE = { name: NAME, confidence: 75 }
 const ID = { name: NAME, confidence: 95 }
 const STRONG = { name: NAME, confidence: 99 }
 
-test('the badge: one verifier\'s keys are one check, so a face check gives 75, an ID check 95 and a strong check 99; two verifiers join as 1 - (1 - c)(1 - c)', () => {
-  assert.equal(badgeOf([]), 0)
-  assert.equal(badgeOf([FACE]), 0.75)
-  assert.equal(badgeOf([FACE, ID]), 0.95)
-  assert.equal(badgeOf([FACE, ID, STRONG]), 0.99)
-  assert.equal(badgeOf([STRONG, ID, FACE]), 0.99, 'in any order')
-  assert.equal(badgeOf([FACE, FACE]), 0.75, 'a key given twice counts once')
-  assert.deepEqual([badgeOf([FACE]), badgeOf([FACE, ID]), badgeOf([FACE, ID, STRONG])].map(badgeShown), [75, 95, 99])
-  assert.ok(near(badgeOf([FACE, { name: 'another.example', confidence: 95 }]), 0.9875))
+test('confidence: one verifier\'s keys are one check, so a face check gives 75, an ID check 95 and a strong check 99; two verifiers join as 1 - (1 - c)(1 - c)', () => {
+  assert.equal(confidenceOf([]), 0)
+  assert.equal(confidenceOf([FACE]), 0.75)
+  assert.equal(confidenceOf([FACE, ID]), 0.95)
+  assert.equal(confidenceOf([FACE, ID, STRONG]), 0.99)
+  assert.equal(confidenceOf([STRONG, ID, FACE]), 0.99, 'in any order')
+  assert.equal(confidenceOf([FACE, FACE]), 0.75, 'a key given twice counts once')
+  assert.deepEqual([confidenceOf([FACE]), confidenceOf([FACE, ID]), confidenceOf([FACE, ID, STRONG])].map(confidenceShown), [75, 95, 99])
+  assert.ok(near(confidenceOf([FACE, { name: 'another.example', confidence: 95 }]), 0.9875))
 })
 
-test('the badge: names walked in id order, where the order shows in the bits', () => {
-  // 5, 25 and 60 give a different badge in some orders; 70, 80 and 90 differ only in the product,
+test('confidence: names walked in id order, where the order shows in the bits', () => {
+  // 5, 25 and 60 give a different confidence in some orders; 70, 80 and 90 differ only in the product,
   // and 1 - x rounds them back together.
   const three = [
     { name: 'a.example', confidence: 5 },
@@ -64,13 +64,13 @@ test('the badge: names walked in id order, where the order shows in the bits', (
   const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
   const byHand = (order: number[]) => 1 - order.reduce((left, i) => left * ((100 - three[i]!.confidence) / 100), 1)
   assert.ok(new Set(orders.map(byHand)).size > 1, 'the order shows')
-  for (const order of orders) assert.equal(badgeOf(order.map((i) => three[i]!)), byHand([0, 1, 2]))
+  for (const order of orders) assert.equal(confidenceOf(order.map((i) => three[i]!)), byHand([0, 1, 2]))
 })
 
-test('the badge: a confidence that is no whole number from 0 to 100 throws', () => {
-  for (const confidence of [NaN, Infinity, -1, 101, 75.5, 0.75]) assert.throws(() => badgeOf([{ name: NAME, confidence }]), RangeError, String(confidence))
-  assert.equal(badgeOf([{ name: NAME, confidence: 0 }]), 0)
-  assert.equal(badgeOf([{ name: NAME, confidence: 100 }]), 1)
+test('confidence: a confidence that is no whole number from 0 to 100 throws', () => {
+  for (const confidence of [NaN, Infinity, -1, 101, 75.5, 0.75]) assert.throws(() => confidenceOf([{ name: NAME, confidence }]), RangeError, String(confidence))
+  assert.equal(confidenceOf([{ name: NAME, confidence: 0 }]), 0)
+  assert.equal(confidenceOf([{ name: NAME, confidence: 100 }]), 1)
 })
 
 test('trust: 50 with no connection and no report; connections 0.5 give 60; connections 2.5 give 77.8, shown 80, still New', () => {
@@ -107,7 +107,7 @@ test('Judgment: 100 with no connection; for 4 never reported, 100; for 1 who kep
   assert.equal(judgmentOf([1, 1, 1, 1, 0]), 0.625)
 })
 
-test('voice: badge 0.99, trust 0.5, Judgment 1 give 0.495, shown 50', () => {
+test('voice: confidence 0.99, trust 0.5, Judgment 1 give 0.495, shown 50', () => {
   const v = voiceOf(0.99, 0.5, 1)
   assert.ok(near(v, 0.495))
   assert.equal(shown(v), 50)
@@ -128,12 +128,12 @@ test('shown: to the nearest 5, halves up, even where floating point lands a hair
   assert.equal(shown(0.375), 40)
   assert.equal(shown(0.0249), 0)
   assert.equal(shown(1), 100)
-  for (const x of [-0, -0.001]) assert.ok(Object.is(shown(x), 0) && Object.is(badgeShown(x), 0) && Object.is(ratingShown(x), 0), `${x} shows 0, never -0`)
+  for (const x of [-0, -0.001]) assert.ok(Object.is(shown(x), 0) && Object.is(confidenceShown(x), 0) && Object.is(ratingShown(x), 0), `${x} shows 0, never -0`)
 })
 
-test('a badge shown as a whole number and a rating to one decimal, past the same trap', () => {
+test('a confidence shown as a whole number and a rating to one decimal, past the same trap', () => {
   assert.equal(Math.round(0.575 * 100), 57, 'rounded without six decimals first')
-  assert.equal(badgeShown(0.575), 58)
+  assert.equal(confidenceShown(0.575), 58)
   const rating = (1.1 + 4.6) / 2
   assert.equal(rating, 2.8499999999999996)
   assert.equal(Math.round(rating * 10) / 10, 2.8, 'rounded without six decimals first')
@@ -211,7 +211,7 @@ const WORKED_OUT = [
 ]
 
 /** One person with a face check, with `reports` against them. */
-const one = (id: string, reports = 0): Person => ({ id, badge: badgeOf([FACE]), reports })
+const one = (id: string, reports = 0): Person => ({ id, confidence: confidenceOf([FACE]), reports })
 const toAll = (id: string, others: string[]): Connection[] => others.map((other) => [id, other])
 const allPairs = (ids: string[]): Connection[] => ids.flatMap((a, i) => ids.slice(i + 1).map((b): Connection => [a, b]))
 
@@ -384,9 +384,9 @@ test("Top rated: each profile's ratings with marketWeight of the market's averag
 })
 
 test('the same bits whatever order the people, the connections, the reports and the reviews come in', () => {
-  // A ring of twelve, some with a badge from two verifiers, some reported.
+  // A ring of twelve, some with a confidence from two verifiers, some reported.
   const ring = names(12, 'p')
-  const people = ring.map((id, i) => ({ id, badge: i % 3 ? badgeOf([FACE]) : badgeOf([FACE, { name: 'another.example', confidence: 95 }]), reports: i % 4 === 0 ? 0.35 : 0 }))
+  const people = ring.map((id, i) => ({ id, confidence: i % 3 ? confidenceOf([FACE]) : confidenceOf([FACE, { name: 'another.example', confidence: 95 }]), reports: i % 4 === 0 ? 0.35 : 0 }))
   const connections = allPairs(ring).filter(([a, b]) => (ring.indexOf(a) + ring.indexOf(b)) % 3 !== 0)
   const once = settle(people, connections)
   const again = settle([...people].reverse(), [...connections].reverse().map(([a, b]): Connection => [b, a]))
@@ -461,17 +461,17 @@ test('ratings: every sum in id order: a rater\'s scores, the raters of a profile
 })
 
 test('settle: the cases where the old halving froze, each settled from the top', () => {
-  // All connected to each other: 74 at badge 0.99 and reports 4, where the halving stopped at trust
-  // 50.8 after all 1,000 rounds and plain rounds settle at 10.6; 48 at reports 2.4; 101 at badge
+  // All connected to each other: 74 at confidence 0.99 and reports 4, where the halving stopped at trust
+  // 50.8 after all 1,000 rounds and plain rounds settle at 10.6; 48 at reports 2.4; 101 at confidence
   // 0.75 and reports 5; and 74 at reports 3.5, near a tipping point, the slowest.
-  for (const [n, badge, reports, trust, most] of [
+  for (const [n, confidence, reports, trust, most] of [
     [74, 0.99, 4, 10.6, 50],
     [48, 0.99, 2.4, 30.9, 500],
     [101, 0.75, 5, 7.5, 50],
     [74, 0.99, 3.5, 54.7, 6300],
   ] as const) {
     const ids = names(n, 'c')
-    const people = ids.map((id) => ({ id, badge, reports }))
+    const people = ids.map((id) => ({ id, confidence, reports }))
     const { numbers, settled, rounds } = settle(people, allPairs(ids))
     assert.ok(settled && rounds <= most, `${n} at reports ${reports}: ${rounds} rounds`)
     for (const id of ids) assert.equal(tenthOf(numbers.get(id)!.trust), trust)
@@ -484,17 +484,17 @@ test('settle: the cases where the old halving froze, each settled from the top',
 })
 
 test('settle: from the top, every round only lowers each value, bit for bit, so the rounds never swing', () => {
-  // Three each connected to the same 80, badge 0.75, reports 3 on the three: from trust 0.5 and
+  // Three each connected to the same 80, confidence 0.75, reports 3 on the three: from trust 0.5 and
   // Judgment 1, the first one's trust went up, down, up, down and up before it settled.
   const three = names(3, 'h')
   const eighty = names(80, 'k')
-  const clique = (n: number, badge: number, reports: number) => {
+  const clique = (n: number, confidence: number, reports: number) => {
     const ids = names(n, 'c')
-    return { people: ids.map((id) => ({ id, badge, reports })), connections: allPairs(ids) }
+    return { people: ids.map((id) => ({ id, confidence, reports })), connections: allPairs(ids) }
   }
   const upTo = (k: number) => Array.from({ length: k }, (_, i) => i + 1)
   const cases = [
-    { people: [...three.map((id) => ({ id, badge: 0.75, reports: 3 })), ...eighty.map((id) => ({ id, badge: 0.75, reports: 0 }))], connections: three.flatMap((h) => toAll(h, eighty)), rounds: upTo(30) },
+    { people: [...three.map((id) => ({ id, confidence: 0.75, reports: 3 })), ...eighty.map((id) => ({ id, confidence: 0.75, reports: 0 }))], connections: three.flatMap((h) => toAll(h, eighty)), rounds: upTo(30) },
     { ...clique(74, 0.99, 4), rounds: upTo(50) },
     { ...clique(64, 0.75, 2.4), rounds: [...upTo(12), 100, 300, 600, 698] },
   ]
@@ -508,11 +508,11 @@ test('settle: from the top, every round only lowers each value, bit for bit, so 
 })
 
 test('settle: where two sets of numbers both hold, it settles on the higher', () => {
-  // 64 all connected to each other, badge 0.75, reports 2.4. Worked out by hand, where everyone's
+  // 64 all connected to each other, confidence 0.75, reports 2.4. Worked out by hand, where everyone's
   // numbers are the same: rounds from trust 0 and Judgment 0 settle at trust 33.6, and from the
   // top at 49.4. Both hold.
   const ids = names(64, 'c')
-  const { numbers, settled } = settle(ids.map((id) => ({ id, badge: 0.75, reports: 2.4 })), allPairs(ids))
+  const { numbers, settled } = settle(ids.map((id) => ({ id, confidence: 0.75, reports: 2.4 })), allPairs(ids))
   const round = ([t, j]: [number, number]): [number, number] => {
     const c = 63 * voiceOf(0.75, t, j)
     return [trustOf(c, 2.4), judgmentOf(Array<number>(63).fill(keptOf(c, 2.4)))]
@@ -529,7 +529,7 @@ test('settle: where two sets of numbers both hold, it settles on the higher', ()
 })
 
 test("a number out of its range, or an id given twice, is the caller's mistake, and throws naming it", () => {
-  for (const [badge, reports] of [
+  for (const [confidence, reports] of [
     [NaN, 0],
     [1.5, 0],
     [-0.1, 0],
@@ -538,9 +538,9 @@ test("a number out of its range, or an id given twice, is the caller's mistake, 
     [0.75, -1],
     [0.75, Infinity],
   ]) {
-    assert.throws(() => settle([{ id: 'p1', badge: badge!, reports: reports! }], []), /of p1 is/, `badge ${badge}, reports ${reports}`)
+    assert.throws(() => settle([{ id: 'p1', confidence: confidence!, reports: reports! }], []), /of p1 is/, `confidence ${confidence}, reports ${reports}`)
   }
-  assert.throws(() => settle([one('p1'), { id: 'p1', badge: 0.95, reports: 0 }], []), /person p1 is given twice/)
+  assert.throws(() => settle([one('p1'), { id: 'p1', confidence: 0.95, reports: 0 }], []), /person p1 is given twice/)
 
   const report = { id: 'r1', writer: 'w', subject: 's' }
   assert.throws(() => sharesOf([report, report], new Map()), /report r1 is given twice/)

@@ -1,7 +1,7 @@
 # host
 
 A host: it keeps people's folders, the files their entries name, and the conversations and knocks
-left at it, and serves them to anyone who asks. The Forest Foundation runs this one
+left at it, and serves them to anyone who asks. The Open Forest Foundation runs this one
 ([How we run it](#how-we-run-it)). Anyone can run a host; the main way is this code, or their
 own that passes the standard's
 [host check](https://github.com/foundationforest/standards/blob/main/conversations/README.md#the-host-check),
@@ -52,7 +52,36 @@ after. What stays:
   the ids it never held the latest [Its choices](#its-choices) keeps;
 - its balance and its mark ([Money](#money));
 - the conversations kept here, with their files: they are no folder's, and nothing in the API
-  deletes one.
+  deletes one ([Removals](#removals)).
+
+### Removals
+
+Whoever runs the host can remove what it holds, by hand, with a command run on the server beside
+the running host: no route asks for it and nothing new listens, so no one reaches it over the
+network. The standard blocks nothing; this is this host's own choice, for content the law asks it to
+take down once it knows of it, and for a person who asks for a conversation they are in to be
+erased. Each runs in one transaction on `DATA_DIR/host.sqlite`, and the running host serves the
+result from its next request on:
+
+```
+npm run remove -- entry <id>               # an entry, by its id; a profile entry takes its folder, as a delete at profile does
+npm run remove -- file <sha256>            # a file's bytes, by their hash: no longer served, deleted at the next sweep
+npm run remove -- conversation <address>   # a conversation's items, and what only they named
+npm run remove -- stop <folder id>         # stop a folder writing here
+npm run remove -- unstop <folder id>       # let it write again
+```
+
+- **Nothing removed comes back:** the same entry is refused, `refused`; the same bytes, `refused`,
+  whatever names them; an item at a deleted conversation's address, `refused`. Each is kept for good
+  in `removed`, by its id, hash or address alone.
+- **A stopped folder** gets `stopped` for every entry it writes, so its owner sees why, but leaving
+  stays free and is never refused: a delete at `profile`, or a profile entry that no longer names
+  this host, no larger than the one held and `leavingRoom` ([Its choices](#its-choices)). A delete
+  over a live entry is taken too, and so is an update of its profile entry no larger than the one
+  held, which the standard's MUST NOT keeps from any refusal. Items and knocks name no writer's
+  folder outside, so stopping a folder stops neither.
+- **What stays:** a deleted conversation's balance, as no balance is refunded; a folder's balance
+  and mark when its profile entry is removed.
 
 For a folder it does not hold, it takes only the profile entries [Its choices](#its-choices) allows,
 and answers any other entry, knock, list or remove `elsewhere`.
@@ -72,6 +101,7 @@ One SQLite file, `DATA_DIR/host.sqlite`:
 | `spent`, `buys`, `used` | Each piece spent, by its nonce; each buy, gift and payment used, by its reference or id. Keyed by these alone, with no sequence and no time, so none shows when or in what order anything came |
 | `bill` | How many credits each sponsor's tickets gave |
 | `pushes` | For an app that asks to be woken ([Pushes](#pushes)), each subscription's folder, access key id and endpoint, with no time |
+| `removed`, `stopped` | What whoever runs it removed by hand ([Removals](#removals)): each entry by its id, file by its hash and conversation by its address, and each folder stopped writing here. Made at any open that lacks them, so a file of layout 5 opens as it is |
 
 - It keeps the order things came in, numbering each kind in one count across every folder and
   conversation: entries and items as they are taken; a knock too, and again at each flag, keeping
@@ -123,7 +153,10 @@ pay a knock with one. [Its choices](#its-choices) caps a buy, a spend and a requ
 
 **What each write costs** is its size at its rate ([Its choices](#its-choices)), rounded up to a
 millionth, with no minimum: a balance takes a write's exact price, often under a thousandth of a
-cent, which no piece could.
+cent, which no piece could. A write refused because no balance it can be paid from holds its price
+says so in words, and gives the price beside them in the refusal's `payment` field, which the
+standard leaves to each host: credits as decimal text, as the directory gives them (`"0.0036"`),
+never the balance.
 
 | Write | Paid |
 |---|---|
@@ -176,7 +209,7 @@ codes are the standard's; the money's and the pushes' are this host's own (`MONE
 | Request | Answer | Codes |
 |---|---|---|
 | `GET /` | One line: what this is, and where its code is | |
-| `POST /v1/entries` | NDJSON, one `{i, id?, ok, error?, message?}` an entry | `batch`, `size`, `canonical`, `shape`, `version`, `path`, `time`, `key`, `body`, `profile`, `files`, `unlisted`, `future`, `signature`, `older`, `backward`, `elsewhere`, `refused` |
+| `POST /v1/entries` | NDJSON, one `{i, id?, ok, error?, message?}` an entry | `batch`, `size`, `canonical`, `shape`, `version`, `path`, `time`, `key`, `body`, `profile`, `files`, `unlisted`, `future`, `signature`, `older`, `backward`, `elsewhere`, `refused`, `stopped` |
 | `POST /v1/folder` | A folder's entries after the cursor, only the paths asked and every path under them | |
 | `GET /v1/entries?after=` | Every entry held after the cursor | |
 | `PUT /v1/files/<sha256>` | `{ok, error?, message?}`; 413, unread, for a size declared larger than it takes | `shape`, `unnamed`, `hash`, `refused` |
@@ -242,7 +275,7 @@ All in `src/choices.ts`.
 | Pieces a buy | `maxBuy` | 100, 5 credits |
 | Pieces a spend | `maxSpend` | 100 |
 | Knocks a request, each with its piece | `maxPaidKnocks` | 8, so the header stays under 4 KB; more are `batch` |
-| Bytes a profile entry that leaves may add, free, above its folder's mark | `leavingRoom` | 2,160: a full list of hosts, the standard's eight, each at most 270 bytes in the entry's text (`https://`, a 253-character name, `:65535`, its quotes and a comma) |
+| Bytes a profile entry that leaves may add, free, above its folder's mark | `leavingRoom` | 2,160: a full list of hosts, the standard's eight, each at most 270 bytes in the entry's text (`https://`, a 253-character name, `:65535`, its quotes and a comma). Up to the one held and these, leaving is never refused, even past `maxEntry`, and never charged |
 | Closed ids of knocks it never held, kept a folder | `maxClosed` | 1,000, the latest: a knock under an older one is taken again. Every id of a knock it held stays closed |
 | Push subscriptions a folder | `maxPushes` | 5, one a key |
 | Between two pings of one folder, at least | `pushSeconds` | 10 seconds |
@@ -297,10 +330,10 @@ that and the room a full list of hosts takes (`leavingRoom`). A delete over a li
 - **Gifts** come from the verifier at `https://verifier.forest.foundation`: 10 credits with the first
   face signature, 100 with each new ID or strong one ([its gifts](../verifier/README.md#the-gifts)).
   `SPONSORS` lists its sponsor key, `HZkohgiHhxsZ4r1AxZMha5H2qctstya7vFjRjApeEPCV`.
-- **Packs:** two, in Stripe's test mode since Dec 12, so no real money moves yet: 500 credits for
-  $5 and 2,500 for $20. `STRIPE_PACKS` lists them ([Settings](#settings)), and `STRIPE_SECRET_KEY` is
-  read from the verifier's own setting, so both sell through one Stripe account. The directory shows
-  each one's price as Stripe gives it, asked at the start and each minute until it answers.
+- **Packs:** two: 500 credits for $5 and 2,500 for $20. `STRIPE_PACKS` lists them
+  ([Settings](#settings)), and `STRIPE_SECRET_KEY` is read from the verifier's own setting, so both
+  sell through one Stripe account. The directory shows each one's price as Stripe gives it, asked at
+  the start and each minute until it answers.
 - **A chargeback** takes the payment back from us; the credits it added stay where they went, and we
   chase nothing.
 
@@ -385,6 +418,11 @@ beside the standard's test host, and this README's tables against the code.
 
 ## Limits
 
+- **A removal reaches only this host:** a reader or an index that copied an entry or a file keeps
+  its copy, and a folder whose profile entry names other hosts keeps what it wrote there.
+- **A removed profile entry keeps only its own id from coming back:** it takes the folder's other
+  entries, knocks and push subscriptions too, but if the folder joins again, those entries can come
+  back.
 - **Nothing limits how often anyone may call it:** a flood can make it busy for everyone, as its caps
   answer 503 past them, and make Stripe answer for nothing (`POST /credits/payment`, and
   `POST /credits/redeem` with a payment). A shield for that sits in front of the service, not in it.

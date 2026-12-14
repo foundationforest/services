@@ -1,6 +1,7 @@
 // The index as a service: its settings from the environment, its lists from lists/, then it reads
-// and answers until stopped. It has no secret.
+// and answers until stopped. Its secret comes only from the environment.
 //
+//   INDEX_SECRET 32 random bytes in lowercase hex, required
 //   DATA_DIR      where its file goes, in index/ inside it (./data)
 //   PORT          where it listens, a port from 1 to 65535 (8080)
 //   PUBLIC_URL    where it is reached, an https origin, shown at GET / (required)
@@ -28,7 +29,9 @@ const port = Number(portText)
 if (!/^[0-9]{1,5}$/.test(portText) || port < 1 || port > 65_535) throw new Error('PORT is a port, a whole number from 1 to 65535')
 
 const places = fileURLToPath(new URL(`../${FILE}`, import.meta.url))
-const index = new Index({ dataDir: resolve(env.DATA_DIR ?? './data'), lists: readLists(), url, readSeconds, places })
+const secret = env.INDEX_SECRET
+if (!secret || !/^[0-9a-f]{64}$/.test(secret)) throw new Error('INDEX_SECRET must be 32 bytes in lowercase hex')
+const index = new Index({ secret: Uint8Array.from(Buffer.from(secret, 'hex')), dataDir: resolve(env.DATA_DIR ?? './data'), lists: readLists(), url, readSeconds, places })
 await index.listen(port, true)
 console.log(`index at ${url}, listening on port ${port}, reading ${index.lists.hosts.join(' ')} every ${readSeconds} s, counting ${index.lists.verifiers.length} verifier keys`)
 index.run()

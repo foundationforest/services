@@ -25,7 +25,8 @@ Plain words, no em-dashes.
   People; a review only from a market profile; a report from either.
 - Four numbers about a person: badge (the value of a profile's badges; the icons stay badges),
   trust, Judgment (always so written) and voice. A person is New while their vouches are few, and a
-  profile is Outdated with no proof the index counts. Never uniqueness, pickiness or reputation.
+  profile is Outdated only while it holds a proof that passed its check and ran past its last
+  day, with no fresh proof that counts. Never uniqueness, pickiness or reputation.
 - An index publishes two lists, the reports list and the trust list; a signing is one root it signed
   with a time. A person's device proves its reports proof and its trust proof from them. Never the
   tree, a leaf's score, or a reputation proof.

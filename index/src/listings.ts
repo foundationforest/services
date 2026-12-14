@@ -29,6 +29,7 @@ import { type Asked, type Named, type Shapes, loadShapes } from '@foundationfore
 import { endMove } from './feedback.ts'
 import { LISTINGS } from './paths.ts'
 import type { Places } from './places.ts'
+import { by } from './publication.ts'
 import type { Row, Store } from './store.ts'
 
 export const SIDES = ['offers', 'requests'] as const
@@ -278,6 +279,8 @@ function placeFor(store: Store, time: number): number | null {
 /** A listed listing's words, filter values and count go; its row stays for the caller. */
 function unindex(store: Store, row: Row): void {
   if (row.listed !== 1) return
+  store.run('UPDATE folders SET listed = listed - 1 WHERE folder = ?', row.folder)
+  store.run('DELETE FROM top WHERE generation = (SELECT generation FROM worked_out) AND n = ?', row.n)
   store.run('DELETE FROM filters WHERE n = ?', row.n)
   store.run('DELETE FROM words WHERE rowid = ?', row.n)
   store.run('UPDATE tally SET listed = listed - 1 WHERE market = ? AND side = ?', row.market, row.side)
@@ -322,6 +325,10 @@ export function putListing(c: ListingContext, folder: string, id: string, curren
     d.says,
   )
   if (d.why !== null) return
+  // A listing alone changes neither its writer's rating nor the market's average.
+  store.run('UPDATE folders SET listed = listed + 1 WHERE folder = ?', folder)
+  store.run(`INSERT INTO top SELECT w.generation, ?, coalesce(r.score, 0), ? FROM worked_out w
+    JOIN folders f ON f.folder = ? LEFT JOIN ratings r ON r.generation = w.generation AND r.profile_id = f.profile_id`, d.role!.market, n, folder)
   for (const f of d.filters!) store.run('INSERT INTO filters (filter, n) VALUES (?, ?)', f, n)
   store.run('INSERT INTO words (rowid, text) VALUES (?, ?)', n, d.words!)
   store.run('INSERT INTO tally (market, side, listed) VALUES (?, ?, 1) ON CONFLICT (market, side) DO UPDATE SET listed = listed + 1', d.role!.market, d.role!.side)
@@ -442,6 +449,7 @@ export function listingAnswer(store: Store, row: Row, fields: Fields | null, rea
     role: row.role ?? null,
     side: row.side ?? null,
     profileId: f?.counts === 1 ? f.profile_id : null,
+    by: by(store, f?.counts === 1 ? String(f.profile_id) : null),
     listed: row.listed === 1,
     why: row.why ?? null,
     says: row.says ?? null,

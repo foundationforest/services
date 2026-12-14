@@ -1,6 +1,7 @@
 // Search: listed listings, newest first, that answer every filter asked, a page at a time.
 //
-// One way for every search:
+// Top rated walks the stored order of one market, ties newest first, and checks every
+// filter from step 3. Newest first, the default, picks its walk in steps 1 and 2:
 //
 //   1. The driver: of the filters asked that have an index, the one with the fewest listings, each
 //      counted up to DRIVER_COUNT; with none, every listed listing (both sides' lists).
@@ -35,8 +36,8 @@ import { LONG, type Namer, type Pinned, SIDES, type Side, WIDE, dateFilters, fil
 import { MAX_LENGTH, MIN_LETTERS, type Places } from './places.ts'
 import type { Row, Store } from './store.ts'
 
-/** The orders a search takes; a later step adds one, with a cursor of its own, and renames nothing. */
-export const ORDERS = ['newest'] as const
+/** Top has its own cursor and needs one market. */
+export const ORDERS = ['newest', 'top'] as const
 /** Words a search takes at most, and characters a word. */
 const WORDS = 10
 const WORD_LENGTH = 32
@@ -53,6 +54,8 @@ const READ_NOT_MATCHED = new Set(['text', 'photo', 'link'])
 type FieldFilter = { field: Asked; values: unknown[]; group: string[] | null }
 
 export type Query = {
+  order: 'newest' | 'top'
+  below?: number
   market: string | undefined
   side: Side | undefined
   /** Words of three characters or more, for the words index; the shorter ones, folded. */
@@ -102,7 +105,15 @@ export function parseQuery(pinned: Pinned, choices: Choices, params: URLSearchPa
   if (side !== undefined && !SIDES.includes(side)) return { why: 'side: offers or requests' }
   const order = params.get('order') ?? 'newest'
   if (!(ORDERS as readonly string[]).includes(order)) return { why: `order: ${ORDERS.join(' or ')}` }
-  const afterText = params.get('after')
+  if (order === 'top' && market === undefined) return { why: 'order: top needs a market' }
+  let afterText = params.get('after')
+  let below: number | undefined
+  if (order === 'top' && afterText !== null) {
+    const parts = /^top:([0-9]+(?:\.[0-9]+)?):([0-9]+)$/.exec(afterText)
+    if (!parts || Number(parts[1]) > 11) return { why: 'after: the cursor a Top rated page gave' }
+    below = Number(parts[1])
+    afterText = parts[2]!
+  }
   if (afterText !== null && (!/^[0-9]{1,20}$/.test(afterText) || !Number.isSafeInteger(Number(afterText)))) return { why: 'after: the cursor a page gave' }
   const folder = params.get('folder') ?? undefined
   if (folder !== undefined && !idBytesOf(folder)) return { why: 'folder: a folder id' }
@@ -181,7 +192,7 @@ export function parseQuery(pinned: Pinned, choices: Choices, params: URLSearchPa
     const group = field.type === 'choice' ? list.map((x) => filter.choice(market, name, x as string)) : null
     fields.push({ field, values: list, group })
   }
-  return { market, side, words, short, where: where as Query['where'], when: when as Typed | undefined, fields, folder, after: afterText === null ? undefined : Number(afterText) }
+  return { order: order === 'top' ? order : 'newest', below, market, side, words, short, where: where as Query['where'], when: when as Typed | undefined, fields, folder, after: afterText === null ? undefined : Number(afterText) }
 }
 
 /** The listings' `n`, newest first, below a cursor: one list, or several merged. */
@@ -223,6 +234,36 @@ class Walk {
   }
 }
 
+// One indexed walk in score and newest-first order. A score of zero is a market
+// with no ratings. A cursor carries the unrounded double as its round-trip text.
+function topWalk(store: Store, q: Query, late: () => boolean) {
+  const generation = store.generation()
+  let score = q.below ?? 11, n = q.after ?? Number.MAX_SAFE_INTEGER
+  let batch: Row[] = []
+  let done = false
+  function peek() {
+    if (!batch.length && !done) {
+      if (late()) return null
+      batch = store.all(`SELECT score, n FROM top WHERE generation = ? AND market = ? AND (score, n) < (?, ?)
+        ORDER BY score DESC, n DESC LIMIT ?`, generation, q.market!, score, n, BATCH)
+      done = batch.length < BATCH
+    }
+    return batch.length ? Number(batch[0]!.n) : undefined
+  }
+  return {
+    peek,
+    take() {
+      const next = peek()
+      if (typeof next === 'number') {
+        score = Number(batch.shift()!.score)
+        n = next
+      }
+      return next
+    },
+    cursor: () => `top:${score}:${n}`,
+  }
+}
+
 /** The words index's query for words: each a phrase, all of them. */
 const ftsOf = (words: string[]) => words.map((w) => `"${w.replaceAll('"', '""')}"`).join(' ')
 
@@ -256,20 +297,20 @@ export function search(store: Store, pinned: Pinned, choices: Choices, q: Query,
     }
     return n
   }
-  let driver: string[] | 'words' = base
+  let driver: string[] | 'words' | 'top' = q.order === 'top' ? 'top' : base
   let smallest = Infinity
-  for (const group of groups) {
+  for (const group of q.order === 'top' ? [] : groups) {
     const n = sizeOf(group)
     if (n === null) break
     if (n < smallest) [driver, smallest] = [group, n]
   }
-  if (fts !== null && !late() && Number(store.get('SELECT count(*) AS n FROM (SELECT 1 FROM words WHERE words MATCH ? LIMIT ?)', fts, DRIVER_COUNT)!.n) < smallest) driver = 'words'
+  if (q.order !== 'top' && fts !== null && !late() && Number(store.get('SELECT count(*) AS n FROM (SELECT 1 FROM words WHERE words MATCH ? LIMIT ?)', fts, DRIVER_COUNT)!.n) < smallest) driver = 'words'
 
   // 2. Walk it, newest first, from the cursor.
   const start = q.after ?? Number.MAX_SAFE_INTEGER
-  const walk = new Walk(
+  const walk = driver === 'top' ? topWalk(store, q, lateAfterOne) : new Walk(
     driver === 'words'
-      ? [(below) => store.all('SELECT rowid AS n FROM words WHERE words MATCH ? AND rowid < cast(? as integer) ORDER BY rowid DESC LIMIT ?', fts!, below, BATCH).map((r) => Number(r.n))]
+      ? [(below) => store.all('SELECT rowid AS n FROM words WHERE words MATCH ? AND rowid < ? ORDER BY rowid DESC LIMIT ?', fts!, BigInt(below), BATCH).map((r) => Number(r.n))]
       : driver.map((value) => (below: number) => store.all('SELECT n FROM filters WHERE filter = ? AND n < ? ORDER BY n DESC LIMIT ?', value, below, BATCH).map((r) => Number(r.n))),
     start,
     lateAfterOne,
@@ -286,7 +327,7 @@ export function search(store: Store, pinned: Pinned, choices: Choices, q: Query,
     if (lateAfterOne()) return 'late'
     // A number is bound as a real, and FTS5 reads its rowid by an integer only: `rowid = ?` would be
     // left out, and every listing would pass when any has the words; `rowid < ?` would not seek.
-    if (fts !== null && driver !== 'words' && !store.get('SELECT 1 FROM words WHERE words MATCH ? AND rowid = cast(? as integer)', fts, n)) return null
+    if (fts !== null && driver !== 'words' && !store.get('SELECT 1 FROM words WHERE words MATCH ? AND rowid = ?', fts, BigInt(n))) return null
     const row = store.get('SELECT * FROM listings WHERE n = ? AND listed = 1', n)
     if (!row) return null
     const fields = heldFields(store, String(row.folder), String(row.id), String(row.entry))
@@ -321,7 +362,7 @@ export function search(store: Store, pinned: Pinned, choices: Choices, q: Query,
   // 4 and 5: a profile id once a page; stop at a page, the scan or the time.
   const found: Found['listings'] = []
   const shown = new Set<string>()
-  let last: number | undefined
+  let last: string | undefined
   let end = false
   for (;;) {
     if (found.length === choices.searchPage || visited === choices.searchScan || lateAfterOne()) break
@@ -334,7 +375,7 @@ export function search(store: Store, pinned: Pinned, choices: Choices, q: Query,
     const hit = answers(n)
     if (hit === 'late') break
     visited++
-    last = n
+    last = 'cursor' in walk ? walk.cursor() : String(n)
     if (hit && q.folder !== undefined) found.push(listingAnswer(store, hit.row, hit.fields, read, namer))
     else if (hit) {
       const id = String(store.get('SELECT profile_id FROM folders WHERE folder = ?', hit.row.folder)?.profile_id)
@@ -345,6 +386,6 @@ export function search(store: Store, pinned: Pinned, choices: Choices, q: Query,
     }
   }
   // A listing the time cut short is the next page's first: the cursor stays before it.
-  const cursor = end || last === undefined || walk.peek() === undefined ? null : String(last)
+  const cursor = end || last === undefined || walk.peek() === undefined ? null : last
   return { listings: found, cursor }
 }

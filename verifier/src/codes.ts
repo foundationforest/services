@@ -37,6 +37,9 @@ export const CODES = [
   'wrong_workflow',
   'expired',
   'not_approved',
+  // 403, the verifier's own age floors: an ID's birth date under 18, a face Didit estimates under FACE_AGE
+  'under_18',
+  'face_young',
   // 409
   'session_used',
   'payment_used',

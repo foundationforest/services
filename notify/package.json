@@ -1,0 +1,20 @@
+{
+  "name": "@forest/notify",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The Open Forest Foundation's notifications service: a push service a host pings, which emails a person who asked for it at most once a morning that there is news in Forest, and says nothing more. One process over one SQLite file.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/main.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=tap test/*.test.ts",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "5.9.3"
+  }
+}

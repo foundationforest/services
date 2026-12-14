@@ -27,8 +27,14 @@ import { PROOFS, isKept } from './paths.ts'
 import { openPlaces, type Places } from './places.ts'
 import { KEPT_TEXT, type ReadContext, readHost } from './read.ts'
 import { Store } from './store.ts'
+import { checkPending } from './index-proofs.ts'
+import { Publication } from './publication.ts'
+import { TRUST } from './trust.ts'
 
 export type IndexOptions = {
+  secret: Uint8Array
+  /** Tests can put a case up against the round limit. */
+  maxRounds?: number
   /** Its file goes in `index/` inside this directory. */
   dataDir: string
   lists: Lists
@@ -48,11 +54,15 @@ export type IndexOptions = {
   choices?: Partial<Choices>
   /** Its place file, places.sqlite, as `npm run places` builds it (places.ts). */
   places: string
+  /** How long one transaction of judging runs, TURN_MS (feedback.ts) unless a test gives its own. */
+  turnMs?: number
 }
 
 export const READ_SECONDS = 30
 
 export class Index {
+  readonly publication: Publication
+  private readonly maxRounds: number
   readonly store: Store
   readonly lists: Lists
   /** removed.json's lines, in its order, and what they name. */
@@ -65,6 +75,7 @@ export class Index {
   readonly pinned: Pinned
   readonly choices: Choices
   readonly places: Places
+  private readonly turnMs: number | undefined
   private readonly fetch: typeof fetch
   private readonly afterPage: ReadContext['afterPage']
   private readonly afterCount: CountContext['afterCount']
@@ -96,10 +107,14 @@ export class Index {
     this.url = o.url
     this.readSeconds = o.readSeconds ?? READ_SECONDS
     this.now = o.now ?? Date.now
+    this.store.now = this.now
+    this.publication = new Publication(this.store, o.secret)
+    this.maxRounds = o.maxRounds ?? TRUST.maxRounds
     this.fetch = o.fetch ?? guardedFetch()
     this.log = o.log ?? ((line) => console.log(line))
     this.afterPage = o.afterPage
     this.afterCount = o.afterCount
+    this.turnMs = o.turnMs
     this.start()
   }
 
@@ -162,6 +177,9 @@ export class Index {
       // A move: every listing and every review, report and connection held is worked out again; until
       // then, some come from the commits it moves from.
       if (s.get('SELECT shapes FROM judged_with')?.shapes !== this.pinned.commit) {
+        s.run('UPDATE worked_out SET dirty = 1')
+        // The list of known market labels can grow. Revisit a trust proof on a label it added.
+        s.run("UPDATE index_proofs SET why = 'pending' WHERE why = 'label' AND path LIKE 'proof/trust/%' AND label <> 'people'")
         s.run('DELETE FROM judged_with')
         s.run('INSERT INTO judged_with (shapes, at) SELECT ?, max(rowid) + 1 FROM feedback', this.pinned.commit)
       }
@@ -193,7 +211,7 @@ export class Index {
    * every folder and path touched, and every path with an entry that was ahead of the clock and is no
    * more (a profile entry's, its whole folder), then what waited on a folder that changed.
    */
-  async count(): Promise<void> {
+  async count(beforeRead = false): Promise<void> {
     const s = this.store
     const now = this.now()
     const due = `FROM folders JOIN entries ON entries.folder = folders.folder
@@ -203,12 +221,13 @@ export class Index {
       s.run(`INSERT OR IGNORE INTO touched_at (folder, path) SELECT DISTINCT folders.folder, entries.path ${due} AND entries.path != ?`, now, MAX_FUTURE_MS, now + MAX_FUTURE_MS, PROFILE_PATH)
     })
     const listings = { pinned: this.pinned, cellDegrees: this.choices.cellDegrees }
-    const feedback = { pinned: this.pinned, linkYears: this.choices.linkYears }
+    const feedback = { pinned: this.pinned, linkYears: this.choices.linkYears, ...(this.turnMs !== undefined && { turnMs: this.turnMs }) }
     const stop = this.stopping.signal
     await relist({ store: s, ...listings, stop, turn: nextTurn })
     await judgeMove({ store: s, ...feedback, stop })
     await countTouched({
       store: s,
+      indexKey: this.publication.key,
       hosts: this.lists.hosts,
       verifiers: this.lists.verifiers,
       removed: this.removed,
@@ -220,13 +239,22 @@ export class Index {
       ...(this.afterCount && { afterCount: this.afterCount }),
     })
     await judgeQueued({ store: s, ...feedback, stop })
+    if (stop.aborted || s.get('SELECT 1 FROM touched UNION ALL SELECT 1 FROM touched_at LIMIT 1')) return
+    const labels = this.pinned.shapes.labels
+    await checkPending(s, labels, stop)
+    // Never sign the empty file before attempting the very first host read.
+    if (beforeRead && !this.publication.lists.size) return
+    await this.publication.publish(s, {
+      time: this.now(), verifiers: this.lists.verifiers, labels, maxRounds: this.maxRounds,
+      days: this.choices.proofDays, renew: this.choices.signDays,
+    }, stop, this.now)
   }
 
   /** One pass, the one running if one is: a count, a read, a count. Whether a host has more to read. */
   pass(): Promise<boolean> {
     this.passing ??= (async () => {
       try {
-        await this.count()
+        await this.count(true)
         const more = await this.read()
         await this.count()
         return more
@@ -245,10 +273,14 @@ export class Index {
         (more) => more,
         (err: unknown) => {
           this.log(`a pass failed: ${(err as Error).stack ?? String(err)}`)
-          return false
+          return null
         },
       ).then((more) => {
-        if (!this.stopping.signal.aborted) this.timer = setTimeout(next, more ? 0 : this.readSeconds * 1000)
+        if (!this.stopping.signal.aborted) {
+          const left = more === null ? Infinity : this.publication.next(this.store, this.choices.signDays) - this.now()
+          // A deadline still in the past can mean a folder could not be counted. Retry at the usual pace.
+          this.timer = setTimeout(next, more ? 0 : Math.min(this.readSeconds * 1000, left > 0 ? left : Infinity))
+        }
       })
     }
     next()
@@ -271,6 +303,7 @@ export class Index {
       server.closeAllConnections()
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
+    await this.publication.close()
     await this.passing?.catch(() => undefined)
     this.store.close()
     this.places.close()

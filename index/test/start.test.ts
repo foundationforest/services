@@ -2,6 +2,7 @@
 // index's, or of a layout it does not know, is refused and left as it was.
 
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -9,11 +10,11 @@ import { test } from 'node:test'
 import { CHOICES } from '../src/choices.ts'
 import { Index } from '../src/index.ts'
 import { APPLICATION_ID, LAYOUTS } from '../src/store.ts'
-import { LISTED, PINNED, samplePlaces, scratch } from './world.ts'
+import { LISTED, PINNED, samplePlaces, scratch, testSecret } from './world.ts'
 
 const places = await samplePlaces()
 const start = (dataDir: string, cellDegrees: number = CHOICES.cellDegrees, file = places) =>
-  new Index({ dataDir, lists: { hosts: [], verifiers: LISTED }, url: 'https://index.test', shapes: PINNED, choices: { ...CHOICES, cellDegrees }, log: () => {}, places: file })
+  new Index({ secret: testSecret, dataDir, lists: { hosts: [], verifiers: LISTED }, url: 'https://index.test', shapes: PINNED, choices: { ...CHOICES, cellDegrees }, log: () => {}, places: file })
 
 test('a grid whose cells do not divide 360 stops the start before the file is made', async () => {
   const dataDir = scratch()
@@ -68,4 +69,18 @@ test('a file of an older layout takes the new one, and a first-seen row the olde
   await index.pass()
   assert.deepEqual([plain('SELECT * FROM seen'), plain('SELECT * FROM seen_check')], [[], []])
   await index.close()
+})
+
+test('a missing or malformed index secret stops the start before the file opens and never appears in the error', () => {
+  for (const secret of [undefined, 'wrong-length', 'A'.repeat(64)]) {
+    const dir = scratch()
+    const result = spawnSync(process.execPath, ['src/main.ts'], {
+      cwd: new URL('../', import.meta.url), encoding: 'utf8', timeout: 10_000,
+      env: { PUBLIC_URL: 'https://index.example', DATA_DIR: dir, INDEX_SECRET: secret },
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /INDEX_SECRET must be/)
+    if (secret) assert.ok(!result.stderr.includes(secret))
+    assert.ok(!existsSync(join(dir, 'index')))
+  }
 })

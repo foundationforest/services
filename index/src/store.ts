@@ -196,8 +196,50 @@ const THIRD = `
   INSERT INTO seen_check (key, profile_id) SELECT key, profile_id FROM seen;
 `
 
+// Layout 4. A calculation writes the other generation a batch at a time. Only worked_out
+// chooses what readers see. Old and interrupted generations can be dropped in any order.
+// Rejudge on the move from 3 too: a report needs a market label the reports proof walks.
+const FOURTH = `
+  CREATE INDEX folders_by_id ON folders (profile_id) WHERE profile_id IS NOT NULL;
+  CREATE INDEX listed_in ON listings (folder, listed, id);
+  ALTER TABLE folders ADD COLUMN listed INTEGER NOT NULL DEFAULT 0;
+  UPDATE folders SET listed = (SELECT count(*) FROM listings WHERE folder = folders.folder AND listed = 1);
+  CREATE INDEX counted_by_folder ON proofs (profile_id, folder) WHERE why IS NULL;
+  CREATE INDEX counted_words ON feedback (kind, entry) WHERE counts = 1 AND newest = 1;
+  CREATE TABLE totals (folders INTEGER, counted INTEGER, ids INTEGER);
+  INSERT INTO totals SELECT count(*), coalesce(sum(counts), 0), count(DISTINCT profile_id) FROM folders;
+  CREATE TABLE index_proofs (
+    folder TEXT NOT NULL, path TEXT NOT NULL, entry TEXT NOT NULL, time INTEGER NOT NULL,
+    label TEXT, profile_id TEXT, answer TEXT, why TEXT, signing INTEGER, expires INTEGER,
+    PRIMARY KEY (folder, path)
+  ) WITHOUT ROWID;
+  CREATE INDEX to_check ON index_proofs (folder, path) WHERE why = 'pending';
+  CREATE TABLE numbers (
+    generation INTEGER, profile_id TEXT, chosen TEXT, expires INTEGER, confidence INTEGER, trust INTEGER, voice INTEGER,
+    tag TEXT, people INTEGER, connections REAL, reports REAL, judgment INTEGER,
+    PRIMARY KEY (generation, profile_id)
+  ) WITHOUT ROWID;
+  CREATE TABLE ratings (
+    generation INTEGER, profile_id TEXT, value REAL, count INTEGER, score REAL,
+    PRIMARY KEY (generation, profile_id)
+  ) WITHOUT ROWID;
+  CREATE TABLE top (
+    generation INTEGER, market TEXT, score REAL, n INTEGER,
+    PRIMARY KEY (generation, market, score, n)
+  ) WITHOUT ROWID;
+  CREATE UNIQUE INDEX top_place ON top (generation, n);
+  CREATE TABLE signed_lists (
+    kind TEXT PRIMARY KEY, time INTEGER, days INTEGER, lines INTEGER, digest TEXT, bytes BLOB
+  ) WITHOUT ROWID;
+  CREATE TABLE worked_out (
+    generation INTEGER, key TEXT, dirty INTEGER, time INTEGER, due INTEGER, rounds INTEGER, settled INTEGER
+  );
+  INSERT INTO worked_out VALUES (0, NULL, 1, NULL, NULL, NULL, NULL);
+  DELETE FROM judged_with;
+`
+
 /** Every layout, in order; a later step adds one at the end. */
-export const LAYOUTS = [FIRST, SECOND, THIRD]
+export const LAYOUTS = [FIRST, SECOND, THIRD, FOURTH]
 
 export type Row = Record<string, SQLInputValue>
 
@@ -205,7 +247,15 @@ export class Store {
   readonly db: DatabaseSync
   private readonly statements = new Map<string, StatementSync>()
 
+  now: () => number = Date.now
+  generation(): number {
+    return Number(this.get('SELECT generation FROM worked_out')!.generation)
+  }
+
+  readonly file: string
+
   constructor(file: string) {
+    this.file = file
     this.db = new DatabaseSync(file)
     const pragma = (name: string) => (this.db.prepare(`PRAGMA ${name}`).get() as Record<string, number>)[name]!
     const tables = (this.db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'").get() as { n: number }).n

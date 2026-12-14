@@ -50,7 +50,7 @@ test('its API lists every code a host answers, and no other; for the credit rout
 })
 
 test('what it keeps: every table of the database, each named once', () => {
-  const made = [...readFileSync(new URL('../src/store.ts', import.meta.url), 'utf8').matchAll(/CREATE TABLE (\w+)/g)].map((m) => m[1]!)
+  const made = [...readFileSync(new URL('../src/store.ts', import.meta.url), 'utf8').matchAll(/CREATE TABLE (?:IF NOT EXISTS )?(\w+)/g)].map((m) => m[1]!)
   const named = table('### The database').flatMap(([tables]) => quoted(tables!))
   assert.deepEqual(named.toSorted(), made.toSorted())
 })

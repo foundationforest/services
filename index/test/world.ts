@@ -29,6 +29,7 @@ import type { Verifier } from '../src/lists.ts'
 import { PROOFS } from '../src/paths.ts'
 import { buildFixture, serveSources } from './geonames.ts'
 
+export const testSecret = crypto.getRandomValues(new Uint8Array(32))
 export const scratch = () => mkdtempSync(join(tmpdir(), 'index-'))
 
 const setup = fileURLToPath(new URL('../../standard/verifiers/proof/verification/setup/', import.meta.url))
@@ -186,7 +187,7 @@ export function samplePlaces(): Promise<string> {
 /** An index of these hosts, in a scratch directory unless given, reading through the guard with loopback allowed. */
 export async function startIndex(hosts: string[], o: Partial<IndexOptions> = {}): Promise<{ index: Index; url: string; logs: string[] }> {
   const logs: string[] = []
-  const index = new Index({ dataDir: scratch(), lists: { hosts, verifiers: LISTED }, url: 'https://index.test', fetch: guardedFetch({ loopback: true }), log: (l) => logs.push(l), places: await samplePlaces(), ...o })
+  const index = new Index({ secret: testSecret, dataDir: scratch(), lists: { hosts, verifiers: LISTED }, url: 'https://index.test', fetch: guardedFetch({ loopback: true }), log: (l) => logs.push(l), places: await samplePlaces(), ...o })
   return { index, url: await index.listen(), logs }
 }
 
