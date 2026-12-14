@@ -407,3 +407,18 @@ test('place names: the picker gives circles as the shapes write them, where take
   )
   for (const s of about.sources) assert.ok(/^[0-9a-f]{64}$/.test(s.sha256) && s.bytes > 0)
 })
+
+test('a Greek word ending in sigma is found by the start of a longer one: ΟΣ finds ΟΣΑ', async (t) => {
+  const host = await startHost()
+  const { index, url } = await startIndex([host.url])
+  t.after(async () => {
+    await index.close()
+    await host.close()
+  })
+  const a = await person(73, OFFER.label)
+  await put(host.url, profileOf(a, [host.url], T), await ownProof(a, T), entry(a.writer, 'listing/osa', { [text!.name]: 'ΟΣΑ ΕΙΧΑ' }, T + 1))
+  await index.pass()
+  // Lower case turns a word's last Σ into ς: ΟΣ is ος, and ΟΣΑ is οσα.
+  assert.equal('ΟΣ'.toLowerCase(), 'ος')
+  for (const word of ['ΟΣ', 'ος', 'οσα']) assert.deepEqual(ids((await get(url, q({ q: word }))).body), ['osa'], word)
+})

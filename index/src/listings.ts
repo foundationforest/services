@@ -26,6 +26,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type Fields, readEntry } from '@foundationforest/hosts'
 import { type Asked, type Named, type Shapes, loadShapes } from '@foundationforest/shapes'
+import { endMove } from './feedback.ts'
 import { LISTINGS } from './paths.ts'
 import type { Places } from './places.ts'
 import type { Row, Store } from './store.ts'
@@ -143,10 +144,13 @@ export function wordsOf(asked: Asked[], body: { [key: string]: unknown }): strin
  * Latin letters only, as FTS5's `trigram remove_diacritics 1` does; then composed again (NFC), so a
  * Hangul syllable, a voiced kana or a letter with its mark counts as the one character the index
  * sees. Used to tell a word under three characters, which the index cannot find, and to look for one.
+ * JavaScript lowercases a final capital sigma to ς, which SQLite folds to σ, as it folds Σ: so ς is σ
+ * here too.
  */
 export const fold = (text: string): string =>
   text
     .toLowerCase()
+    .replaceAll('ς', 'σ')
     .normalize('NFD')
     .replace(/(\p{Script=Latin})\p{Mn}+/gu, '$1')
     .normalize('NFC')
@@ -361,17 +365,24 @@ export async function relist(c: ListingContext & { stop?: AbortSignal; page?: nu
         putListing(c, folder, String(row.id), fields && { id: String(row.entry), fields }, stateOf(store, folder), true)
       }
       if (rows.length) store.run('UPDATE shaped_with SET at = ?', Number(rows.at(-1)!.r))
-      else store.run("UPDATE shaped_with SET at = NULL, before = '[]'")
+      else {
+        store.run('UPDATE shaped_with SET at = NULL')
+        endMove(store)
+      }
     })
     await c.turn()
   }
 }
 
-/** The shapes commit every listing is worked out with; while a move is worked out, none, and the move: the commit it goes to and those it comes from. */
+/**
+ * The shapes commit every listing, review, report and connection is worked out with; while a move is
+ * worked out, none, and the move: the commit it goes to and those it comes from.
+ */
 export function shapesOf(store: Store): { shapes: string | null; shapesMove: { to: string; from: string[] } | null } {
   const row = store.get('SELECT shapes, at, before FROM shaped_with')
   if (!row) return { shapes: null, shapesMove: null }
-  if (row.at === null) return { shapes: String(row.shapes), shapesMove: null }
+  const judging = store.get('SELECT 1 FROM judged_with WHERE at IS NOT NULL') !== undefined
+  if (row.at === null && !judging) return { shapes: String(row.shapes), shapesMove: null }
   return { shapes: null, shapesMove: { to: String(row.shapes), from: JSON.parse(String(row.before)) as string[] } }
 }
 

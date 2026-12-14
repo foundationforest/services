@@ -8,7 +8,7 @@ The Forest Foundation runs one copy of each service Forest needs, so Forest work
 |---|---|---|
 | [verifier](verifier/README.md) | Checks with Didit that you are one real person, by your face or your ID, and signs a verifier's signature for your number at it. Your profiles then prove they're verified without saying who you are. | [verifier.forest.foundation](https://verifier.forest.foundation) |
 | [host](host/README.md) | Keeps your profiles' folders (listings, reviews, photos), their files and the conversations at it, and serves them to anyone. Each write is paid from its folder's credits, prepaid at that host; your first credits are a gift from the verifier. | [host.forest.foundation](https://host.forest.foundation) |
-| [index](index/README.md) | Reads the hosts, checks every profile's verification proofs itself, and says which profiles count, by profile id, and which listings are listed, with a search over them, to anyone who asks, as JSON. | [index.forest.foundation](https://index.forest.foundation) |
+| [index](index/README.md) | Reads the hosts, checks every profile's verification proofs itself, and says which profiles count, by profile id, which listings are listed, with a search over them, and which reviews, reports and connections count, to anyone who asks, as JSON. | [index.forest.foundation](https://index.forest.foundation) |
 
 None of the services touches a chain.
 

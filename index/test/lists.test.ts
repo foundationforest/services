@@ -1,5 +1,5 @@
-// The two lists in lists/, as shipped and as a person might replace them, and the file the index
-// keeps: its own, inside DATA_DIR/index/, never one it did not make.
+// The hosts and verifier lists in lists/, as shipped and as a person might replace them, and the
+// file the index keeps: its own, inside DATA_DIR/index/, never one it did not make.
 
 import assert from 'node:assert/strict'
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
