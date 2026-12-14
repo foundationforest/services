@@ -39,6 +39,7 @@ export const passed = (person: string, over: Partial<Decision> = {}): Decision =
   government: [],
   faceMatches: [],
   matches: [],
+  selfieMatches: [],
   risks: [],
   faceImage: selfie(person),
   // Every liveness report Didit writes carries an age estimate; a test without one says so.
@@ -279,7 +280,10 @@ export class FakeFaceCheck implements FaceCheck {
       await (this.#gate ?? new Promise((r) => setImmediate(r)))
       if (this.down) throw this.fail
       const decision = this.sessions.get(sessionId)
-      return decision ? { ...decision, matches: this.listed(decision) } : null
+      if (!decision) return null
+      // The stand-in runs one liveness step: its selfie's matches are all the session's.
+      const matches = this.listed(decision)
+      return { ...decision, matches, selfieMatches: matches }
     } finally {
       this.waiting--
     }
@@ -473,8 +477,12 @@ export class FakePayments implements Payments {
     return this.#holds.get(checkoutOf(payment))?.state
   }
 
+  /** While set, an ask whether a payment holds its money waits for it: a request held inside the queue. */
+  heldGate: Promise<void> | undefined
+
   async held(payment: string) {
     this.asked++
+    if (this.heldGate) await this.heldGate
     if (this.down) throw this.fail
     const hold = this.#holds.get(payment)
     return hold && hold.state !== 'cancelled' ? { at: hold.at, intent: payment, taken: hold.state === 'taken' } : null

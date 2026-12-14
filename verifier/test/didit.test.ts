@@ -124,6 +124,7 @@ test('a decision is read from GET /v3/session/{id}/decision/ and cut down', asyn
     government: [],
     faceMatches: [],
     matches: [],
+    selfieMatches: [],
     risks: [],
     faceImage: 'https://example.com/face.jpg',
     age: 24.3,
@@ -241,6 +242,14 @@ test("an ID check's decision: every text field read on the document, by Didit's 
       { sessionId: '', source: 'retained_template', templateId: '', vendorData: VENDOR_DATA, similarity: 0 },
       { sessionId: '', source: 'session', templateId: '', vendorData: 'id-c0ffee00-0000-4000-8000-000000000003', similarity: 88 },
       { sessionId: '', source: '', templateId: '', vendorData: '', similarity: 0 },
+    ],
+    // The selfie the verifier takes is the first step's: only its own matches tell whether it is a face the number holds.
+    selfieMatches: [
+      { sessionId: '11111111-2222-3333-4444-555555555555', source: 'session', templateId: '', vendorData: 'id-c0ffee00-0000-4000-8000-000000000001', similarity: 98.1 },
+      { sessionId: '', source: 'retained_template', templateId: 'aaaaaaaa-1c3a-4e8f-b7d5-0a1c2e3f4a5b', vendorData: '', similarity: 91 },
+      { sessionId: '66666666-2222-3333-4444-555555555555', source: '', templateId: '', vendorData: 'id-c0ffee00-0000-4000-8000-000000000001', similarity: 90 },
+      { sessionId: '', source: 'list_entry', templateId: '', vendorData: '', similarity: 0 },
+      { sessionId: '', source: 'retained_template', templateId: '', vendorData: VENDOR_DATA, similarity: 0 },
     ],
     // Approved: no warning set its status, whatever the steps' own warnings say.
     risks: [],

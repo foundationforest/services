@@ -175,6 +175,11 @@ export type Decision = {
    * left out.
    */
   matches: FaceMatch[]
+  /**
+   * The faces Didit found like the selfie the verifier takes (the first liveness step's), from that
+   * step alone: what tells whether that selfie is a face the number holds (`sameFace`).
+   */
+  selfieMatches: FaceMatch[]
   /** The risk of each warning that set a Declined or In Review status (`decision_trace.status_warnings`), once each. */
   risks: string[]
   /** The first liveness step's selfie: a signed URL. Null when there is none. */
@@ -499,6 +504,7 @@ export function parseDecision(body: unknown): Decision {
     government,
     faceMatches: reports(json.face_matches).map(status),
     matches: liveness.flatMap((step) => matchesOf(step.matches)),
+    selfieMatches: liveness[0] ? matchesOf(liveness[0].matches) : [],
     risks: [...new Set(reports(trace.status_warnings).map((warning) => text(warning.risk)).filter(Boolean))],
     faceImage: text(liveness[0]?.reference_image) || null,
     age: typeof liveness[0]?.age_estimation === 'number' && Number.isFinite(liveness[0].age_estimation) ? liveness[0].age_estimation : null,

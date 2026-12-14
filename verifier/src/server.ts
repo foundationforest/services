@@ -949,7 +949,7 @@ export function handler(deps: VerifierDeps): Handler {
   async function sameFace(sessionId: string, decision: Decision, number: bigint, photo: Uint8Array): Promise<void> {
     const face = store.heldFace(decision.vendorData, now())
     if (!face) return
-    const listed = face.template === null ? undefined : decision.matches.find((match) => match.source === 'retained_template' && match.templateId === face.template)
+    const listed = face.template === null ? undefined : decision.selfieMatches.find((match) => match.source === 'retained_template' && match.templateId === face.template)
     const found = listed ? [listed] : await faceSearch(photo)
     const own = (match: FaceMatch) =>
       match.source === 'retained_template'
@@ -1029,6 +1029,9 @@ export function handler(deps: VerifierDeps): Handler {
     let signature
     try {
       const decision = await decided('face', sessionId, number)
+      // Asked again within its hour after the file forgot the number's face signature (a minor's own
+      // face): not signed again.
+      if (again && !store.signatures(number).face) throw new HttpError(409, 'session_used')
       // A face Didit estimates under FACE_AGE: refused, using a try, so it is not tried again until the
       // estimate moves. Its estimate goes no further than this line.
       if (!again && !store.holds(sessionId) && decision.age !== null && decision.age < FACE_AGE) throw refuse(sessionId, decision, 'face_young')
@@ -1223,8 +1226,13 @@ export function handler(deps: VerifierDeps): Handler {
       // none can be undone), and the file's copy of its face signature gone, so it is never handed
       // back. Its free face tries count as used, so it opens no new face check: the counter every
       // try moves, and nothing that says the number is a minor's. Its gifts stay as they are.
-      if (held) {
-        store.deleteFaceNow(decision.vendorData, now())
+      // A request beside this one may have signed this session meanwhile (asked after midnight on the
+      // birthday): that signature stands, and this one neither refuses nor deletes.
+      if (store.holds(sessionId)) throw new HttpError(409, 'session_used')
+      // With no face Didit still holds, the selfie can't be told to be the number's own: the file's copy
+      // of a face signature is forgotten all the same, and nothing at Didit is deleted.
+      if (held) store.deleteFaceNow(decision.vendorData, now())
+      if (held || store.signatures(number).face) {
         store.forgetFaceSignature(number)
         store.useFaceTries(number)
       }
