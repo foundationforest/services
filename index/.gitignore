@@ -1,2 +1,5 @@
 # What it keeps when run by hand (DATA_DIR=./data)
 data/
+
+# The place file npm run places writes, and the one it builds before its checks pass
+places.sqlite*
