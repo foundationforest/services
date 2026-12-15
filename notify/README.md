@@ -59,7 +59,7 @@ news ([What it keeps](#what-it-keeps)). No key of yours, no account, nothing abo
    name, no number, no folder, and no confirm step. Nothing of it is kept here. At most
    `MAX_WAITLIST_A_DAY` go a day in UTC, counted in memory as confirmation messages are counted in
    the file. When free face checks open, the one email goes to the segment and its contacts are
-   deleted, by hand ([How we run it](#the-waitlist-by-hand)).
+   deleted or taken off it, by hand ([How we run it](#the-waitlist-by-hand)).
 
 **The links.** A confirm link and a stop link each carry a code: what the link acts on, as JSON,
 locked with AES-256-GCM under the link key, so only this service can read or make one. A confirm
@@ -86,7 +86,7 @@ request is logged, no network address kept, nothing tracks an open or a click.
 |---|---|---|
 | `DATA_DIR/notify/link.key` | The link key: 32 random bytes, made at the first start | As long as it runs |
 | Resend | Each message sent: the email, its subject and text, when | As Resend's own terms say |
-| Resend, the segment `WAITLIST_SEGMENT` | Each email on the waitlist, as a contact with the address alone | Till its contacts are deleted by hand, after the one email |
+| Resend, the segment `WAITLIST_SEGMENT` | Each email on the waitlist, as a contact with the address alone | Till deleted, or taken off the segment, by hand after the one email |
 
 ## Its API
 
@@ -165,7 +165,8 @@ waitlist and the webhook, and holds this README's What it keeps and Its API to t
 
 1. Unset `WAITLIST_SEGMENT` and restart it, so the route answers that there is no waitlist.
 2. In Resend, send one broadcast to the segment: the one email.
-3. Once it has gone, delete the segment's contacts, as contacts and not only from the segment.
+3. Once it has gone, delete each of the segment's contacts that is in no other segment, and only
+   take the others off this one: Resend keeps one contact for an address over the whole team.
 
 ## Promises
 
