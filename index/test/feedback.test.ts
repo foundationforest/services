@@ -286,6 +286,31 @@ test('a link is kept while its folder counts, then while a review hangs on it, t
   assert.deepEqual(await said(url, buyer), [['review/2', false, 'handshake', HANDSHAKE_SAYS.unlinked]])
 })
 
+test('a link dropped by hand goes only once its folder does not count, and what hung on it stops counting, as when its time comes', async (t) => {
+  const dataDir = scratch()
+  const { index: first, host, add, folder, clock } = await world(t, dataDir)
+  add(...(await folder(seller)), ...(await folder(buyer)))
+  add(review(buyer, '1', about(seller, { score: '9', handshake: handshake(seller, { folder: buyer.folder }, T + 5) }), T + 10))
+  await first.pass()
+  await first.close()
+
+  // The same file, started with the seller's folder named to drop.
+  const { index, url } = await startIndex([host.url], { dataDir, now: () => clock.now, drops: [seller.folder] })
+  t.after(() => index.close())
+  const link = async () => ((await get(url, '/v1/links')).body.links as { folder: string }[]).find((l) => l.folder === seller.folder)
+  // While the folder counts, its link stays, whoever asks.
+  await index.pass()
+  assert.ok(await link())
+  assert.deepEqual(await said(url, buyer), [['review/1', true, null, null]])
+
+  // The folder deleted: in the pass that counts it out, its link goes, and the review says what any other without a link says.
+  add(profileEntry(seller.main, null, T + 20))
+  await index.pass()
+  assert.equal(await link(), undefined)
+  assert.deepEqual(await said(url, buyer), [['review/1', false, 'handshake', HANDSHAKE_SAYS.unlinked]])
+  assert.deepEqual(rows(index, 'rejudge'), [])
+})
+
 test('a link a folder counts with again keeps its place, and a folder that counts again with it clears its clock', async (t) => {
   const { index, add, folder, clock } = await world(t)
   add(...(await folder(seller)))

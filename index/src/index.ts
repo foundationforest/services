@@ -19,7 +19,7 @@ import { MAX_FUTURE_MS, PROFILE_PATH } from '@foundationforest/hosts'
 import { serve } from './api.ts'
 import { CHOICES, type Choices } from './choices.ts'
 import { type CountContext, countTouched } from './count.ts'
-import { judgeMove, judgeQueued } from './feedback.ts'
+import { dropLinksOf, judgeMove, judgeQueued } from './feedback.ts'
 import { guardedFetch } from './fetch.ts'
 import { Pinned, relist, relistQueued } from './listings.ts'
 import { type Lists, type Removal, type Removed, removedOf } from './lists.ts'
@@ -56,6 +56,8 @@ export type IndexOptions = {
   places: string
   /** How long one transaction of judging runs, TURN_MS (feedback.ts) unless a test gives its own. */
   turnMs?: number
+  /** Folder ids whose links it drops, each while its folder does not count (README, Links): none unless given. */
+  drops?: string[]
 }
 
 export const READ_SECONDS = 30
@@ -65,6 +67,8 @@ export class Index {
   private readonly maxRounds: number
   readonly store: Store
   readonly lists: Lists
+  /** Folders whose links are dropped by hand, while they do not count. */
+  private readonly drops: string[]
   /** removed.json's lines, in its order, and what they name. */
   readonly removals: Removal[]
   readonly removed: Removed
@@ -104,6 +108,7 @@ export class Index {
     this.lists = o.lists
     this.removals = o.lists.removed ?? []
     this.removed = removedOf(this.removals)
+    this.drops = o.drops ?? []
     this.url = o.url
     this.readSeconds = o.readSeconds ?? READ_SECONDS
     this.now = o.now ?? Date.now
@@ -242,6 +247,8 @@ export class Index {
       beforeRead,
       ...(this.afterCount && { afterCount: this.afterCount }),
     })
+    // Links dropped by hand, after the counts: a folder that just stopped counting loses its links in this pass.
+    if (this.drops.length && !stop.aborted) s.tx(() => this.drops.forEach((folder) => dropLinksOf(s, folder)))
     await relistQueued({ store: s, ...listings, stop })
     await judgeQueued({ store: s, ...feedback, stop })
     if (stop.aborted || s.get('SELECT 1 FROM touched UNION ALL SELECT 1 FROM touched_at LIMIT 1')) return
