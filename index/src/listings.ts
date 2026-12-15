@@ -26,7 +26,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type Fields, readEntry } from '@foundationforest/hosts'
 import { type Asked, type Named, type Shapes, loadShapes } from '@foundationforest/shapes'
-import { endMove } from './feedback.ts'
+import { setImmediate as nextTurn } from 'node:timers/promises'
+import { endMove, paced } from './feedback.ts'
 import { LISTINGS } from './paths.ts'
 import type { Places } from './places.ts'
 import { by } from './publication.ts'
@@ -298,7 +299,8 @@ function unindex(store: Store, row: Row): void {
   store.run('DELETE FROM tally WHERE market = ? AND side = ? AND listed = 0', row.market, row.side)
 }
 
-export type ListingContext = { store: Store; pinned: Pinned; cellDegrees: number }
+/** `turnMs`: feedback.ts's TURN_MS unless a test gives its own. */
+export type ListingContext = { store: Store; pinned: Pinned; cellDegrees: number; turnMs?: number }
 
 /**
  * A folder's listing at `id` set to its current entry: none (no entry, or a delete) takes its row
@@ -345,13 +347,57 @@ export function putListing(c: ListingContext, folder: string, id: string, curren
   store.run('INSERT INTO tally (market, side, listed) VALUES (?, ?, 1) ON CONFLICT (market, side) DO UPDATE SET listed = listed + 1', d.role!.market, d.role!.side)
 }
 
-/** Every listing of a folder worked out again from its current entry, held: its folder or the shapes changed, not the entry. */
-export function relistFolder(c: ListingContext, folder: string, state: FolderState, skip: Set<string> = new Set()): void {
-  for (const row of c.store.all('SELECT id, entry FROM listings WHERE folder = ?', folder)) {
-    const id = String(row.id)
-    if (skip.has(id)) continue
-    const fields = heldFields(c.store, folder, id, String(row.entry))
-    putListing(c, folder, id, fields && { id: String(row.entry), fields }, state, true)
+/** A listing of a folder to put, with its current entry (null: none). */
+export type ListingToPut = { id: string; current: { id: string; fields: Fields } | null }
+
+/**
+ * A folder's listings at the paths its count worked out, put after the count's transaction, paced
+ * (feedback.ts's `paced`): each path's `touched_at` row goes in the transaction that puts it, so a
+ * stop leaves the rest to count again. One queued to work out again is worked out here, whatever
+ * `again` says: after a stop the count that takes it up no longer sees what its folder changed. Its
+ * `relist` row goes with it. Whether it got through them all.
+ */
+export function putListingsPaced(c: ListingContext & { stop?: AbortSignal }, folder: string, items: ListingToPut[], state: FolderState, again: boolean): Promise<boolean> {
+  return paced(c, items, (i) => {
+    putListing(c, folder, i.id, i.current, state, again || waits(c.store, folder, i.id))
+    c.store.run('DELETE FROM touched_at WHERE folder = ? AND path = ?', folder, LISTINGS + i.id)
+    c.store.run('DELETE FROM relist WHERE folder = ? AND id = ?', folder, i.id)
+  })
+}
+
+/**
+ * Every listing of a folder queued to work out again (`relistQueued`): its folder changed what it
+ * counts as, or went, not the entry. One write, however many it holds; till each is worked out it is
+ * shown as not listed (`waits`). The queue is emptied before any other folder is counted (count.ts),
+ * so a place one of them gives up in newest-first order is free for the next listing put.
+ */
+export function relistFolder(store: Store, folder: string): void {
+  store.run('INSERT OR IGNORE INTO relist (folder, id) SELECT folder, id FROM listings WHERE folder = ?', folder)
+}
+
+/** Whether a listing is queued to work out again: its row is from before its folder changed. */
+export const waits = (store: Store, folder: unknown, id: unknown): boolean => store.get('SELECT 1 FROM relist WHERE folder = ? AND id = ?', folder as string, id as string) !== undefined
+
+/**
+ * What is queued, worked out again from its current entry, held, for its folder as it is now: `page`
+ * read at a time, put paced (`paced`). An entry no longer held takes its row away, as when its folder
+ * went. Each row leaves the queue in the transaction that works it out, so a stop goes on from there.
+ */
+export async function relistQueued(c: ListingContext & { stop?: AbortSignal; page?: number }): Promise<void> {
+  const { store } = c
+  for (;;) {
+    const queued = store.all('SELECT folder, id FROM relist LIMIT ?', c.page ?? 200)
+    if (!queued.length) return
+    const done = await paced(c, queued, (q) => {
+      const [folder, id] = [String(q.folder), String(q.id)]
+      store.run('DELETE FROM relist WHERE folder = ? AND id = ?', folder, id)
+      const row = store.get('SELECT entry FROM listings WHERE folder = ? AND id = ?', folder, id)
+      if (!row) return
+      const fields = heldFields(store, folder, id, String(row.entry))
+      putListing(c, folder, id, fields && { id: String(row.entry), fields }, stateOf(store, folder), true)
+    })
+    if (!done) return
+    await nextTurn()
   }
 }
 
@@ -450,20 +496,22 @@ export function listingAnswer(store: Store, row: Row, fields: Fields | null, rea
   // Only hosts this index reads: a profile entry can name any origin.
   const hosts = f ? (JSON.parse(String(f.hosts)) as string[]).filter((h) => read.includes(h)) : []
   const open = fields !== null && fields.locked === undefined
+  // A row from before its folder changed or went, not worked out again yet: not listed, and no market, role or side of its old label.
+  const stale = waits(store, row.folder, row.id)
   return {
     folder: row.folder,
     id: row.id,
     entry: row.entry,
     time: Number(row.time),
     label: f?.label ?? null,
-    market: row.market ?? null,
-    role: row.role ?? null,
-    side: row.side ?? null,
+    market: stale ? null : (row.market ?? null),
+    role: stale ? null : (row.role ?? null),
+    side: stale ? null : (row.side ?? null),
     profileId: f?.counts === 1 ? f.profile_id : null,
     by: by(store, f?.counts === 1 ? String(f.profile_id) : null),
-    listed: row.listed === 1,
-    why: row.why ?? null,
-    says: row.says ?? null,
+    listed: row.listed === 1 && !stale,
+    why: stale ? 'folder' : (row.why ?? null),
+    says: stale ? null : (row.says ?? null),
     body: open ? (fields.body ?? null) : null,
     captions: open ? captionsOf(n, (f?.label as string | null | undefined) ?? null, fields) : {},
     // Where each file is fetched: from each host its folder names that this index reads, by its hash, as hosts writes it.

@@ -93,8 +93,8 @@ export const TURN_MS = 50
 /** `turnMs`: TURN_MS unless a test gives its own. */
 export type FeedbackContext = { store: Store; pinned: Pinned; linkYears: number; turnMs?: number }
 
-/** Runs `step` on each item in turn, in transactions of about `turnMs` each, with a turn for requests between: at least one item a transaction. Whether it got through them all before a stop. */
-async function paced<T>(c: FeedbackContext & { stop?: AbortSignal }, items: T[], step: (item: T) => void): Promise<boolean> {
+/** Runs `step` on each item in turn, in transactions of about `turnMs` each, with a turn for requests between: at least one item a transaction. Whether it got through them all before a stop. Listings are put the same way (listings.ts). */
+export async function paced<T>(c: { store: Store; turnMs?: number; stop?: AbortSignal }, items: T[], step: (item: T) => void): Promise<boolean> {
   const ms = c.turnMs ?? TURN_MS
   let at = 0
   while (at < items.length) {

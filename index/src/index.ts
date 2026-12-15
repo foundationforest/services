@@ -21,7 +21,7 @@ import { CHOICES, type Choices } from './choices.ts'
 import { type CountContext, countTouched } from './count.ts'
 import { judgeMove, judgeQueued } from './feedback.ts'
 import { guardedFetch } from './fetch.ts'
-import { Pinned, relist } from './listings.ts'
+import { Pinned, relist, relistQueued } from './listings.ts'
 import { type Lists, type Removal, type Removed, removedOf } from './lists.ts'
 import { PROOFS, isKept } from './paths.ts'
 import { openPlaces, type Places } from './places.ts'
@@ -220,11 +220,14 @@ export class Index {
       s.run(`INSERT OR IGNORE INTO touched (folder) SELECT DISTINCT folders.folder ${due} AND entries.path = ?`, now, MAX_FUTURE_MS, now + MAX_FUTURE_MS, PROFILE_PATH)
       s.run(`INSERT OR IGNORE INTO touched_at (folder, path) SELECT DISTINCT folders.folder, entries.path ${due} AND entries.path != ?`, now, MAX_FUTURE_MS, now + MAX_FUTURE_MS, PROFILE_PATH)
     })
-    const listings = { pinned: this.pinned, cellDegrees: this.choices.cellDegrees }
-    const feedback = { pinned: this.pinned, linkYears: this.choices.linkYears, ...(this.turnMs !== undefined && { turnMs: this.turnMs }) }
+    const turnMs = this.turnMs !== undefined && { turnMs: this.turnMs }
+    const listings = { pinned: this.pinned, cellDegrees: this.choices.cellDegrees, ...turnMs }
+    const feedback = { pinned: this.pinned, linkYears: this.choices.linkYears, ...turnMs }
     const stop = this.stopping.signal
     await relist({ store: s, ...listings, stop, turn: nextTurn })
     await judgeMove({ store: s, ...feedback, stop })
+    // What a stop left queued is worked out before anything is counted, as a count works out its own.
+    await relistQueued({ store: s, ...listings, stop })
     await countTouched({
       store: s,
       indexKey: this.publication.key,
@@ -236,8 +239,10 @@ export class Index {
       stop,
       listings,
       feedback,
+      beforeRead,
       ...(this.afterCount && { afterCount: this.afterCount }),
     })
+    await relistQueued({ store: s, ...listings, stop })
     await judgeQueued({ store: s, ...feedback, stop })
     if (stop.aborted || s.get('SELECT 1 FROM touched UNION ALL SELECT 1 FROM touched_at LIMIT 1')) return
     const labels = this.pinned.shapes.labels

@@ -65,7 +65,7 @@ export async function checkPending(s: Store, labels: string[], stop: AbortSignal
       const [trust, voice, isNew] = holds.numbers
       if (!labels.includes(label)) why = 'label'
       else if (holds.from !== PEOPLE) why = 'from'
-      else if ([trust!, voice!].some((n) => n > 100 || n % TRUST.roundTo !== 0) || (isNew !== 0 && isNew !== 1)) why = 'numbers'
+      else if ([trust!, voice!].some((n) => n < 0 || n > 100 || n % TRUST.roundTo !== 0) || (isNew !== 0 && isNew !== 1)) why = 'numbers'
     }
     s.run('UPDATE index_proofs SET answer = ?, why = ?, signing = ?, expires = ? WHERE folder = ? AND path = ?',
       JSON.stringify(answer), why, holds?.time ?? null, holds ? holds.time + holds.days * DAY : null, folder, path)

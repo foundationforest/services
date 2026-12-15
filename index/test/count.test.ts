@@ -341,6 +341,45 @@ test('an entry from a host the profile entry does not name waits for that host\'
   assert.deepEqual([at('listing/y'), (await folder()).profile.entry, (await folder()).ignored], [[], ahead.id, []])
 })
 
+test('a stop between two hosts loses nothing: at the count before a read, an entry whose key the profile entry held does not list waits for the read', async (t) => {
+  const p = await person(99, OFFER.label)
+  const k2 = await another(p)
+  const [atA, atB]: Entry[][] = [[], []]
+  // b's second page fails while it is down.
+  let down = false
+  const a = await fakeHost((after) => pagesOf(atA)(after))
+  const b = await fakeHost((after) => (down && after >= 2 ? { cursor: after, bytes: new Uint8Array(), status: 500 } : pagesOf(atB, 2)(after)))
+  t.after(() => [a, b].forEach((h) => h.server.close()))
+  const hosts = [a.url, b.url]
+  // a serves a listing by a second key, which only the newer profile entry lists, and that one is on b's second page.
+  const proof = await ownProof(p, T + 1)
+  const listing = entry(k2.writer, 'listing/l', { [text.name]: 'by the second key' }, T + 6)
+  atA.push(profileOf(p, hosts, T), proof, listing)
+  atB.push(profileOf(p, hosts, T), proof, profileOf(p, hosts, T + 5, { keys: [listKey(p.key, p.writer.id, ['write']), listKey(k2.key, k2.id, ['write'])] as unknown as Body[] }))
+  const listed = async (url: string) => (await get(url, `/v1/listings/${p.folder}/l`)).body.listed
+
+  // A pass never stopped reads both hosts, then counts: it is listed.
+  const whole = await startIndex(hosts, { now })
+  t.after(() => whole.index.close())
+  await whole.index.pass()
+  assert.equal(await listed(whole.url), true)
+
+  // Stopped after b's first page: a was read to its end, the newer profile entry not yet.
+  const dataDir = scratch()
+  down = true
+  const first = await startIndex(hosts, { dataDir, now })
+  await first.index.read()
+  await first.index.close()
+  down = false
+  const next = await startIndex(hosts, { dataDir, now })
+  t.after(() => next.index.close())
+  await next.index.pass()
+  assert.equal(await listed(next.url), true)
+  assert.deepEqual(rows(next.index, 'listings'), rows(whole.index, 'listings'))
+  // What only waited for the read goes at the count after it, as ever: nothing stays marked.
+  assert.deepEqual([rows(next.index, 'touched'), rows(next.index, 'touched_at')], [[], []])
+})
+
 test('an entry under a deleted profile entry waits for its host\'s feed to end: a folder started again can list it pages later', async (t) => {
   const p = await person(87, OFFER.label)
   const host = await growingHost()

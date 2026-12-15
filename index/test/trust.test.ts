@@ -369,6 +369,8 @@ test("Top rated: each profile's ratings with marketWeight of the market's averag
   assert.equal(searchOrder(0, 0, 7), 7)
   assert.equal(searchOrder(10 * 0.5, 0.5, 7), (5 + 7) / 1.5)
   assert.equal(searchOrder(0, 0, null), null)
+  // A profile rated at the market's average and one unrated tie: floating point alone would give 7.000000000000001 and 7.
+  assert.equal(searchOrder(0.4 * 7, 0.4, 7), searchOrder(0, 0, 7))
   const { ratings } = ratingsOf(
     ['high', 'low', 'unrated', 'rater'],
     [
@@ -454,7 +456,8 @@ test('ratings: every sum in id order: a rater\'s scores, the raters of a profile
   assert.equal(rated.ratings.get('x')!.value, value(inIdOrder))
   assert.notEqual(value(x([8.5, 7.3, 2.1], ['a', 'b', 'c'])), value(inIdOrder), "a's scores in another order show")
   assert.notEqual(value(x([2.1, 7.3, 8.5], ['c', 'b', 'a'])), value(inIdOrder), 'the raters in another order show')
-  assert.equal(rated.ratings.get('u')!.order, average([inIdOrder, y, z]), 'no one rated u: it sorts at the average, the profiles added x, y, z')
+  // The number it sorts by is the average to nine decimals, so that equal ones tie (searchOrder).
+  assert.equal(rated.ratings.get('u')!.order, Math.round(average([inIdOrder, y, z]) * 1e9) / 1e9, 'no one rated u: it sorts at the average, the profiles added x, y, z')
   assert.notEqual(average([z, y, inIdOrder]), average([inIdOrder, y, z]), 'the profiles in another order show')
   const shuffles = [<T,>(xs: T[]) => [...xs].reverse(), <T,>(xs: T[]) => [...xs.slice(3), ...xs.slice(0, 3)], <T,>(xs: T[]) => xs.map((_, i) => xs[(i * 5) % xs.length]!)]
   for (const shuffle of shuffles) assert.deepEqual(ratingsOf(shuffle(profiles), shuffle(reviews), voices), rated)

@@ -251,9 +251,14 @@ export type Review = { id: string; writer: string; subject: string; score: numbe
 /** A profile's rating: the weighted average of its scores, null with none; how many raters scored it; and the number Top rated sorts it by, null in a market with no score. */
 export type Rating = { value: number | null; count: number; order: number | null }
 
-/** The number Top rated sorts a profile by: its scores' weighted sum and their weights, with `marketWeight` of the market's average added as one more rater; null in a market with no score. */
+/**
+ * The number Top rated sorts a profile by: its scores' weighted sum and their weights, with
+ * `marketWeight` of the market's average added as one more rater; null in a market with no score.
+ * To nine decimals: two that are equal but for what floating point leaves, as a profile rated at the
+ * average and one unrated, then tie, and sort newest first.
+ */
 export const searchOrder = (sum: number, weight: number, average: number | null) =>
-  average === null ? null : (sum + TRUST.marketWeight * average) / (weight + TRUST.marketWeight)
+  average === null ? null : Math.round(((sum + TRUST.marketWeight * average) / (weight + TRUST.marketWeight)) * 1e9) / 1e9
 
 /**
  * One market's ratings, for each of `profiles`, its counted profiles, and each review's weight. A
