@@ -35,10 +35,13 @@ news ([What it keeps](#what-it-keeps)). No key of yours, no account, nothing abo
    and registers its endpoint at a host for one folder, with the host's `registerPush`
    (`host/client/client.ts`). The host keeps one push endpoint per folder and access key, so the app
    registers it under an access key of its own. This service never learns a folder id.
-4. **Pings.** A ping to an address it holds marks news and is answered `201`; to one it does not
-   hold, `410`, so the host drops it. A ping with a body is refused. Who pings is not checked.
+4. **Pings.** A ping to an address it holds marks news, unless it comes in the quiet time after a
+   seen (5), and is answered `201`; to one it does not hold, `410`, so the host drops it. A ping with a body is refused. Who pings is not checked.
 5. **Seen.** When the person, or their AI app, has read what is new, the app sends
-   `POST /v1/seen` with the addresses, and their news is cleared.
+   `POST /v1/seen` with the addresses, and their news is cleared. For `SEEN_QUIET_SECONDS` after, a
+   ping to them marks no news: a host holds a folder's ping up to 10 seconds, and pings a folder for
+   the knocks and flags its own person left too, so the ping for what the person just did can land
+   after they read it. A new seen starts the quiet time again.
 6. **The morning.** Every 15 minutes, each confirmed email whose zone is at `SEND_HOUR` or later,
    read just before its own email goes, that got no morning email yet that local day, and that has
    an address with news, gets one email through Resend; then its addresses' news is cleared. One
@@ -78,7 +81,7 @@ request is logged, no network address kept, nothing tracks an open or a click.
 | Table | What | For how long |
 |---|---|---|
 | `emails` | Each email (`email`), lowercased: its time zone (`zone`) and language (`lang`), its secret's SHA-256 (`hash`), when it was confirmed (`confirmed`), when its newest confirmation message was sent (`asked`), and the local day of its last morning email (`sent`) | Till stopped, removed by the app, a hard bounce or complaint, or 7 days unconfirmed |
-| `addresses` | Each address (`address`), its email (`email`), and whether it has news (`news`) | With its email, or till the app removes it |
+| `addresses` | Each address (`address`), its email (`email`), whether it has news (`news`), and when the app last said it was seen (`seen`), that only till the first round of the morning send after its quiet time | With its email, or till the app removes it |
 | `confirms` | How many confirmation messages Resend took or did not answer (`count`) on one day in UTC (`day`), over all emails: one line | Till the next day in UTC, then gone at the next round of the morning send |
 | `asks` | When a confirmation message last went (`asked`) to an email, by the email's HMAC-SHA256 (`hash`) under a key made from the link key, never the email itself | A day, then gone at the next round of the morning send |
 
@@ -138,6 +141,7 @@ The app's routes answer JSON to any origin (`access-control-allow-origin: *`); a
 | `MAX_CONFIRMS_A_DAY` | `1000` | Confirmation messages a day in UTC, over all emails |
 | `WAITLIST_SEGMENT` | none: no waitlist | The id of the waitlist's segment at Resend. `RESEND_API_KEY` then needs full access: a sending-only key cannot add a contact |
 | `MAX_WAITLIST_A_DAY` | `1000` | Emails added to the waitlist a day in UTC |
+| `SEEN_QUIET_SECONDS` | `20` | Seconds, 0 to 3600, after `POST /v1/seen` in which a ping to its addresses marks no news |
 | `DATA_DIR` | `./data` | Its file and link key go in `notify/` inside it |
 | `PORT` | `8080` | A port, from 1 to 65535 |
 
@@ -158,8 +162,8 @@ PUBLIC_URL=https://notify.example APP_URL=https://app.example RESEND_API_KEY=re_
 A host pings it only once its host name is in that host's `PUSH_HOSTS`.
 
 `test/` runs it on loopback with a stand-in Resend and a clock the tests set, through every route,
-the morning in several zones and across midnight, the limits, a lost answer from Resend, the
-waitlist and the webhook, and holds this README's What it keeps and Its API to the code.
+the morning in several zones and across midnight, seen and its quiet time, the limits, a lost answer
+from Resend, the waitlist, a file of an older layout and the webhook, and holds this README's What it keeps and Its API to the code.
 
 ### The waitlist, by hand
 
@@ -186,6 +190,8 @@ waitlist and the webhook, and holds this README's What it keeps and Its API to t
   each endpoint is for, and this service which email each address is.
 - Anyone who knows an address can cause one email a morning to its owner, and clear its news,
   since `POST /v1/seen` takes no secret.
+- A message from someone else whose ping lands within `SEEN_QUIET_SECONDS` of a seen brings no
+  email; the person is in the app then.
 - The morning is the zone the app gave, not where the person is.
 - News that comes while a morning email goes is cleared with it; news after it waits for the next
   morning.

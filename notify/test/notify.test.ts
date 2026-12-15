@@ -1,14 +1,16 @@
 // The service on loopback, with a stand-in Resend and a clock the tests set: asking and confirming,
-// what a secret can do, pings, seen, the morning send, stop links and their one-click POST, the
+// what a secret can do, pings, seen and its quiet time, the morning send, stop links and their one-click POST, the
 // limits on confirmation messages, a lost answer from Resend, the 7 days, the waitlist, and Resend's
 // webhook.
 
 import assert from 'node:assert/strict'
 import { createHmac, randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { after, before, beforeEach, describe, test } from 'node:test'
 import { CONFIRM_DAYS, MAX_ADDRESSES, hashOf, localAt } from '../src/notify.ts'
+import { LAYOUTS, Store } from '../src/store.ts'
 import { DAY, HOUR, NIGHT, World, ZONE } from './world.ts'
 
 let w: World
@@ -89,6 +91,68 @@ describe('notify', () => {
     assert.equal((await w.req('POST', '/v1/seen', { addresses: [address] })).status, 200)
     await morning()
     assert.equal(w.news(email).length, 0)
+  })
+
+  test('a ping in the quiet time after seen brings no email; one after it does', async () => {
+    const email = fresh()
+    const { address } = await w.subscribed(email)
+    await w.ping(address)
+    assert.equal((await w.req('POST', '/v1/seen', { addresses: [address] })).status, 200)
+    w.clock += 10_000 // the host's ping for what the person did, held back 10 seconds
+    assert.equal(await w.ping(address), 201, 'answered as always')
+    await morning()
+    assert.equal(w.news(email).length, 0)
+    await w.ping(address)
+    await w.notify.tick()
+    assert.equal(w.news(email).length, 1)
+  })
+
+  test('seen again starts the quiet time again', async () => {
+    const email = fresh()
+    const { address } = await w.subscribed(email)
+    const news = () => Number(w.notify.store.get('SELECT news FROM addresses WHERE address = ?', address)!.news)
+    await w.req('POST', '/v1/seen', { addresses: [address] })
+    w.clock += 15_000
+    await w.req('POST', '/v1/seen', { addresses: [address] })
+    w.clock += 15_000 // 30 seconds after the first, 15 after the second
+    await w.ping(address)
+    assert.equal(news(), 0)
+    w.clock += 5_000 // 20 after the second
+    await w.ping(address)
+    assert.equal(news(), 1)
+    await morning()
+    assert.equal(w.news(email).length, 1)
+  })
+
+  test('when an address was seen is kept for its quiet time, and not after', async () => {
+    const { address } = await w.subscribed(fresh())
+    await w.req('POST', '/v1/seen', { addresses: [address] })
+    const seen = () => w.notify.store.get('SELECT seen FROM addresses WHERE address = ?', address)!.seen
+    await w.notify.tick()
+    assert.equal(seen(), NIGHT)
+    w.clock += 20_000
+    await w.notify.tick()
+    assert.equal(seen(), null)
+  })
+
+  test('a file of layout 2 opens with what it held, and gains when an address was seen', async () => {
+    const x = await World.start()
+    const email = fresh()
+    const { address } = await x.subscribed(email)
+    await x.notify.close()
+    await x.resend.close()
+    // The same file as layout 2 left it: the column dropped, its version set back.
+    const file = new DatabaseSync(join(x.dir, 'notify', 'notify.sqlite'))
+    file.exec(`ALTER TABLE addresses DROP COLUMN seen; PRAGMA user_version = 2`)
+    file.close()
+    const y = new Store(join(x.dir, 'notify', 'notify.sqlite'))
+    try {
+      assert.equal(Number(y.get('PRAGMA user_version')!.user_version), LAYOUTS.length)
+      assert.deepEqual({ ...y.get('SELECT email, news, seen FROM addresses WHERE address = ?', address) }, { email, news: 0, seen: null })
+    } finally {
+      y.close()
+      rmSync(x.dir, { recursive: true, force: true })
+    }
   })
 
   test('nothing twice on one local day; the next day, again', async () => {

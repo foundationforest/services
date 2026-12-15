@@ -5,7 +5,8 @@
 //   emails     each email asked for: its zone and language, the hash of the app's secret, when it
 //              was confirmed, when its newest confirmation message was sent, and the local day of
 //              the last news email
-//   addresses  each address: its email, and whether it has news
+//   addresses  each address: its email, whether it has news, and when the app last said it was
+//              seen, for the quiet time after it
 //   confirms   how many confirmation messages Resend took or did not answer on one day (UTC), over
 //              all emails: one row, till the round after that day
 //   asks       when each email was last sent a confirmation message, by a keyed hash of the email
@@ -40,7 +41,12 @@ const SECOND = `
   CREATE TABLE asks (hash TEXT PRIMARY KEY, asked INTEGER NOT NULL) WITHOUT ROWID;
 `
 
-const LAYOUTS = [FIRST, SECOND]
+/** Layout 3: when the app last said an address was seen, so a ping within the quiet time after it marks no news. */
+const THIRD = `
+  ALTER TABLE addresses ADD COLUMN seen INTEGER;
+`
+
+export const LAYOUTS = [FIRST, SECOND, THIRD]
 
 export type Row = Record<string, SQLInputValue>
 
