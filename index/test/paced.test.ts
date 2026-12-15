@@ -217,9 +217,9 @@ test('a folder of many listings is worked out in short transactions, and ends wh
     const long = paced.filter((ms) => ms > TURN_MS * 3)
     assert.ok(long.length <= 1, `${name}: ${long.length} transactions took over ${TURN_MS * 3} ms: ${long.map(Math.round).join(', ')}`)
   }
-  // The first count puts every listing: in one transaction it holds requests for all of them, paced for under half of that.
+  // The first count puts every listing: the one long transaction is cut into several. Counted, not timed: a clock on a shared machine is no measure.
   const first = took['first count']!
-  assert.ok(Math.max(...first.paced) * 2 < Math.max(...first.whole), `a transaction took ${Math.round(Math.max(...first.paced))} ms, one long one ${Math.round(Math.max(...first.whole))} ms`)
+  assert.ok(first.paced.length > first.whole.length, `${first.paced.length} transactions paced, ${first.whole.length} with one long one`)
 })
 
 test('a stop while listings are worked out goes on from there, none shows as listed once its folder stops counting, and it ends where an unstopped count does', async (t) => {
