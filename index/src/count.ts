@@ -127,6 +127,8 @@ export type CountContext = {
   feedback: Omit<FeedbackContext, 'store'>
   /** Called after each folder is counted, with how many entries it viewed: tests hold the cost here. */
   afterCount?: (folder: string, viewed: number) => void
+  /** The count a pass makes before it reads: nothing that waits goes at it. */
+  beforeRead?: boolean
 }
 
 /**
@@ -295,8 +297,17 @@ async function countFolder(c: CountContext, folder: string, listed: Map<string, 
     const key = writers.get(e.fields.key ?? '')
     return key?.end !== undefined && e.fields.time > key.end
   }
+  // At the count before a read, nothing that waits goes: a stop may have left another host unread,
+  // whose newer profile entry lists its key or names its host. The folder stays touched, so the
+  // count after the read views again what it holds that does not count, and decides, as a pass that
+  // was never stopped would have.
+  let heldBack = false
   /** Waits: till its host's feed has been read to its end after it, and while a profile entry ahead of the clock is held. */
-  const waits = (h: Held) => signed.size > 0 || h.cursor > (ended.get(h.host) ?? -1)
+  const waits = (h: Held) => {
+    if (signed.size > 0 || h.cursor > (ended.get(h.host) ?? -1)) return true
+    if (c.beforeRead) heldBack = true
+    return c.beforeRead === true
+  }
   const keeps = (why: string | undefined, h: Held, atPaths: Held[]): boolean => {
     if (h.e.fields.path === PROFILE_PATH) return why === undefined || (why === 'future' && signed.has(h))
     if (why === undefined || why === 'future') return true
@@ -414,6 +425,7 @@ async function countFolder(c: CountContext, folder: string, listed: Map<string, 
     } else {
       store.run('DELETE FROM touched_at WHERE folder = ? AND path IN (SELECT value FROM json_each(?)) AND path NOT IN (SELECT value FROM json_each(?))', folder, workedText, saidText)
     }
+    if (heldBack) store.run('INSERT OR IGNORE INTO touched (folder) VALUES (?)', folder)
     if (!store.get('SELECT 1 FROM entries WHERE folder = ? LIMIT 1', folder)) {
       left = { listings: [], relist: false, items: forget(c, folder), state: NONE, again: false }
       return

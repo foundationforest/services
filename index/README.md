@@ -131,7 +131,7 @@ what its view says cannot count.
 | A profile entry | It is current, every host's copy, so a host the folder left keeps its copy of the profile entry that left it, as the host does; or it is dated ahead of the clock and its main key signed it |
 | Any other entry | It is current, from a host the profile entry names, or dated ahead of the clock; or it is older, till its own host serves a newer entry at its path, so each named host's newest stays; or it waits |
 | An entry `lists/removed.json` names, or any entry of a folder it names alone | Never: it is never viewed, and goes at the count that finds it, from every host ([Removals](#removals)) |
-| An entry that waits | Its key is not listed yet, its host is one the profile entry does not name, or the profile entry deletes; kept till its host's feed has been read to its end after it, and while the folder holds a profile entry ahead of the clock, since a later profile entry can bring it back, many pages on when a folder moved or started again |
+| An entry that waits | Its key is not listed yet, its host is one the profile entry does not name, or the profile entry deletes; kept till its host's feed has been read to its end after it, and while the folder holds a profile entry ahead of the clock, since a later profile entry can bring it back, many pages on when a folder moved or started again. At the count a pass makes before it reads, nothing that waits goes: a stop may have left another host unread, and the count after the read decides |
 
 So a bad signature goes, unless another copy of the same entry checks, as do an older profile entry,
 an older entry its own host has served a newer one for, one dated before the folder's `start` or
@@ -380,6 +380,8 @@ since their handshakes reach a profile id only through that folder.
   entry's own: for its folder, or for a profile id its folder has a link with. A forged handshake, or
   one copied from another's entry, keeps no link.
 - **Then it goes**, `linkYears` after the folder last counted with it, once nothing hangs on it.
+  A link that has ended keeps the time `linkYears` gave it then: a later change of that choice
+  moves only the links that end after it.
 
 It is found without a walk. A link that stops gets its time to go. At the end of a count that leaves
 nothing touched, only the links whose time has come are read, by an index on that time: one that
@@ -439,7 +441,8 @@ Each round starts with everyone's previous trust and Judgment, both 1 at the sta
 It works out everyone's voice, connections and kept, then everyone's next trust and Judgment.
 `settle` in `src/trust.ts` visits people and their neighbours in profile id order. It stops when
 no trust or Judgment would move by more than `tolerance`. Trust, voice and Judgment show from
-0 to 100 to the nearest 5, halves up. Connections use the full voices.
+0 to 100 to the nearest 5, halves up, each first rounded to six decimals, so a half that floating
+point leaves a hair short still rounds up. Connections use the full voices.
 
 ### The two signed lists and the proofs
 
@@ -472,7 +475,8 @@ that voice gives a single report a weight of 0.4. Its subject's device can prove
 on People. With the same checks and no connections, the subject then shows trust 30 and voice 25.
 
 **One signing for everyone.** Each list is signed by `listBytes` after the first count, when its
-lines, labels or days change, and after `signDays` unchanged. A download gets the bytes already
+lines or labels change, and after `signDays` unchanged; a change of `proofDays` shows from the next
+signing. A download gets the bytes already
 signed. A proof carries its signing. Signing again leaves the previous proof good through its own
 last day. If the list stayed the same the device can put the newer signing in the entry without
 making the proof again.
@@ -505,7 +509,9 @@ alike. The entries and their checks stay.
 
 **Top rated** sorts by `searchOrder`. Add one more score, the market's weighted average with
 weight `marketWeight`, before dividing. This affects only the order. An unrated profile sorts at
-the average, and a market with no scores sorts newest first.
+the average, and a market with no scores sorts newest first. The number is kept to nine decimals,
+so two that are equal tie and sort newest first, as a profile rated at the average and an unrated
+one.
 
 ### When the numbers change
 
@@ -801,7 +807,19 @@ loopback, and holds this README's tables and three of its promises to the code.
   and counted, so a stop between two pages can change either, as any other timing can; both are
   published.
 - An entry dated ahead of the clock or one that waits stays till then, and each host's newest at a
-  path stays: a listed host that lies can grow the file.
+  path stays: a listed host that lies can grow the file. It can slow it too, as can a writer who
+  pays a host for that many entries. Each count of a folder reads and writes its whole list of what
+  it ignores: with 100,000 entries that do not count, about 0.5 s a count, in pauses of about 20 ms.
+  And the entries at one path are checked in one go: 40 profile entries dated ahead hold requests
+  for about 0.25 s.
+- With more than one listed host: an entry that stopped counting goes once its own host's feed has
+  been read to its end, so when the profile entry that lists its key is on another host, one that
+  failed or had more pages than a pass reads, it is gone here till its writer posts it again. The
+  same for a key taken off a profile entry and put back later: what it wrote went at the first
+  count, and an index started fresh would count it.
+- A calculation holds the place and the profile id of every listing listed in memory at once.
+- `when` compares a repeating date as the shapes do, in one week near the index's clock: two that
+  only share a moment after a time zone changes its hour, later in the year, are not found till then.
 - A host taken off the list takes the deletes it served with it, so another listed host that lies
   could show a deleted folder or listing again.
 - It cannot tell that two profile ids are one person with two seeds, nor two roles of one seed: a
@@ -868,8 +886,10 @@ loopback, and holds this README's tables and three of its promises to the code.
 - It names the towns and city sections in GeoNames' `cities500`: most villages of 500 people or
   fewer, a street, a postcode or a region find nothing by their name, and a country's or a state's
   finds its towns by context.
-- `where` by name takes the first town found, so of many towns with one name, the biggest: the
-  answer says which, and the place picker shows the others.
+- `where` by name takes the first town found, in the order of [Place names](#place-names), not
+  always the biggest: `St. Petersburg` finds the one in Florida, whose own name it is, before
+  Russia's, of which it is another name. The answer says which, and the place picker shows the
+  others.
 - A caption names a town near the place, not the place: one in the countryside takes the nearest
   town's name, and one past 30 degrees of arc from every town has none.
 - A context names states and countries as GeoNames does, countries in English, whatever the language

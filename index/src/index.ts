@@ -239,6 +239,7 @@ export class Index {
       stop,
       listings,
       feedback,
+      beforeRead,
       ...(this.afterCount && { afterCount: this.afterCount }),
     })
     await relistQueued({ store: s, ...listings, stop })
