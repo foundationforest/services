@@ -5,13 +5,14 @@
 //
 //   GET  /              who this verifier is, as canonical JSON (service.ts): its name; for each key,
 //                       face, ID and strong, its verifier key and the names of its facts; the face
-//                       check's consent and deletion texts; the ID check's sale, price and tries; the
+//                       check's consent and deletion texts, and whether free face checks are open; the
+//                       ID check's sale, price and tries; the
 //                       strong way's countries (ways.json); the recipe; and, with gifts, how many
 //                       credits each gives
 //   POST /face/session  {number} or {number, returnUrl}
 //                                                 -> 201 {sessionId, url}   a face check for that number,
-//                                                    while it has a free try left and Didit keeps no
-//                                                    face of it; Didit sends the
+//                                                    while it has a free try left, Didit keeps no
+//                                                    face of it and free face checks are open; Didit sends the
 //                                                    person back to returnUrl, an app's own page, when
 //                                                    its origin is in APP_ORIGINS
 //   POST /face/signature {sessionId, number}      -> 200 {signature}        a signature from the face key
@@ -315,8 +316,10 @@ export type VerifierDeps = {
   paymentKey: Uint8Array
   /** The strong way's countries, each with its government step (ways.json). */
   ways: Record<string, Way>
-  /** `GET /`, canonical text, as it is now: its price comes once Stripe has said it. */
-  about: () => string
+  /** `GET /`, canonical text, as it is now: its price comes once Stripe has said it, and `face.open` says whether free face checks are open. */
+  about: (faceOpen: boolean) => string
+  /** Free face checks closed by hand (`FACE_CLOSED`), whatever Didit's balance: no new face session. */
+  faceClosed?: boolean
   /** The ID check's price, once Stripe has said it; null before, or without Stripe. */
   price?: () => Price | null
   /** Unset: no gifts. */
@@ -338,6 +341,15 @@ export const OPEN_FOR_MS = 86_400_000
 
 /** How often the sweep looks for sessions to delete. */
 export const SWEEP_EVERY_MS = 60_000
+
+/**
+ * How long free face checks stay closed after Didit refused a new face session for want of credits,
+ * without asking Didit again: so a crowd against an empty balance costs Didit one refused request in
+ * that time, and a top-up opens them within it. Kept in memory: a restart opens them, and the next
+ * face session asks Didit again. Once it is over, `GET /` says open before Didit is asked, as an app
+ * that reads closed sends nobody, and nothing else would ask Didit again.
+ */
+export const FACE_CLOSED_FOR_MS = 5 * 60_000
 
 /**
  * When the sweep asks Didit what a session opened that gave no signature came to: an hour after it
@@ -706,10 +718,19 @@ export function handler(deps: VerifierDeps): Handler {
   /** The `vendor_data` every session opened for this number carries, face or ID: its keyed hash (didit.ts). */
   const vendorData = (number: bigint) => numberHash(deps.hashKeys.vendorData, number)
 
+  /** Till when Didit's last refusal of a face session for want of credits closes free face checks (FACE_CLOSED_FOR_MS). */
+  let closedUntil = -Infinity
   /**
-   * A face session, for a number with a free try left whose face Didit does not keep: `{number}`, or
-   * with `returnUrl` on an app's origin, where Didit sends the person when it is done. Kept as opened,
-   * so the sweep deletes it.
+   * Whether a new free face check may open: not closed by hand, and Didit has not refused one for want
+   * of credits in the last FACE_CLOSED_FOR_MS. It closes `POST /face/session` alone: a face session
+   * already open is still signed, a signature handed back, a face deleted, and an ID check opened.
+   */
+  const faceOpen = () => !deps.faceClosed && now() >= closedUntil
+
+  /**
+   * A face session, for a number with a free try left whose face Didit does not keep, while free face
+   * checks are open (`faceOpen`): `{number}`, or with `returnUrl` on an app's origin, where Didit sends
+   * the person when it is done. Kept as opened, so the sweep deletes it.
    */
   async function openFace(body: Record<string, unknown>): Promise<[number, unknown]> {
     const input = fields(body, 'returnUrl' in body ? ['number', 'returnUrl'] : ['number'])
@@ -719,10 +740,20 @@ export function handler(deps: VerifierDeps): Handler {
     // Didit keeps N's face with no user once its user is deleted, so the face workflow, which declines
     // a face it has seen, would refuse N's own, its free try spent for nothing.
     if (store.faceKept(vendorData(number), now())) throw new HttpError(409, 'face_kept')
+    // After the two above, so a number that could take no free face check anyway is told so, and goes
+    // to the ID check, not to wait for free face checks to open.
+    if (!faceOpen()) throw new HttpError(409, 'face_closed')
     let session
     try {
       session = await checks.face.check.createSession({ vendorData: vendorData(number), callback })
     } catch (error) {
+      // Only a face session's refusal closes them: a balance may still cover a face check and not an
+      // ID check, which costs more, so an ID session refused for want of credits closes nothing.
+      if (error instanceof DiditUnavailable && error.noCredits) {
+        closedUntil = now() + FACE_CLOSED_FOR_MS
+        log(`verifier: free face checks closed for ${FACE_CLOSED_FOR_MS / 60_000} minutes, Didit has no credits (${why(error)})`)
+        throw new HttpError(409, 'face_closed')
+      }
       throw unavailable('face_check_unavailable', error)
     }
     store.opened(session.sessionId, 'face', now())
@@ -1404,7 +1435,7 @@ export function handler(deps: VerifierDeps): Handler {
         if (path === '/') {
           if (req.method !== 'GET') throw new HttpError(405, 'get_only')
           res.writeHead(200, { ...CORS, 'cache-control': 'no-cache', 'content-type': 'application/json' })
-          return void res.end(deps.about())
+          return void res.end(deps.about(faceOpen()))
         }
         if (path === '/id/pay') {
           if (req.method !== 'GET') throw new HttpError(405, 'get_only')
