@@ -21,11 +21,17 @@ import { PAGE_TEXT } from '../src/stripe.ts'
 
 const README = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
 
-/** The quote right after a heading in README.md, one line however it wraps. */
+/**
+ * The quote right after a heading in README.md: each of its paragraphs one line however it wraps, and
+ * a line break between them, as a consent screen's rows are served.
+ */
 function quoteAfter(heading: string): string {
   const block = README.slice(README.indexOf(heading)).split('\n\n')[1]!
   assert.match(block, /^> /, `a quote, right after ${heading}`)
-  return block.split('\n').map((line) => line.replace(/^> /, '')).join(' ')
+  return block
+    .split('\n>\n')
+    .map((row) => row.split('\n').map((line) => line.replace(/^> /, '')).join(' '))
+    .join('\n')
 }
 
 test('the consent screens, the line the person ticks, the right to cancel and the face deletion in README.md are what GET / serves, word for word', () => {

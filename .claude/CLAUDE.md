@@ -8,7 +8,7 @@ Use these words: seed (the secret on your device), the seed's number, derive, ma
 encryption key, public encryption key, access key, note, profile, profile entry, entry, listing,
 review, vouch, report, feedback, address, label, scope, verifier, verified, stamp, stamp number,
 verifier's signature, number at a verifier, verification proof, verifier key, facts list,
-facts, verification, People, market profile, badge, trust, Judgment, voice, New, Outdated,
+facts, verification, People, market profile, confidence, trust, Judgment, voice, New, Outdated,
 reports list, trust list, signing, reports proof, trust proof, check, folder, file, host, host API,
 service key, MCP server, end-to-end test, connection, private, envelope, encrypted (an envelope),
 locked, message, inbox, pay address, pay key, escrow, schedule, window, stop, payer, recipient,
@@ -23,7 +23,7 @@ Plain words, no em-dashes.
 - A person has People, their one profile in no market, label `people`, where they vouch for and
   report people, and a market profile for each market and role they deal in. A vouch comes only from
   People; a review only from a market profile; a report from either.
-- Four numbers about a person: badge (the value of a profile's badges; the icons stay badges),
+- Four numbers about a person: confidence (from a person's checks; their icons stay badges),
   trust, Judgment (always so written) and voice. A person is New while their vouches are few, and a
   profile is Outdated only while it holds a proof that passed its check and ran past its last
   day, with no fresh proof that counts. Never uniqueness, pickiness or reputation.

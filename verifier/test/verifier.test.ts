@@ -41,7 +41,7 @@ import { ID_FACTS, PHOTO, RECIPE, faceList, idList, saltsOf } from '../src/facts
 import { referenceHash } from '../src/gift.ts'
 import { INFO, SECRET_FILE, parseSecret, secretFrom } from '../src/secret.ts'
 import type { Hold } from '../src/stripe.ts'
-import { ADULT_AGE, ASK_AFTER_MS, DELETE_AFTER_MS, DELETED_KEPT_MS, FACE_KEPT_MS, HOLD_FOR_MS, HOLDS_EVERY_MS, FACE_AGE, ID_CHECK_FOR_MS, OPEN_FOR_MS, PAYMENT_KEPT_MS, PAYS_FOR_MS, SAME_FACE, SIGNED_FOR_MS, SWEEP_EVERY_MS, USER_KEPT_MS, USERS_EVERY_MS, faceUntil, keepDays, lockPayment } from '../src/server.ts'
+import { ADULT_AGE, ASK_AFTER_MS, DELETE_AFTER_MS, DELETED_KEPT_MS, FACE_CLOSED_FOR_MS, FACE_KEPT_MS, HOLD_FOR_MS, HOLDS_EVERY_MS, FACE_AGE, ID_CHECK_FOR_MS, OPEN_FOR_MS, PAYMENT_KEPT_MS, PAYS_FOR_MS, SAME_FACE, SIGNED_FOR_MS, SWEEP_EVERY_MS, USER_KEPT_MS, USERS_EVERY_MS, faceUntil, keepDays, lockPayment } from '../src/server.ts'
 import { AGREE, CANCEL_RIGHT, CONSENT, DELETION, FACE_CONSENT, readConfig, startVerifier, type Verifier } from '../src/service.ts'
 import { fromBytes32 } from '../src/number.ts'
 import { FACE_TRIES, ID_TRIES, Store, ownerOf } from '../src/store.ts'
@@ -290,7 +290,7 @@ test('GET /: the name; for each key, face, ID and strong, its verifier key and t
     for (const old of ['face', 'id', 'id-fields', 'face-facts', 'id-facts']) assert.ok(!Object.values(keys).includes(keyFrom(secret.bytes, old)), old)
     assert.deepEqual(JSON.parse(text), {
       name: VERIFIER_NAME,
-      face: { key: keys.face, facts: ['model', 'embedding'], consent: FACE_CONSENT, deletion: DELETION },
+      face: { key: keys.face, facts: ['model', 'embedding'], consent: FACE_CONSENT, deletion: DELETION, open: true },
       id: { key: keys.id, facts: [...ID_FACTS], forSale: true, testPayments: true, price: PRICE, tries: ID_TRIES, cancelRight: CANCEL_RIGHT },
       strong: { key: keys.strong, facts: [...ID_FACTS], ways: Object.keys(WAYS_FILE).sort().map((country) => ({ country, ...WAYS_FILE[country] })) },
       recipe: "the standard's facts list (verifiers/README.md, The facts list): factsNumber of the list beside the signature, under factList",
@@ -300,9 +300,30 @@ test('GET /: the name; for each key, face, ID and strong, its verifier key and t
     assert.equal(ID_TRIES, 3)
     // The ID check's consent screen stays where today's app reads it; each check has its own.
     assert.notEqual(FACE_CONSENT, CONSENT)
-    // The three texts, word for word as the legal chat wrote them with Carlos (Dec 13).
-    assert.equal(FACE_CONSENT, "Forest checks your face to count each person once. The check is free, once, with up to three selfies. Didit, our provider, takes your selfie and a short video, checks that you are a live person, compares your face with the faces it keeps, and estimates your age: a face it estimates under 16 is refused, and you can use your ID instead. A face estimated at 16 or 17, or given no estimate, passes this check; the ID check is the one that refuses anyone under 18. Usually an hour after you pass, Didit deletes the photos and the video. It keeps a template of your face (numbers, no photo) until five years after it first kept it, or until you delete it in the app, which usually takes 28 days. A check that does not pass is usually deleted within a day. Our verifier makes 128 numbers from your selfie and signs them. The 128 numbers stay only with you, beside your signature. Our verifier keeps your number, the signature and a one-way hash of what the check saw, with no end date, so it can hand back a signature you lose. If an ID check later shows you are under 18 while Didit still keeps your face, it forgets that signature and its hash, and Didit deletes your face. It keeps no face. Forest is run by the Open Forest Foundation, and its privacy notice has the full detail.")
-    assert.equal(CONSENT, "The price is held on your card through Stripe and taken only if the check gives you a new signature. One payment covers up to three tries in the 22 hours after you pay, and a hold that is not taken is usually released within 24 hours of paying. Didit, our provider, photographs your government ID, reads it, and matches your face to its photo with a selfie and a short video. On the strong way, your government's register, or the identity app you sign in with, also confirms your name and birth date. Anyone whose ID says under 18 is refused, with nothing charged. Usually an hour after you pass, Didit deletes the photos, the video and what it read. It keeps a template of your face (numbers, no photo) until five years after it first kept it, or until you delete it in the app, which usually takes 28 days, and your name, birth date and ID's country for about a day after your last check. A check that does not pass is usually deleted within a day. To count each person and each ID once, our verifier keeps scrambled copies of your first name, first last name and birth date, and of your ID's numbers, until five years after Didit first kept your face. They cannot be read back. Until then no other seed can get an ID signature with the same ID, even if you delete your face, so keep your 24 words safe. On the photo way you get an ID signature. On the strong way you get a strong signature, and an ID signature too if your number has none yet. Either way you get a face signature if you have none. Apart from what Didit keeps for a day and those scrambled copies, the list of what was read from your ID stays only with you, beside your signature. Our verifier keeps your number, each signature and a one-way hash of what the check saw, with no end date, so it can hand back a signature you lose. Forest is run by the Open Forest Foundation, and its privacy notice has the full detail.")
+    // The texts, word for word as the legal chat wrote them with Carlos: the two consent screens, a
+    // row a line, each row's label its text up to its first full stop and the last row none (Dec 14);
+    // the deletion (Dec 13).
+    assert.deepEqual(FACE_CONSENT.split('\n'), [
+      'What we take. A selfie and a short video.',
+      'Why. To count each person once. Didit, our provider, checks that you are a live person, compares your face with the faces it keeps, and estimates your age: a face it estimates under 16 is refused.',
+      'Who has it. Didit, for the Open Forest Foundation, which runs Forest. Our verifier makes 128 numbers from your selfie and signs them: they stay only with you. It keeps your number and a record of your signature, with no end date, and no face.',
+      'How long. Usually an hour after you pass, Didit deletes the photos and the video. It keeps a template of your face (numbers, no photo) for up to five years. You can take back this yes at any time: delete your face in the app.',
+      'The privacy notice has the full detail.',
+    ])
+    assert.deepEqual(CONSENT.split('\n'), [
+      'What we take. Photos of your government ID, a selfie and a short video.',
+      "Why. To count each person and each ID once. Didit, our provider, reads your ID and matches your face to its photo. On the strong way, your government's register, or the identity app you sign in with, also confirms your name and birth date. Anyone whose ID says under 18 is refused, with nothing charged.",
+      'Who has it. Didit, for the Open Forest Foundation, which runs Forest. Our verifier signs what was read from your ID into your signature. It keeps your number and a record of each signature, with no end date, and scrambled copies of your first name, first last name, birth date and ID numbers, which cannot be read back.',
+      'How long. Didit usually deletes the photos and the video an hour after you pass, and what it read within about a day. It keeps a template of your face (numbers, no photo) for up to five years. You can take back this yes at any time: delete your face in the app. The scrambled copies stay until five years after Didit first kept your face.',
+      'One ID, one seed. Until then no other seed can get an ID signature with the same ID, even if you delete your face. Keep your 24 words safe.',
+      'The price. Held on your card through Stripe and taken only if the check gives you a new signature. One payment covers up to three tries in the 22 hours after you pay, and a hold that is not taken is usually released within 24 hours of paying.',
+      'The privacy notice has the full detail.',
+    ])
+    for (const text of [FACE_CONSENT, CONSENT]) {
+      const rows = text.split('\n')
+      for (const row of rows.slice(0, -1)) assert.match(row, /^[^.]+\. \S/, 'a label, then more')
+      assert.match(rows.at(-1)!, /^[^.]+\.$/, 'the last row one sentence, no label')
+    }
     assert.equal(DELETION, "Deleting your face waits 28 days, and you can undo it until then. Then Didit erases the template of your face and anything else it still holds of your checks, usually that day. Your signatures keep working. The scrambled copies from an ID check stay until five years after Didit first kept your face, so until then a new seed still cannot get an ID signature with the same ID, the same as if you had kept your face.")
     for (const text of [CONSENT, FACE_CONSENT, DELETION]) {
       // In the new standard's words: a signature, never a stamp; and it claims nothing of a changed name.
@@ -952,6 +973,98 @@ test('one free face check a number: a face session Didit finished that an app as
     assert.equal((await h.post('/face/session', { number: q.toString() })).status, 201)
   } finally {
     await h.verifier.close()
+  }
+})
+
+test('free face checks close: Didit refusing a new face session for want of credits answers face_closed, and GET / says so, for FACE_CLOSED_FOR_MS without asking Didit again; then the next asks it, and they open once Didit opens one; closed, a face session already open is signed, a signature handed back, a face deleted and an ID check opened; FACE_CLOSED closes them whatever Didit says', async () => {
+  const closed = { status: 409, body: { error: 'face_closed' } }
+  const h = await start()
+  try {
+    const openFor = (n: bigint) => h.post('/face/session', { number: n.toString() })
+    assert.equal((await about(h)).face.open, true)
+    // Before Didit runs out: a face session opened, and a face signed, which Didit keeps after its hour.
+    const ada = await aNumber()
+    const opened = await h.session(passed('ada'), ada)
+    const bo = await aNumber()
+    const { signature } = await face(h, 'bo', bo)
+    h.later(SIGNED_FOR_MS)
+    await h.verifier.sweep()
+
+    // Didit out of credits, as its client reads its answer to a new session (test/didit.test.ts).
+    h.faces.down = true
+    h.faces.fail = new DiditUnavailable('Didit answered 400 to a new session', { status: 400, noCredits: true })
+    const cy = await aNumber()
+    assert.deepEqual(await openFor(cy), closed)
+    assert.equal(h.logs.at(-1), 'verifier: free face checks closed for 5 minutes, Didit has no credits (DiditUnavailable 400)')
+    const text = await (await fetch(h.verifier.url + '/')).text()
+    assert.equal(canonical(parseCanonical(text)), text, 'still canonical JSON')
+    assert.equal(JSON.parse(text).face.open, false)
+
+    // Topped up meanwhile: closed till the wait is over, and Didit not asked.
+    h.faces.down = false
+    const asked = h.faces.created
+    h.later(FACE_CLOSED_FOR_MS - 1)
+    assert.deepEqual(await openFor(cy), closed)
+    assert.equal(h.faces.created, asked, 'Didit not asked')
+    assert.equal((await about(h)).face.open, false)
+    // A number that could take no free face check anyway is told so first.
+    assert.deepEqual(await openFor(bo), { status: 409, body: { error: 'face_tries_used' } })
+
+    // Closed, nothing else is: the session opened before is signed, the signature handed back, the
+    // face deleted, and an ID check opened and signed.
+    assert.equal((await faceSignature(h, opened, ada)).status, 200)
+    assert.deepEqual(own((await signatureBack(h, bo)).body.face), own(signature))
+    assert.equal((await h.post('/delete', { number: bo.toString() })).status, 200)
+    assert.equal((await h.post('/delete/undo', { number: bo.toString() })).status, 200)
+    assert.equal((await idSignature(h, await h.idSession(passedId('cy'), cy), cy)).status, 200)
+
+    // The wait over, Didit still out: GET / says open, the next asks Didit, and they close again.
+    h.later(1)
+    assert.equal((await about(h)).face.open, true)
+    h.faces.down = true
+    const dy = await aNumber()
+    assert.deepEqual(await openFor(dy), closed)
+    assert.equal(h.logs.filter((line) => line.startsWith('verifier: free face checks closed')).length, 2, 'Didit asked once a wait')
+    assert.equal((await about(h)).face.open, false)
+    // Topped up, the wait over: Didit opens one, they stay open, and the refused asks took no try.
+    h.faces.down = false
+    h.later(FACE_CLOSED_FOR_MS)
+    const sessionId = (await openFor(dy)).body.sessionId
+    assert.equal((await about(h)).face.open, true)
+    h.faces.set(sessionId, passed('dy'))
+    assert.equal((await faceSignature(h, sessionId, dy)).status, 200)
+
+    // Any other refusal closes nothing, and neither does an ID session refused for want of credits: a
+    // balance may cover a face check and not an ID check.
+    h.faces.down = true
+    h.faces.fail = new DiditUnavailable('Didit answered 503 to a new session', { status: 503 })
+    assert.deepEqual(await openFor(await aNumber()), { status: 502, body: { error: 'face_check_unavailable' } })
+    h.faces.down = false
+    h.ids.down = true
+    h.ids.fail = new DiditUnavailable('Didit answered 400 to a new session', { status: 400, noCredits: true })
+    const payment = await h.paid(await aNumber())
+    assert.deepEqual(await h.post('/id/session', h.opening(payment)), { status: 502, body: { error: 'face_check_unavailable' } })
+    h.ids.down = false
+    assert.equal((await about(h)).face.open, true)
+  } finally {
+    await h.verifier.close()
+  }
+
+  // By hand: closed whatever Didit says, Didit never asked, and no wait opens them; an ID check still
+  // opens, and gives a face signature beside its own.
+  const shut = await start({ env: { FACE_CLOSED: 'true' } })
+  try {
+    assert.equal((await about(shut)).face.open, false)
+    const n = await aNumber()
+    assert.deepEqual(await shut.post('/face/session', { number: n.toString() }), closed)
+    shut.later(FACE_CLOSED_FOR_MS)
+    assert.deepEqual(await shut.post('/face/session', { number: n.toString() }), closed)
+    assert.equal(shut.faces.created, 0, 'Didit never asked')
+    const res = await idSignature(shut, await shut.idSession(passedId('eve'), n), n)
+    assert.equal(res.status, 200)
+    assert.notEqual(res.body.face, null)
+  } finally {
+    await shut.verifier.close()
   }
 })
 
@@ -2562,7 +2675,7 @@ test('Stripe or Didit failing a request: a 502, and one log line saying why by i
 
     // Didit refusing to open a session, then to say what one decided; the photo's address refusing.
     h.faces.down = true
-    h.faces.fail = new DiditUnavailable('Didit answered 402 to a new session', { status: 402, codes: ['insufficient_credits'] })
+    h.faces.fail = new DiditUnavailable('Didit answered 503 to a new session', { status: 503, codes: ['query_timeout'] })
     assert.deepEqual(await h.post('/face/session', { number: n.toString() }), unavailable('face_check_unavailable'))
     h.faces.fail = new DiditUnavailable('Didit answered 401 to a decision', { status: 401, codes: [sessionId] })
     assert.deepEqual(await faceSignature(h, sessionId, n), unavailable('face_check_unavailable'))
@@ -2580,7 +2693,7 @@ test('Stripe or Didit failing a request: a 502, and one log line saying why by i
       'verifier: payment_unavailable (PaymentUnavailable 400 invalid_request_error payment_method_types_no_longer_supported payment_method_types)',
       'verifier: payment_unavailable (PaymentUnavailable 401 invalid_request_error)',
       'verifier: payment_unavailable (PaymentUnavailable)',
-      'verifier: face_check_unavailable (DiditUnavailable 402 insufficient_credits)',
+      'verifier: face_check_unavailable (DiditUnavailable 503 query_timeout)',
       'verifier: face_check_unavailable (DiditUnavailable 401)',
       'verifier: face_check_unavailable (DiditUnavailable 403)',
       'verifier: face_check_unavailable (Error)',
@@ -3077,6 +3190,11 @@ test('the configuration names what is missing', () => {
   assert.throws(() => readConfig({ ...base, FACE_MODEL: 'stand-in', DIDIT_BASE_URL: 'https://didit.example' }), /stand-in/)
   assert.equal(readConfig({ ...base, FACE_MODEL: 'stand-in', DIDIT_BASE_URL: 'http://127.0.0.1:8090' }).faceModel, 'stand-in')
   assert.throws(() => readConfig({ ...base, FACE_MODEL: 'other' }), /FACE_MODEL is sface or stand-in/)
+  // Free face checks are open unless FACE_CLOSED says true; any other word is refused, so a typo never leaves them open.
+  assert.equal(config.faceClosed, false)
+  assert.equal(readConfig({ ...base, FACE_CLOSED: 'false' }).faceClosed, false)
+  assert.equal(readConfig({ ...base, FACE_CLOSED: 'true' }).faceClosed, true)
+  assert.throws(() => readConfig({ ...base, FACE_CLOSED: 'yes' }), /FACE_CLOSED is true or false/)
 
   // The gifts: none unless the host is named; ten credits with a face signature and a hundred with each
   // new ID or strong signature unless set; none at 0.

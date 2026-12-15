@@ -21,17 +21,31 @@ import { WAYS } from './ways.ts'
 
 /**
  * The ID check's consent screen: what an app shows before the ID check, word for word, served in
- * `GET /` as `consent`. It is the foundation's legal text, with the tries a payment gives and how long
- * the foundation's Didit plan keeps a check, so another verifier running this code writes its own
- * here. It names no price: the app shows the one `GET /` gives beside it, as Stripe's Price says it.
- * README.md quotes it, and test/readme.test.ts holds the two together; so for the texts below.
+ * `GET /` as `consent`. It is the foundation's legal text, as the legal chat wrote it with Carlos
+ * (Dec 14), with the tries a payment gives and how long the foundation's Didit plan keeps a check, so
+ * another verifier running this code writes its own here. One string, a row a line: a row's label is
+ * its text up to its first full stop, and the last row has none. It names no price: the app shows the
+ * one `GET /` gives beside it, as Stripe's Price says it. README.md quotes it, and
+ * test/readme.test.ts holds the two together; so for the texts below.
  */
-export const CONSENT =
-  "The price is held on your card through Stripe and taken only if the check gives you a new signature. One payment covers up to three tries in the 22 hours after you pay, and a hold that is not taken is usually released within 24 hours of paying. Didit, our provider, photographs your government ID, reads it, and matches your face to its photo with a selfie and a short video. On the strong way, your government's register, or the identity app you sign in with, also confirms your name and birth date. Anyone whose ID says under 18 is refused, with nothing charged. Usually an hour after you pass, Didit deletes the photos, the video and what it read. It keeps a template of your face (numbers, no photo) until five years after it first kept it, or until you delete it in the app, which usually takes 28 days, and your name, birth date and ID's country for about a day after your last check. A check that does not pass is usually deleted within a day. To count each person and each ID once, our verifier keeps scrambled copies of your first name, first last name and birth date, and of your ID's numbers, until five years after Didit first kept your face. They cannot be read back. Until then no other seed can get an ID signature with the same ID, even if you delete your face, so keep your 24 words safe. On the photo way you get an ID signature. On the strong way you get a strong signature, and an ID signature too if your number has none yet. Either way you get a face signature if you have none. Apart from what Didit keeps for a day and those scrambled copies, the list of what was read from your ID stays only with you, beside your signature. Our verifier keeps your number, each signature and a one-way hash of what the check saw, with no end date, so it can hand back a signature you lose. Forest is run by the Open Forest Foundation, and its privacy notice has the full detail."
+export const CONSENT = [
+  'What we take. Photos of your government ID, a selfie and a short video.',
+  "Why. To count each person and each ID once. Didit, our provider, reads your ID and matches your face to its photo. On the strong way, your government's register, or the identity app you sign in with, also confirms your name and birth date. Anyone whose ID says under 18 is refused, with nothing charged.",
+  'Who has it. Didit, for the Open Forest Foundation, which runs Forest. Our verifier signs what was read from your ID into your signature. It keeps your number and a record of each signature, with no end date, and scrambled copies of your first name, first last name, birth date and ID numbers, which cannot be read back.',
+  'How long. Didit usually deletes the photos and the video an hour after you pass, and what it read within about a day. It keeps a template of your face (numbers, no photo) for up to five years. You can take back this yes at any time: delete your face in the app. The scrambled copies stay until five years after Didit first kept your face.',
+  'One ID, one seed. Until then no other seed can get an ID signature with the same ID, even if you delete your face. Keep your 24 words safe.',
+  'The price. Held on your card through Stripe and taken only if the check gives you a new signature. One payment covers up to three tries in the 22 hours after you pay, and a hold that is not taken is usually released within 24 hours of paying.',
+  'The privacy notice has the full detail.',
+].join('\n')
 
-/** The face check's consent screen: what an app shows before the face check, served in `GET /` as `face.consent`. */
-export const FACE_CONSENT =
-  "Forest checks your face to count each person once. The check is free, once, with up to three selfies. Didit, our provider, takes your selfie and a short video, checks that you are a live person, compares your face with the faces it keeps, and estimates your age: a face it estimates under 16 is refused, and you can use your ID instead. A face estimated at 16 or 17, or given no estimate, passes this check; the ID check is the one that refuses anyone under 18. Usually an hour after you pass, Didit deletes the photos and the video. It keeps a template of your face (numbers, no photo) until five years after it first kept it, or until you delete it in the app, which usually takes 28 days. A check that does not pass is usually deleted within a day. Our verifier makes 128 numbers from your selfie and signs them. The 128 numbers stay only with you, beside your signature. Our verifier keeps your number, the signature and a one-way hash of what the check saw, with no end date, so it can hand back a signature you lose. If an ID check later shows you are under 18 while Didit still keeps your face, it forgets that signature and its hash, and Didit deletes your face. It keeps no face. Forest is run by the Open Forest Foundation, and its privacy notice has the full detail."
+/** The face check's consent screen: what an app shows before the face check, served in `GET /` as `face.consent`, its rows as `consent`'s. */
+export const FACE_CONSENT = [
+  'What we take. A selfie and a short video.',
+  'Why. To count each person once. Didit, our provider, checks that you are a live person, compares your face with the faces it keeps, and estimates your age: a face it estimates under 16 is refused.',
+  'Who has it. Didit, for the Open Forest Foundation, which runs Forest. Our verifier makes 128 numbers from your selfie and signs them: they stay only with you. It keeps your number and a record of your signature, with no end date, and no face.',
+  'How long. Usually an hour after you pass, Didit deletes the photos and the video. It keeps a template of your face (numbers, no photo) for up to five years. You can take back this yes at any time: delete your face in the app.',
+  'The privacy notice has the full detail.',
+].join('\n')
 
 /** What an app shows before the person asks to delete their face (`POST /delete`), served in `GET /` as `face.deletion`. */
 export const DELETION =
@@ -57,6 +71,8 @@ export type Config = {
   diditBaseUrl: string
   /** `sface`, or `stand-in`: one fixed embedding, only with a stand-in Didit on this machine. */
   faceModel: 'sface' | 'stand-in'
+  /** Free face checks closed by hand, whatever Didit's balance (`FACE_CLOSED=true`). */
+  faceClosed: boolean
   /** The gifts: the host's origin and how many of its credits each check gives. Unset: none. */
   gift?: Gift
   /** The origins an app may ask the person to come back to after a check (`returnUrl`); empty for none. */
@@ -145,6 +161,8 @@ export function readConfig(env: Record<string, string | undefined> = process.env
   const appOrigins = (env.APP_ORIGINS ?? '').split(',').map((o) => o.trim()).filter(Boolean).map((o) => origin('APP_ORIGINS', o))
   const faceModel = env.FACE_MODEL || 'sface'
   if (faceModel !== 'sface' && faceModel !== 'stand-in') throw new Error('FACE_MODEL is sface or stand-in')
+  const faceClosed = env.FACE_CLOSED || 'false'
+  if (faceClosed !== 'true' && faceClosed !== 'false') throw new Error('FACE_CLOSED is true or false')
   const diditBaseUrl = env.DIDIT_BASE_URL || 'https://verification.didit.me'
   if (faceModel === 'stand-in' && !onThisMachine(diditBaseUrl)) {
     throw new Error('FACE_MODEL=stand-in is for a stand-in Didit on this machine only: DIDIT_BASE_URL is not on loopback')
@@ -157,6 +175,7 @@ export function readConfig(env: Record<string, string | undefined> = process.env
     diditStrongWorkflowId: env.DIDIT_STRONG_WORKFLOW_ID!,
     diditBaseUrl,
     faceModel,
+    faceClosed: faceClosed === 'true',
     gift,
     appOrigins,
     stripe,
@@ -230,12 +249,13 @@ export async function startVerifier(
 
   const gift = config.gift && { gift: config.gift, sponsor }
   const log = overrides.log ?? ((line: string) => console.log(line))
-  const aboutWith = (price: Price | null) =>
+  const aboutWith = (price: Price | null, open: boolean) =>
     canonical({
       name: config.verifierName,
       // Each verifier key with the names of its facts, in their list's order (facts.ts), and the face
-      // check's consent screen and what an app shows before the person deletes their face.
-      face: { key: keys.face, facts: [...FACE_FACTS], consent: FACE_CONSENT, deletion: DELETION },
+      // check's consent screen, what an app shows before the person deletes their face, and whether
+      // free face checks are open now (server.ts's `faceOpen`), always there.
+      face: { key: keys.face, facts: [...FACE_FACTS], consent: FACE_CONSENT, deletion: DELETION, open },
       // Beside the ID key, as the ID check is the one sold, either way: whether it is for sale, through
       // the same Stripe its routes use, so this never says so while they answer `not_for_sale`;
       // whether its payments run on a test key; its price, as Stripe's Price says, so no app writes
@@ -255,12 +275,14 @@ export async function startVerifier(
   // The price is Stripe's to say, and the face check never waits for Stripe: the verifier starts
   // without it, asks now and at every sweep till Stripe answers, and makes no payment before.
   let price: Price | null = null
-  let about = aboutWith(null)
+  // Both texts, open and closed, made once for each price.
+  const aboutsWith = (price: Price | null) => ({ open: aboutWith(price, true), closed: aboutWith(price, false) })
+  let about = aboutsWith(null)
   const askPrice = async () => {
     if (!payments || price) return
     try {
       price = await payments.price()
-      about = aboutWith(price)
+      about = aboutsWith(price)
     } catch (error) {
       log(`verifier: Stripe has not said the ID check's price, asked again at the next sweep (${why(error)})`)
     }
@@ -280,7 +302,8 @@ export async function startVerifier(
     hashKeys,
     paymentKey,
     ways: WAYS,
-    about: () => about,
+    about: (open) => (open ? about.open : about.closed),
+    faceClosed: config.faceClosed,
     price: () => price,
     gift,
     appOrigins: config.appOrigins,

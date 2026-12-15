@@ -534,27 +534,45 @@ function timeOf(value: unknown): number | null {
 
 /**
  * Didit could not be asked, refused, or answered something other than a session. Its message names
- * no session. With an answer, its HTTP status; with a refusal, its `code`, as Didit sent it.
+ * no session. With an answer, its HTTP status; with a refusal, its `code`, as Didit sent it, and
+ * whether it refused for want of credits (`noCredits`).
  */
 export class DiditUnavailable extends Error {
   readonly status: number | undefined
   readonly codes: unknown[]
-  constructor(message: string, answer?: { status: number; codes?: unknown[] }) {
+  readonly noCredits: boolean
+  constructor(message: string, answer?: { status: number; codes?: unknown[]; noCredits?: boolean }) {
     super(message)
     this.status = answer?.status
     this.codes = answer?.codes ?? []
+    this.noCredits = answer?.noCredits ?? false
   }
 }
 
-/** Didit refused `what`: its status, and its `code` when it sent one, unless it is the key. `detail` is dropped. */
+/** What a refusal's body may hold that the verifier reads: its `code`, and its `detail` only to tell a want of credits. */
+type RefusalBody = { code?: unknown; detail?: unknown } | null
+
+/**
+ * Whether Didit refused for want of credits, as its API errors page says (docs.didit.me,
+ * integration/api-errors, Not enough credits, read in December 2026): `POST /v3/session/` answers 400
+ * with a `detail` about credits and no code, the one way it says so there; elsewhere a 402, "the check
+ * could not be paid for", or the stable code `insufficient_credits`. Didit warns that its words can
+ * change, so the 400's is the weakest sign: reworded, a new session refused this way is no longer
+ * known as wanting credits, and the face check answers as for any refusal.
+ */
+const wantsCredits = (status: number, json: RefusalBody) =>
+  status === 402 || json?.code === 'insufficient_credits' || (status === 400 && typeof json?.detail === 'string' && /\bcredits?\b/i.test(json.detail))
+
+/** Didit refused `what`: its status, its `code` when it sent one, unless it is the key, and whether it wants credits. `detail` is dropped. */
 async function refused(res: Response, what: string, key: string): Promise<DiditUnavailable> {
-  let code: unknown
+  let json: RefusalBody = null
   try {
-    code = ((await res.json()) as { code?: unknown } | null)?.code
+    json = (await res.json()) as RefusalBody
   } catch {
     // No JSON: the status alone says why.
   }
-  return new DiditUnavailable(`Didit answered ${res.status} to ${what}`, { status: res.status, codes: code === undefined || code === key ? [] : [code] })
+  const code = json?.code
+  return new DiditUnavailable(`Didit answered ${res.status} to ${what}`, { status: res.status, codes: code === undefined || code === key ? [] : [code], noCredits: wantsCredits(res.status, json) })
 }
 
 /** The largest photo the verifier takes from Didit. */

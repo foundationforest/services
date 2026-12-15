@@ -502,6 +502,30 @@ test('a session Didit does not know is no decision; anything else unexpected thr
   })
 })
 
+test("a new session refused for want of credits is known as such: Didit's 400 with a detail about credits, as its API errors page says, or a 402, or the code insufficient_credits; its words never kept; any other refusal is not", async () => {
+  const wants = async (status: number, answer: unknown) => {
+    reply = () => [status, answer]
+    let thrown: unknown
+    await assert.rejects(client().createSession({ vendorData: VENDOR_DATA }), (error: Error) => ((thrown = error), error instanceof DiditUnavailable))
+    const error = thrown as DiditUnavailable
+    assert.ok(!JSON.stringify(error).includes('top up') && !error.message.includes('credits'), 'not its detail')
+    return [error.noCredits, error.codes] as const
+  }
+  // The one answer Didit documents for POST /v3/session/: a 400, its detail alone.
+  assert.deepEqual(await wants(400, { detail: "You don't have enough credits to perform this request. Please top up at https://business.didit.me" }), [true, []])
+  assert.deepEqual(await wants(402, { detail: 'Not enough credits.', code: 'insufficient_credits' }), [true, ['insufficient_credits']])
+  assert.deepEqual(await wants(402, '<html>Payment Required</html>'), [true, []])
+  assert.deepEqual(await wants(403, { detail: 'No.', code: 'insufficient_credits' }), [true, ['insufficient_credits']])
+  // Anything else: a 400 about another thing, a contract paused, a key refused, Didit down.
+  assert.deepEqual(await wants(400, { workflow_id: ['This field is required.'] }), [false, []])
+  assert.deepEqual(await wants(400, { detail: 'Invalid vendor_data.' }), [false, []])
+  assert.deepEqual(await wants(400, ['credits']), [false, []])
+  assert.deepEqual(await wants(403, { detail: 'Paid services are paused.', code: 'contract_billing_suspended' }), [false, ['contract_billing_suspended']])
+  assert.deepEqual(await wants(403, { error: "You don't have enough credits to perform this request." }), [false, []])
+  assert.deepEqual(await wants(503, {}), [false, []])
+  assert.equal(new DiditUnavailable('Didit could not be reached').noCredits, false)
+})
+
 test('Didit\'s own age warnings are no reason of the verifier\'s: an approved ID of a 17-year-old passes Didit\'s judging, and the verifier\'s own floors refuse it later (server.ts)', () => {
   assert.equal(CODES.includes('too_young' as never), false, 'no code for it')
   const all = REASONS.flatMap(([, risks]) => [...risks]) as string[]
