@@ -14,6 +14,8 @@
 //   WAITLIST_SEGMENT    the id of the waitlist's segment at Resend: without it, there is no
 //                       waitlist
 //   MAX_WAITLIST_A_DAY  emails added to the waitlist a day (1000)
+//   SEEN_QUIET_SECONDS  seconds after POST /v1/seen in which a ping to its addresses marks no news
+//                       (20)
 //   PORT                where it listens, a port from 1 to 65535 (8080)
 
 import { resolve } from 'node:path'
@@ -42,9 +44,10 @@ const whole = (name: string, fallback: string, min: number, max: number) => {
 const sendHour = whole('SEND_HOUR', '8', 0, 23)
 const maxConfirmsADay = whole('MAX_CONFIRMS_A_DAY', '1000', 1, 10_000_000)
 const maxWaitlistADay = whole('MAX_WAITLIST_A_DAY', '1000', 1, 10_000_000)
+const seenQuietSeconds = whole('SEEN_QUIET_SECONDS', '20', 0, 3600)
 const port = whole('PORT', '8080', 1, 65_535)
 
-const notify = new Notify({ dataDir: resolve(env.DATA_DIR ?? './data'), publicUrl, appUrl, resendKey, from, sendHour, maxConfirmsADay, maxWaitlistADay, ...(webhookSecret && { webhookSecret }), ...(waitlistSegment && { waitlistSegment }) })
+const notify = new Notify({ dataDir: resolve(env.DATA_DIR ?? './data'), publicUrl, appUrl, resendKey, from, sendHour, maxConfirmsADay, maxWaitlistADay, seenQuietSeconds, ...(webhookSecret && { webhookSecret }), ...(waitlistSegment && { waitlistSegment }) })
 await notify.listen(port, true)
 console.log(`notify at ${publicUrl}, listening on port ${port}, sending from ${sendHour}:00 local, bounces ${webhookSecret ? 'taken' : 'not taken'}, waitlist ${waitlistSegment ? 'open' : 'off'}`)
 notify.run()

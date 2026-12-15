@@ -45,6 +45,8 @@ export type NotifyOptions = {
   waitlistSegment?: string
   /** Emails added to the waitlist a day. */
   maxWaitlistADay: number
+  /** Seconds after `POST /v1/seen` in which a ping to its addresses marks no news. */
+  seenQuietSeconds: number
   /** Resend's webhook signing secret: without it, `POST /v1/resend` is off. */
   webhookSecret?: string
   /** Resend's API, unless a test gives its stand-in. */
@@ -279,14 +281,21 @@ export class Notify {
   // ------------------------------------------------------------------------------------------
   // Pings, seen, stop, bounces
 
-  /** A host's ping: whether the address is held, now with news. */
+  /**
+   * A host's ping: whether the address is held. It marks news, unless the app said the address was
+   * seen within the quiet time: a host holds a ping up to 10 seconds, and pings a folder for what its
+   * own person did too, so the ping for a person's own start can land after they read it.
+   */
   ping(address: string): boolean {
-    return is32(address) && this.store.run('UPDATE addresses SET news = 1 WHERE address = ?', address) > 0
+    const quiet = this.now() - this.o.seenQuietSeconds * 1000
+    return is32(address) && this.store.run('UPDATE addresses SET news = CASE WHEN seen IS NULL OR seen <= ? THEN 1 ELSE news END WHERE address = ?', quiet, address) > 0
   }
 
+  /** `POST /v1/seen`: the addresses' news cleared, and their quiet time started again. */
   seen(addresses: string[]): void {
+    const now = this.now()
     this.store.tx(() => {
-      for (const a of addresses) this.store.run('UPDATE addresses SET news = 0 WHERE address = ?', a)
+      for (const a of addresses) this.store.run('UPDATE addresses SET news = 0, seen = ? WHERE address = ?', now, a)
     })
   }
 
@@ -351,7 +360,7 @@ export class Notify {
   // ------------------------------------------------------------------------------------------
   // The morning
 
-  /** One round, the one running if one is: unconfirmed emails past 7 days, asks past a day and an old day's count go, then each email due gets its one email. */
+  /** One round, the one running if one is: unconfirmed emails past 7 days, asks past a day, an old day's count and seen times past their quiet time go, then each email due gets its one email. */
   tick(): Promise<void> {
     this.ticking ??= this.round().finally(() => {
       this.ticking = null
@@ -368,6 +377,8 @@ export class Notify {
       s.run('DELETE FROM emails WHERE confirmed IS NULL AND asked < ?', old)
       s.run('DELETE FROM asks WHERE asked <= ?', start - DAY_MS)
       s.run('DELETE FROM confirms WHERE day <> ?', utcDay(start))
+      // When an address was last seen is kept for its quiet time, not after.
+      s.run('UPDATE addresses SET seen = NULL WHERE seen <= ?', start - this.o.seenQuietSeconds * 1000)
     })
     const due = `SELECT email, zone, lang, sent FROM emails e WHERE confirmed IS NOT NULL
       AND EXISTS (SELECT 1 FROM addresses a WHERE a.email = e.email AND a.news = 1)`

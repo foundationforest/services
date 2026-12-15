@@ -115,6 +115,7 @@ export class World {
       sendHour: 8,
       maxConfirmsADay: 1000,
       maxWaitlistADay: 1000,
+      seenQuietSeconds: 20,
       resendUrl: this.resend.url,
       now: () => this.clock,
       log: () => {},
