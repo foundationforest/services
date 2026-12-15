@@ -374,8 +374,8 @@ function rejudgeRow(c: FeedbackContext, folder: string, path: string): void {
 /**
  * A link taken away: what hangs on it (a review or a report whose handshake its folder gave, about its
  * profile id), what names its folder as subject, and its folder's own are judged again. Run inside the
- * caller's transaction. The clock takes only links nothing hangs on (count.ts); a link taken by hand
- * would need the first.
+ * caller's transaction. The clock takes only links nothing hangs on (count.ts); a link dropped by hand
+ * (`dropLinksOf`) needs the first.
  */
 export function dropLink(store: Store, folder: string, profileId: string): void {
   store.run('DELETE FROM links WHERE folder = ? AND profile_id = ?', folder, profileId)
@@ -383,6 +383,18 @@ export function dropLink(store: Store, folder: string, profileId: string): void 
   store.run('INSERT OR IGNORE INTO rejudge (folder, path) SELECT folder, path FROM feedback WHERE named = ?', folder)
   // Its own: a handshake they carry for that profile id is no longer theirs, and holds its giver's link no more.
   store.run('INSERT OR IGNORE INTO rejudge (folder, path) SELECT folder, path FROM feedback WHERE folder = ?', folder)
+}
+
+/**
+ * Every link of a folder, dropped by hand before its time (README, Links), and only while the folder
+ * does not count: one that counts keeps its link, whoever asks. How many went. Run inside the
+ * caller's transaction.
+ */
+export function dropLinksOf(store: Store, folder: string): number {
+  if (store.get('SELECT 1 FROM folders WHERE folder = ? AND counts = 1', folder)) return 0
+  const links = store.all('SELECT profile_id FROM links WHERE folder = ?', folder)
+  for (const l of links) dropLink(store, folder, String(l.profile_id))
+  return links.length
 }
 
 /**

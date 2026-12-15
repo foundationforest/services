@@ -382,6 +382,9 @@ since their handshakes reach a profile id only through that folder.
 - **Then it goes**, `linkYears` after the folder last counted with it, once nothing hangs on it.
   A link that has ended keeps the time `linkYears` gave it then: a later change of that choice
   moves only the links that end after it.
+- **Or it is dropped by hand.** Whoever runs the index can name a folder in `DROP_LINKS`. While that
+  folder does not count, its links go after each count, whatever hangs on them, and what hung on
+  them is judged again, as when a link's time comes. A folder that counts keeps its link.
 
 It is found without a walk. A link that stops gets its time to go. At the end of a count that leaves
 nothing touched, only the links whose time has come are read, by an index on that time: one that
@@ -400,7 +403,7 @@ why, in a few words:
 |---|---|
 | A folder id and an entry id | That entry of that folder is never viewed, so a listing, a review, a report or a connection it holds is not shown and does not count |
 | A folder id alone | Every entry of that folder goes, and it never counts, so it makes no new [link](#links) |
-| Neither | Nothing here: it says that something no index holds, such as a host's file, was removed |
+| Neither | Nothing here: it says that something no index holds, such as a host's file, was removed, or that a [link](#links) was dropped by hand |
 
 Each folder, and each entry of a folder, is named once. It is read at the start, as the other lists
 are, and what it names that is still held is counted again then, and goes at that count, from every
@@ -570,7 +573,7 @@ and its choices are loaded before the file is opened, so one that cannot be had 
 | `tally` | How many listings are `listed` in each `market` and `side` | While one is |
 | `shaped_with` | The shapes' commit (`shapes`) and the grid (`cells`) the listings are worked out with; while a move is worked out, where the listings still to work out again end (`at`), and the commits they, or reviews, reports and connections still to judge again, were worked out with (`before`) | Till they move |
 | `feedback` | Each current review, report and connection of a folder (`folder`, `path`): its `kind`, its entry's id (`entry`) and `time`; its folder's profile id while the folder counts (`writer`); the `subject` as given, and the folder it names (`named`); the profile id it is `about`; its `listing`, as its folder id and id; the folder that gave its handshake, when the handshake checks and is the entry's own (`giver`), and whether its signature checks (`signed`); the folder it waits on (`waits`); whether it passes every check before latest (`ranked`), and is its writer's newest (`newest`); whether it `counts`, a connection on its side, and if not `why`, with the shapes' or the handshake's words (`says`) | While its entry is current |
-| `links` | [Links](#links), in the order made (`n`): the `folder`, the profile id (`profile_id`) and its `label`; when the folder stopped counting with it (`ended`), and when it goes if nothing hangs on it then (`due`) | While its folder counts with it, then till `linkYears` have passed since and nothing hangs on it |
+| `links` | [Links](#links), in the order made (`n`): the `folder`, the profile id (`profile_id`) and its `label`; when the folder stopped counting with it (`ended`), and when it goes if nothing hangs on it then (`due`) | While its folder counts with it, then till `linkYears` have passed since and nothing hangs on it, or till it is dropped by hand |
 | `reported` | How many reports count about each profile id (`profile_id`, `reports`) | While one does |
 | `rejudge` | Each review, report or connection to judge again (`folder`, `path`): what it waited on changed, or its link went | Till it is judged |
 | `relist` | Each listing to work out again (`folder`, `id`): whether its folder counts or its label changed, or its folder went | Till it is worked out |
@@ -745,6 +748,10 @@ until one of the three files it copies changes; `GET /` dates it and each file i
   (which takes its folder) as its folder id alone, and a file or a conversation as a line with
   neither, since naming one would show it again. Once merged, this index starts again from `main`
   and drops what the line names.
+- **Links dropped by hand:** only on a request the law backs, as our privacy notice says (a court
+  order, unlawful content, a danger to the person, or a child), and only after the folder is
+  deleted. We name the folder in `DROP_LINKS`, which is kept outside the repo, and add a line to
+  `lists/removed.json` with the day and the reason and no id.
 
 ### Settings
 
@@ -758,6 +765,7 @@ counting. Devices need proofs under the new key.
 | `DATA_DIR` | `./data` | Its file goes in `index/` inside it |
 | `PORT` | `8080` | A port, from 1 to 65535 |
 | `READ_SECONDS` | `30` | Seconds from the end of one pass to the start of the next |
+| `DROP_LINKS` | none | Folder ids, spaces between: the links of each go while it does not count ([Links](#links)) |
 
 ### The image and the commands
 
@@ -789,7 +797,9 @@ loopback, and holds this README's tables and three of its promises to the code.
   its list names is checked with `checkVerificationProof`, here, whatever a host says.
 - **It has no hidden input.** Its answers come from what the hosts have served, the files in
   `lists/`, the shapes at the commit `GET /` names, GeoNames' place names as of the files `GET /`
-  names, what it remembers, published whole at the routes `GET /` lists, and the time.
+  names, what it remembers, published whole at the routes `GET /` lists, and the time. One thing
+  more can change what it remembers: a link dropped by hand, which `lists/removed.json` records
+  with its day and its reason, and no id.
 - **It keeps only what hosts serve publicly, and never a network address.**
 - **Every folder it holds can be read here, and one that does not count says why.**
 - **No sign-up, no login, no request logged.** It logs only a host it could not read, a folder it
