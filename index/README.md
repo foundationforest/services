@@ -156,9 +156,12 @@ holds, in this order; if one does not, `why` is the first that does not:
 Each listing is worked out from its current entry when its path is counted, and the folder's others
 again, from the entries held, with nothing viewed, when whether the folder counts or its label
 changes. Those others are queued in the count's one write and worked out after it, about 50 ms at a
-time with requests answered between, and so are the listings of a folder that went. Till a queued
-one is worked out it shows as not listed, `why` `folder`: no listing shows as listed once its folder
-has stopped counting. When `SHAPES` or `cellDegrees` changes, every listing is worked out again the same way,
+time with requests answered between, before any other folder is counted, and so are the listings of
+a folder that went. Till a queued one is worked out it shows as not listed, `why` `folder`, with no
+market, role or side: no listing shows as listed once its folder has stopped counting. The numbers
+of listings listed (`GET /`, `GET /v1/markets`, a folder's own) follow as each is worked out, and a
+listing's own change, an edit or a delete, shows when it is put, within its folder's count. When
+`SHAPES` or `cellDegrees` changes, every listing is worked out again the same way,
 from the one held last back to the first, a few hundred at a time with requests answered between; till then, some
 were worked out with the commits it moves from, and the answers say so.
 
@@ -813,16 +816,18 @@ loopback, and holds this README's tables and three of its promises to the code.
 - Checking runs in JavaScript on one core: about 6 ms a profile entry, 1.3 ms any other entry, 6 ms
   a handshake and 17 ms a verification proof, so a first read of a large host takes a while, and a new profile
   entry that changes its keys, `start` or hosts, which views its whole folder again, takes about 1.3
-  s in a folder of 1,000 listings. A folder whose count changes whether it counts, its profile id or
-  its label judges again its own reviews, reports and connections as well as its listings, from
-  what is held.
+  s in a folder of 1,000 listings. A folder whose count changes whether it counts or its label works
+  out its listings again, and one that changes either, or its profile id, judges again its own
+  reviews, reports and connections, all from what is held.
 - The [indexes standard](https://github.com/foundationforest/standards/blob/main/indexes/README.md) measured about 80 ms to check a reports proof for 24 labels and 17 ms to check a trust proof.
 - When a folder gets or loses a link, what waits on it is queued in one write, about 4 ms for
   10,000. A folder's own reviews, reports and connections are judged after its count, about 50 ms at
   a time, so 10,000 with handshakes take 15 to 20 s to show what changed. Its listings follow the
   same way: when a folder of 2,000 starts or stops counting they take about 0.4 s to be worked out,
-  and show as not listed meanwhile. Marking the paths a whole count puts, and queueing a folder's
-  listings, are one write each, about 4 ms and 3 ms for 10,000.
+  and show as not listed meanwhile. What stays in the count's one transaction grows with the folder,
+  a few thousandths of a ms a line: marking the paths a whole count puts and queueing a folder's
+  listings are one write each, about 4 ms and 3 ms for 10,000, and the entries a count drops go one
+  by one, about 34 ms for 10,000.
 - After its lists change, its answers follow the old lists till the next count ends, while `GET /`
   shows the new ones at once.
 - If its clock steps back, an entry it counted while up to ten minutes ahead keeps counting till its

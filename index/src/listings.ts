@@ -353,21 +353,23 @@ export type ListingToPut = { id: string; current: { id: string; fields: Fields }
 /**
  * A folder's listings at the paths its count worked out, put after the count's transaction, paced
  * (feedback.ts's `paced`): each path's `touched_at` row goes in the transaction that puts it, so a
- * stop leaves the rest to count again, and when `again` its `relist` row goes too, since it is worked
- * out now. Whether it got through them all.
+ * stop leaves the rest to count again. One queued to work out again is worked out here, whatever
+ * `again` says: after a stop the count that takes it up no longer sees what its folder changed. Its
+ * `relist` row goes with it. Whether it got through them all.
  */
 export function putListingsPaced(c: ListingContext & { stop?: AbortSignal }, folder: string, items: ListingToPut[], state: FolderState, again: boolean): Promise<boolean> {
   return paced(c, items, (i) => {
-    putListing(c, folder, i.id, i.current, state, again)
+    putListing(c, folder, i.id, i.current, state, again || waits(c.store, folder, i.id))
     c.store.run('DELETE FROM touched_at WHERE folder = ? AND path = ?', folder, LISTINGS + i.id)
-    if (again) c.store.run('DELETE FROM relist WHERE folder = ? AND id = ?', folder, i.id)
+    c.store.run('DELETE FROM relist WHERE folder = ? AND id = ?', folder, i.id)
   })
 }
 
 /**
  * Every listing of a folder queued to work out again (`relistQueued`): its folder changed what it
  * counts as, or went, not the entry. One write, however many it holds; till each is worked out it is
- * shown as not listed (`waits`).
+ * shown as not listed (`waits`). The queue is emptied before any other folder is counted (count.ts),
+ * so a place one of them gives up in newest-first order is free for the next listing put.
  */
 export function relistFolder(store: Store, folder: string): void {
   store.run('INSERT OR IGNORE INTO relist (folder, id) SELECT folder, id FROM listings WHERE folder = ?', folder)
@@ -494,17 +496,17 @@ export function listingAnswer(store: Store, row: Row, fields: Fields | null, rea
   // Only hosts this index reads: a profile entry can name any origin.
   const hosts = f ? (JSON.parse(String(f.hosts)) as string[]).filter((h) => read.includes(h)) : []
   const open = fields !== null && fields.locked === undefined
-  // Listed by a row from before its folder changed or went, and not worked out again yet: not listed, as its folder stands.
-  const stale = row.listed === 1 && waits(store, row.folder, row.id)
+  // A row from before its folder changed or went, not worked out again yet: not listed, and no market, role or side of its old label.
+  const stale = waits(store, row.folder, row.id)
   return {
     folder: row.folder,
     id: row.id,
     entry: row.entry,
     time: Number(row.time),
     label: f?.label ?? null,
-    market: row.market ?? null,
-    role: row.role ?? null,
-    side: row.side ?? null,
+    market: stale ? null : (row.market ?? null),
+    role: stale ? null : (row.role ?? null),
+    side: stale ? null : (row.side ?? null),
     profileId: f?.counts === 1 ? f.profile_id : null,
     by: by(store, f?.counts === 1 ? String(f.profile_id) : null),
     listed: row.listed === 1 && !stale,

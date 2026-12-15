@@ -79,8 +79,8 @@
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { type Entry, MAX_FUTURE_MS, PROFILE_PATH, checkProfileSignature, hostsOf, isDelete, isNewer, keysOf, readEntry, startOf, viewFolder } from '@foundationforest/hosts'
 import { checkVerificationProof } from '@foundationforest/verifiers'
-import { type FeedbackContext, type ToPut, type WriterState, carriesHandshake, dueLinks, handshakeSigned, linkFolder, putPaced, rejudgeFolder, writerOf } from './feedback.ts'
-import { type ListingContext, type ListingToPut, putListingsPaced, relistFolder } from './listings.ts'
+import { carriesHandshake, dueLinks, type FeedbackContext, handshakeSigned, judgeQueued, linkFolder, putPaced, rejudgeFolder, type ToPut, writerOf, type WriterState } from './feedback.ts'
+import { type ListingContext, type ListingToPut, putListingsPaced, relistFolder, relistQueued } from './listings.ts'
 import type { Removed, Verifier } from './lists.ts'
 import { keepIndexProofs, updateTotals } from './index-proofs.ts'
 import { LISTINGS, PROOFS, isListing, kindOf } from './paths.ts'
@@ -154,6 +154,9 @@ export async function countTouched(c: CountContext): Promise<void> {
   }
   if (c.stop?.aborted || failed || store.get('SELECT 1 FROM touched UNION ALL SELECT 1 FROM touched_at LIMIT 1')) return
   await checkSeen(c)
+  // What is queued to judge again is judged first: a review about to count keeps the link it hangs on.
+  await judgeQueued({ store, ...c.feedback, ...(c.stop && { stop: c.stop }) })
+  if (c.stop?.aborted) return
   await dueLinks({ store, ...c.feedback, now: c.now, ...(c.stop && { stop: c.stop }) })
 }
 
@@ -222,10 +225,15 @@ function forget(c: CountContext, folder: string): ToPut[] {
 /** What a count's transaction left to put after it, with the folder's state: its listings, its reviews, reports and connections, and whether each kind is put again though its entry is the same. */
 type Left = { listings: ListingToPut[]; relist: boolean; items: ToPut[]; state: WriterState; again: boolean }
 
-/** The listings, then the reviews, reports and connections a count left, put paced, then the count is done. */
+/**
+ * The listings, then the reviews, reports and connections a count left, put paced, then the count is
+ * done. The listings it queued are worked out before the next folder is counted: a place one gives
+ * up in newest-first order is then free for a listing the next folder puts.
+ */
 async function finish(c: CountContext, folder: string, viewed: number, left: Left): Promise<void> {
   const stop = c.stop && { stop: c.stop }
   if (!(await putListingsPaced({ store: c.store, ...c.listings, ...stop }, folder, left.listings, left.state, left.relist))) return
+  await relistQueued({ store: c.store, ...c.listings, ...stop })
   const finished = await putPaced({ store: c.store, ...c.feedback, ...stop }, folder, left.items, left.state, left.again)
   if (finished) c.afterCount?.(folder, viewed)
 }

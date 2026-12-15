@@ -23,6 +23,8 @@ const N = 400
 const L = roleAsking(['text'])
 const words = fieldOf(L.label, 'text')
 const lister = await person(133, L.label)
+// Two more folders of listings, in the order a count takes them.
+const [early, late] = (await Promise.all([person(134, L.label), person(135, L.label)])).sort((a, b) => (a.folder < b.folder ? -1 : 1)) as [Person, Person]
 const listing = (i: number) => entry(lister.writer, `listing/l${i}`, { [words.name]: `a thing number ${i} for sale in town` }, T + 10 + i)
 
 /** What the index works out of them, as its tables keep it. */
@@ -269,7 +271,7 @@ test('a stop while listings are worked out goes on from there, none shows as lis
   assert.deepEqual((await get(paced.url, `/v1/listings?folder=${lister.folder}`)).body.listings, [])
   assert.deepEqual((await get(paced.url, `/v1/listings?market=${L.market}`)).body.listings, [])
   const one = (await get(paced.url, `/v1/listings/${lister.folder}/${stale[0]}`)).body
-  assert.deepEqual([one.listed, one.why, one.says], [false, 'folder', null])
+  assert.deepEqual([one.listed, one.why, one.says, one.market, one.role, one.side], [false, 'folder', null, null, null, null])
   const folder = (await get(paced.url, `/v1/folders/${lister.folder}`)).body
   assert.deepEqual([folder.counts, folder.listings.listed], [false, 0])
   await passes(paced.index)
@@ -346,4 +348,53 @@ test('a stop while a folder that started again is put, listings and reviews, lea
   }
   assert.equal(whole.index.store.all('SELECT 1 FROM listings WHERE folder = ?', lister.folder).length, N / 2)
   assert.equal(whole.index.store.all('SELECT 1 FROM feedback WHERE folder = ?', buyer.folder).length, N / 2)
+})
+
+test('a place a queued listing gives up is free for the next folder counted, stopped in between or not', async (t) => {
+  // One ms of newest-first order, full: 1,024 listings of the folder counted first, all at one time.
+  const FULL = 1024
+  const at = T + 50
+  const served: Entry[] = []
+  const host = await fakeHost((after) => pagesOf(served, 600)(after))
+  t.after(() => host.server.close())
+  served.push(profileOf(early, [host.url], T), await ownProof(early, T), profileOf(late, [host.url], T), await ownProof(late, T))
+  for (let i = 0; i < FULL; i++) served.push(entry(early.writer, `listing/f${i}`, { [words.name]: `a full place ${i}` }, at))
+
+  const whole = await startIndex([host.url], { dataDir: scratch(), now: () => NOW })
+  const dataDir = scratch()
+  const first = await startIndex([host.url], { dataDir, now: () => NOW })
+  t.after(async () => {
+    await close(whole.index)
+    await close(first.index)
+  })
+  await passes(whole.index)
+  await passes(first.index)
+  await close(first.index)
+  assert.equal(whole.index.store.all('SELECT 1 FROM listings WHERE listed = 1').length, FULL)
+
+  // The first folder stops counting, and the second posts one listing at that same ms, in one page.
+  served.push(entry(early.writer, PROOFS + face.key, null, T + 500), entry(late.writer, 'listing/new', { [words.name]: 'the one that needs a place' }, at))
+  const one = (index: Index) => index.store.get('SELECT listed, why FROM listings WHERE folder = ? AND id = ?', late.folder, 'new')
+  await passes(whole.index)
+  assert.deepEqual({ ...one(whole.index) }, { listed: 1, why: null })
+
+  // The same on a file whose index stops right after the first folder's own transaction, its listings queued.
+  const stopping = await startIndex([host.url], { dataDir, now: () => NOW })
+  t.after(() => close(stopping.index))
+  let stop: Promise<void> | undefined
+  const tx = stopping.index.store.tx.bind(stopping.index.store)
+  stopping.index.store.tx = <T>(fn: () => T): T => {
+    const out = tx(fn)
+    if (!stop && stopping.index.store.get('SELECT 1 FROM relist LIMIT 1')) stop = close(stopping.index)
+    return out
+  }
+  await passes(stopping.index).catch(() => undefined)
+  assert.ok(stop, 'it stopped itself')
+  await stop
+  const next = await startIndex([host.url], { dataDir, now: () => NOW })
+  t.after(() => close(next.index))
+  assert.ok(next.index.store.all('SELECT 1 FROM relist').length > 0, 'listings were left queued')
+  await passes(next.index)
+  assert.deepEqual({ ...one(next.index) }, { listed: 1, why: null })
+  assert.deepEqual(listed(next.index), listed(whole.index))
 })

@@ -226,6 +226,8 @@ export class Index {
     const stop = this.stopping.signal
     await relist({ store: s, ...listings, stop, turn: nextTurn })
     await judgeMove({ store: s, ...feedback, stop })
+    // What a stop left queued is worked out before anything is counted, as a count works out its own.
+    await relistQueued({ store: s, ...listings, stop })
     await countTouched({
       store: s,
       indexKey: this.publication.key,

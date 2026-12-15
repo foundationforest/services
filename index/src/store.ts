@@ -245,8 +245,10 @@ const FOURTH = `
 
 // Layout 5. A folder that changes what it counts as, or goes, no longer has its listings worked out
 // in its count's transaction: each is queued here in one write and worked out after (listings.ts).
+// A count asks for a folder's first entry dated ahead of the clock: by this index it reads one row, not the folder.
 const FIFTH = `
   CREATE TABLE relist (folder TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (folder, id)) WITHOUT ROWID;
+  CREATE INDEX entries_ahead ON entries (folder, time);
 `
 
 /** Every layout, in order; a later step adds one at the end. */
