@@ -8,7 +8,7 @@
   1. **Real people only.** A profile counts when it proves a checked person is behind it. A face check gives a confidence of 75 out of 100, a government ID 95. Anyone else can be read but counts for nothing.
   2. **Trust is about the person.** It comes from people who know you: connections both sides confirm, each weighed by how trusted that person is. It is earned once, on your People profile, and a proof carries it to your other profiles.
   3. **Reports take trust away.** A report says someone dealt dishonestly. It counts only with a handshake, the signed note the other side gave you, so nobody can report a stranger. One report weighs as much as three connections, and reports follow the person across all their profiles. The proof of that is good for 30 days: a profile that stops renewing it shows as outdated.
-  4. **Who you vouch for counts.** If people you connected with get reported, your own voice weighs less.
+  4. **Your connections count.** If people you connected with get reported, your own voice weighs less.
   5. **Ratings are about the work.** A review is a score and words, in one market. It counts only with a handshake too, once per writer, weighed by the writer's voice. Reviews never change trust.
 - **Why it stays good:** It holds nothing of yours, so the only thing that keeps you is that its answers are good. Everything it reads is public, so anyone can run another index on the same data. This one is free, paid for by the foundation's other services, and no place in its results can be bought.
 - **Holds:** No hidden input. No sign-up, no login, no request logged. Every folder it holds can be read, with the reason when it does not count. ([Promises](#promises))
