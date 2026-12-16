@@ -25,7 +25,8 @@ import { captionOf, heldFields, listingAnswer, namer, shapesOf } from './listing
 import { KEPT, LISTINGS, PROOFS, isListing } from './paths.ts'
 import { CREDIT, type Places } from './places.ts'
 import { by } from './publication.ts'
-import { CSS, FONT, type ListingShown, type PageContext, type ReviewsShown, type SearchShown, listingPage, notePage, pageHeaders, searchPage, searchParams, wantsHtml } from './pages.ts'
+import { loadIcons } from './icons.ts'
+import { CSS, FONT, type ListingShown, type PageContext, type ReviewsShown, type SearchShown, listingPage, notePage, orderOf, pageHeaders, searchPage, searchParams, wantsHtml } from './pages.ts'
 import { NO_PLACE, parseQuery, search } from './search.ts'
 import type { Row, Store } from './store.ts'
 
@@ -105,6 +106,8 @@ const SEGMENTS: Record<string, number[]> = { reports: [0], trust: [0], folders: 
 const ENDS: Record<string, string[]> = { folders: ['feedback'], profiles: ['reviews', 'connections'], listings: ['reviews'] }
 
 export function serve(index: Index): Server {
+  // The pages' icons, read once: the fixed ones and each market's at the pinned shapes.
+  loadIcons(index.pinned.shapes.directory.markets.map((m) => m.icon))
   return createServer((req, res) => answer(index, req, res))
 }
 
@@ -518,9 +521,18 @@ function answerPage(index: Index, req: IncomingMessage, res: ServerResponse, url
   return true
 }
 
-/** The search page, from the answer GET /v1/listings gives to the same parameters. */
+/**
+ * The search page, from the answer GET /v1/listings gives to the same parameters. In one market with
+ * no order asked, the page lists Top rated, the order the index ranks by; till its first numbers are
+ * published there is no Top rated, and it lists Newest instead of saying it cannot.
+ */
 function searchAnswerPage(index: Index, c: PageContext, params: URLSearchParams): [number, string] {
-  const out = listings(index, params)
+  let order = orderOf(params)
+  let out = listings(index, order === 'top' && !params.has('order') ? new URLSearchParams([...params, ['order', 'top']]) : params)
+  if (out.status === 503 && !params.has('order')) {
+    order = 'newest'
+    out = listings(index, new URLSearchParams([...params, ['order', 'newest']]))
+  }
   const body = out.body as { why?: string; error?: string }
   // A refusal in a person's words: a place it does not know as such, any other with the API's own why
   // beneath, for a developer. The JSON's 400 and its why do not change.
@@ -532,9 +544,9 @@ function searchAnswerPage(index: Index, c: PageContext, params: URLSearchParams)
         : out.status !== 400
           ? { said: 'This index could not answer this search. Try again in a moment.' }
           : body.why === NO_PLACE
-            ? { said: `No place found for "${params.get('where') ?? ''}". Try a town's name.` }
+            ? { said: `No place found for "${params.get('where') ?? ''}". Try a town's name.`, place: true }
             : { said: 'This search could not be read.', ...(body.why !== undefined && { why: body.why }) }
-  return [out.status, searchPage(c, params, shown, markets(index).markets)]
+  return [out.status, searchPage(c, params, shown, markets(index).markets, order)]
 }
 
 /** A listing's page, from the answer GET /v1/listings/<folder id>/<listing id> gives, and its person's reviews from theirs. */

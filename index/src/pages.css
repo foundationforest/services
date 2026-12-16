@@ -1,6 +1,7 @@
 /* The index's pages: one look with the Forest app. Night is cream on green, Paper is green on
-   cream, and the device decides which: no switch, and no script anywhere. The values are the app's
-   (app/screens/look/tokens.css), copied, since the index and the app share a look and no code.
+   cream, and the device decides which: no switch, and no script anywhere. The values and the
+   market colours are the app's (app/screens/look/tokens.css), copied, since the index and the app
+   share a look and no code. The market icons are Phosphor's, as the app draws them.
    The index serves this file at /pages.css and the font at /figtree.woff2: Figtree, variable, its
    Latin part, from @fontsource-variable/figtree, under the SIL Open Font License 1.1, whose text
    comes with that package. */
@@ -30,7 +31,7 @@
   --danger: #ef9a82;
   color-scheme: dark;
 
-  /* Markets. Deep: an offer, cream words on it. Light: a request, green words on it. */
+  /* Markets. Deep: an offer, cream on it. Light: a request, green on it. */
   --lavender: #6d54c8; --lavender-light: #cdbde9;
   --coral: #bc4c2a;    --coral-light: #f0a48e;
   --lime: #95660f;     --lime-light: #d3e49a;
@@ -43,7 +44,7 @@
 
   --font: 'Figtree', system-ui, sans-serif;
   --radius-card: 22px;
-  --radius-field: 16px;
+  --radius-tile: 18px;
   --pill: 52px;
   --pad: 20px;
 }
@@ -62,7 +63,7 @@
     --btn-bg: #123b2b;
     --btn-fg: #f7f3e8;
     --ghost-border: 1.5px solid rgba(18, 59, 43, 0.4);
-    --on: rgba(18, 59, 43, 0.1);
+    --on: rgba(18, 59, 43, 0.08);
     --danger: #b8432a;
     color-scheme: light;
   }
@@ -70,134 +71,134 @@
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--fg);
-  font: 400 16px/1.5 var(--font);
-  -webkit-font-smoothing: antialiased;
-}
+body { margin: 0; background: var(--bg); color: var(--fg); font: 400 16px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
 a { color: inherit; }
 h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
 img { display: block; max-width: 100%; }
+svg { flex: none; }
 :focus-visible { outline: 2px solid var(--fg); outline-offset: 3px; }
 .mute { color: var(--mute); }
 .hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* The strip: one line on every page while a notice is set. The inverse of the page, so it is seen
-   in both modes without a colour of its own. */
-.strip {
-  padding: 9px var(--pad);
-  background: var(--btn-bg);
-  color: var(--btn-fg);
-  font-size: 13.5px;
-  font-weight: 600;
-  line-height: 1.35;
-  text-align: center;
-}
+/* A market's colour, deep for an offer and light for a request. */
+.m-lavender { --m: var(--lavender); --m-light: var(--lavender-light); }
+.m-coral { --m: var(--coral); --m-light: var(--coral-light); }
+.m-lime { --m: var(--lime); --m-light: var(--lime-light); }
+.m-sky { --m: var(--sky); --m-light: var(--sky-light); }
+.m-pink { --m: var(--pink); --m-light: var(--pink-light); }
+.m-orchid { --m: var(--orchid); --m-light: var(--orchid-light); }
+.m-teal { --m: var(--teal); --m-light: var(--teal-light); }
+.deep { background: var(--m); color: var(--on-deep); }
+.light { background: var(--m-light); color: var(--on-light); }
+
+/* The banner: one line on top of every page while a notice is set, the inverse of the page. */
+.banner { padding: 8px 14px; background: var(--btn-bg); color: var(--btn-fg); font-size: 13px; font-weight: 600; line-height: 1.35; text-align: center; }
 
 .wrap { max-width: 1160px; margin: 0 auto; padding: 0 var(--pad); }
-
-.top { display: flex; align-items: center; justify-content: space-between; height: 68px; }
-.top .mark { display: block; }
+.top { display: flex; align-items: center; justify-content: space-between; height: 64px; }
 .top a { display: inline-flex; align-items: center; text-decoration: none; }
 .top .to-app { height: 38px; padding: 0 16px; border: var(--ghost-border); border-radius: 999px; font-size: 14.5px; font-weight: 700; }
 
-/* Pieces */
-.btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  height: var(--pill); padding: 0 26px; border: 0; border-radius: 999px;
-  background: var(--btn-bg); color: var(--btn-fg);
-  font: 700 16.5px/1 var(--font); text-decoration: none; cursor: pointer;
-}
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: var(--pill); padding: 0 26px; border: 0; border-radius: 999px; background: var(--btn-bg); color: var(--btn-fg); font: 700 16.5px/1 var(--font); text-decoration: none; cursor: pointer; }
 .card { background: var(--card-bg); border: var(--card-border); border-radius: var(--radius-card); box-shadow: var(--card-shadow); }
-.tag {
-  display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 999px;
-  font-size: 13.5px; font-weight: 700; white-space: nowrap;
-}
-.tag.deep { color: var(--on-deep); }
-.tag.light { color: var(--on-light); }
-.m-lavender.deep { background: var(--lavender); } .m-lavender.light { background: var(--lavender-light); }
-.m-coral.deep { background: var(--coral); }       .m-coral.light { background: var(--coral-light); }
-.m-lime.deep { background: var(--lime); }         .m-lime.light { background: var(--lime-light); }
-.m-sky.deep { background: var(--sky); }           .m-sky.light { background: var(--sky-light); }
-.m-pink.deep { background: var(--pink); }         .m-pink.light { background: var(--pink-light); }
-.m-orchid.deep { background: var(--orchid); }     .m-orchid.light { background: var(--orchid-light); }
-.m-teal.deep { background: var(--teal); }         .m-teal.light { background: var(--teal-light); }
-.chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: 999px; background: var(--on); font-size: 13.5px; font-weight: 600; white-space: nowrap; }
-.chip svg { flex: none; }
 .said { padding: 12px 16px; border-radius: 16px; background: var(--on); font-size: 15px; }
 
-/* Search: one bar, words and a place, on a phone and on a laptop */
-.find { display: grid; grid-template-columns: 1.3fr 1fr auto; align-items: center; margin: 4px 0 22px; padding: 5px; border: var(--field-border); border-radius: 999px; background: var(--field-bg); }
-.find:focus-within { border-color: var(--fg); }
-.find label { min-width: 0; padding: 0 0 0 16px; }
-.find label + label { border-left: 1px solid var(--line); padding-left: 14px; }
-.find input { width: 100%; height: 44px; padding: 0; border: 0; outline: 0; background: none; color: var(--fg); font: 500 16.5px/1.4 var(--font); }
-.find input::placeholder { color: var(--mute); opacity: 1; font-weight: 400; }
-.find .btn { width: 44px; height: 44px; padding: 0; }
-.find .btn span { display: none; }
+/* Search: the app's search pill, and the place under it. */
+.find { display: grid; gap: 10px; margin: 2px 0 22px; }
+.bar { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 6px 0 18px; border: var(--field-border); border-radius: 999px; background: var(--field-bg); }
+.bar:focus-within { border-color: var(--fg); }
+.bar > svg { color: var(--mute); }
+.bar input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; color: var(--fg); font: 500 16.5px/1.4 var(--font); }
+.bar input::placeholder { color: var(--mute); opacity: 1; font-weight: 400; }
+.bar input::-webkit-search-cancel-button { display: none; }
+.go { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: var(--btn-bg); color: var(--btn-fg); cursor: pointer; }
+.near { display: flex; align-items: center; gap: 4px; }
+.near details { min-width: 0; }
+.near summary { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px 0 10px; border-radius: 999px; font-size: 15px; font-weight: 600; cursor: pointer; list-style: none; }
+.near summary::-webkit-details-marker { display: none; }
+.near summary:hover, .near details[open] summary { background: var(--on); }
+.near summary .caret { color: var(--mute); }
+.near details[open] .caret { transform: rotate(180deg); }
+.near .field { display: flex; gap: 8px; margin-top: 8px; }
+.near .field input { flex: 1; min-width: 0; height: 44px; padding: 0 16px; border: var(--field-border); border-radius: 999px; background: var(--field-bg); color: var(--fg); font: 500 16px/1.4 var(--font); outline: 0; }
+.near .field input:focus { border-color: var(--fg); }
+.near .field .btn { height: 44px; padding: 0 20px; font-size: 15.5px; }
+.near .clear { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: var(--mute); }
+.near .clear:hover { background: var(--on); color: var(--fg); }
 
-/* The front page: a tile for each market that has something */
-.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 30px; }
-.tile { display: grid; align-content: end; gap: 2px; min-height: 104px; padding: 14px 16px; border-radius: var(--radius-card); color: var(--on-deep); text-decoration: none; }
-.tile b { font: 700 18px/1.2 var(--font); letter-spacing: -0.01em; }
-.tile span { font-size: 13.5px; opacity: 0.86; }
+/* The front page: a tile for each market that has something, as the app draws them, with its icon
+   big behind. On a phone two rows that slide sideways, so the newest show on the first screen. */
+.tiles { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 92px); grid-auto-columns: 44%; gap: 10px; margin: 0 calc(var(--pad) * -1) 28px; padding: 0 var(--pad) 2px; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-inline: var(--pad); scrollbar-width: none; }
+.tiles::-webkit-scrollbar { display: none; }
+.tile { position: relative; display: grid; align-content: space-between; overflow: hidden; padding: 13px 14px 12px; border-radius: var(--radius-tile); text-decoration: none; scroll-snap-align: start; }
+.tile .big { position: absolute; right: -14px; bottom: -18px; width: 86px; height: 86px; opacity: 0.17; }
+.tile b { position: relative; display: block; font: 700 16px/1.2 var(--font); letter-spacing: -0.005em; }
+.tile span { position: relative; display: block; margin-top: 2px; font-size: 12.5px; opacity: 0.85; }
 
-/* A search's markets: a row of links */
-.markets { display: flex; gap: 8px; margin: 0 calc(var(--pad) * -1) 22px; padding: 0 var(--pad) 4px; overflow-x: auto; scrollbar-width: none; }
+/* A search's markets: a row of chips, each with its icon. */
+.markets { display: flex; gap: 8px; margin: 0 calc(var(--pad) * -1) 20px; padding: 0 var(--pad) 2px; overflow-x: auto; scrollbar-width: none; }
 .markets::-webkit-scrollbar { display: none; }
-.markets a { flex: none; display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 15px; border: var(--ghost-border); border-radius: 999px; font-size: 14.5px; font-weight: 600; text-decoration: none; white-space: nowrap; }
-.markets a[aria-current] { border-color: transparent; background: var(--btn-bg); color: var(--btn-fg); }
-.markets a small { font-size: 13px; font-weight: 500; opacity: 0.7; }
+.markets a { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 14px 0 11px; border: var(--ghost-border); border-radius: 999px; font-size: 14.5px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.markets a.all { padding-left: 14px; }
+.markets a[aria-current] { border-color: transparent; }
+.markets a.all[aria-current] { background: var(--btn-bg); color: var(--btn-fg); }
 
 .head { display: grid; gap: 10px; margin-bottom: 14px; }
 .head h1 { font: 700 26px/1.15 var(--font); letter-spacing: -0.015em; text-wrap: balance; }
-.sort { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14.5px; font-weight: 600; }
+.sort { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 18px; font-size: 14.5px; font-weight: 600; }
 .sort ul { display: flex; gap: 4px; }
 .sort a { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border-radius: 999px; color: var(--mute); text-decoration: none; }
 .sort a[aria-current] { background: var(--on); color: var(--fg); }
 
-/* A result: its kind, its title with the price beside it, then one quiet line */
+/* A result: its picture, or its market's icon on its market's colour, then the title with the
+   price, then one quiet line. */
 .results { display: grid; gap: 10px; }
-.result { position: relative; display: flex; gap: 14px; padding: 14px 16px; align-items: flex-start; }
-.result .thumb { flex: none; width: 64px; height: 64px; border-radius: 12px; object-fit: cover; background: var(--on); }
-.result .text { flex: 1; display: grid; gap: 5px; min-width: 0; }
-.result .tag { justify-self: start; height: 24px; padding: 0 10px; font-size: 12.5px; }
-.result .line { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
-.result h2 { font: 700 18px/1.3 var(--font); letter-spacing: -0.01em; text-wrap: pretty; overflow-wrap: anywhere; }
+.result { position: relative; display: flex; align-items: center; gap: 14px; padding: 12px 16px 12px 12px; }
+.pic { position: relative; display: grid; place-items: center; flex: none; width: 60px; height: 60px; overflow: hidden; border-radius: 14px; }
+.pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.result .text { flex: 1; display: grid; gap: 3px; min-width: 0; }
+.result .line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.result h2 { font: 700 17px/1.3 var(--font); letter-spacing: -0.005em; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .result h2 a { text-decoration: none; }
 .result h2 a::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius-card); }
 .result .price { flex: none; font-weight: 700; white-space: nowrap; }
-.result .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; font-size: 14.5px; color: var(--mute); }
-.result .facts svg { margin-right: -2px; }
+.result .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; font-size: 14px; color: var(--mute); }
+.result .facts .req { color: var(--fg); font-weight: 600; }
+.star { display: inline-flex; align-items: center; gap: 3px; color: var(--fg); font-weight: 600; }
+.star small { color: var(--mute); font-weight: 400; font-size: inherit; }
 .more { justify-self: center; margin: 14px auto 0; display: flex; width: fit-content; background: none; color: var(--fg); border: var(--ghost-border); }
 .none { padding: 44px 0 30px; text-align: center; color: var(--mute); }
 
-/* An offer or a request */
-.back { display: inline-flex; align-items: center; gap: 6px; height: 40px; margin: 2px 0 8px -4px; font-size: 14.5px; font-weight: 600; color: var(--mute); text-decoration: none; }
+/* A listing */
+.back { display: inline-flex; align-items: center; gap: 6px; height: 40px; margin: 0 0 6px -4px; font-size: 14.5px; font-weight: 600; color: var(--mute); text-decoration: none; }
 .offer { display: grid; gap: 22px; padding-bottom: 12px; }
 .offer .main { display: grid; gap: 20px; }
-.offer .lead { display: grid; gap: 12px; }
-.offer h1 { font: 700 30px/1.12 var(--font); letter-spacing: -0.02em; text-wrap: balance; }
-.offer .facts { font-size: 16.5px; }
-.offer .facts b { font-size: 19px; font-weight: 700; color: var(--fg); }
+.lead { display: grid; gap: 8px; }
+.kind { display: flex; align-items: center; gap: 9px; font-size: 14.5px; font-weight: 600; }
+.kind .pic { width: 30px; height: 30px; border-radius: 9px; }
+.lead h1 { font: 700 30px/1.12 var(--font); letter-spacing: -0.02em; text-wrap: balance; }
+.lead .price { font: 700 22px/1.2 var(--font); }
 .photos { display: flex; gap: 10px; margin: 0 calc(var(--pad) * -1); padding: 0 var(--pad); overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
 .photos::-webkit-scrollbar { display: none; }
 .photos img { flex: none; width: 82%; aspect-ratio: 4 / 3; border-radius: 18px; object-fit: cover; background: var(--on); scroll-snap-align: center; }
 .photos img:only-child { width: 100%; }
 .words { font-size: 17px; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
 .fields { display: grid; border-top: 1px solid var(--line); }
-.fields div { display: grid; grid-template-columns: minmax(96px, 34%) 1fr; gap: 14px; padding: 13px 0; border-bottom: 1px solid var(--line); }
+.fields div { display: grid; grid-template-columns: minmax(96px, 34%) 1fr; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .fields dt { color: var(--mute); }
 .fields dd { font-weight: 600; overflow-wrap: anywhere; }
 
-.person { display: grid; gap: 14px; padding: 18px 20px; align-content: start; }
-.person .who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.person .who strong { font: 700 20px/1.2 var(--font); letter-spacing: -0.01em; }
+/* The person, as the app draws someone: an animal on their market's light disc. */
+.avatar { position: relative; display: grid; place-items: center; flex: none; width: 46px; height: 46px; border-radius: 50%; background: var(--m-light, var(--on)); color: var(--on-light); }
+.avatar.small { width: 38px; height: 38px; }
+.avatar .corner { position: absolute; right: -3px; bottom: -3px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--m); color: var(--on-deep); box-shadow: 0 0 0 2px var(--bg); }
+.person { display: grid; gap: 16px; padding: 18px 20px; align-content: start; }
+.person .who { display: flex; align-items: center; gap: 12px; }
+.person .who strong { display: block; font: 700 18px/1.2 var(--font); }
+.person .who span { font-size: 14px; color: var(--mute); }
 .nums { display: grid; grid-template-columns: repeat(3, 1fr); padding-top: 14px; border-top: 1px solid var(--line); }
-.nums div { display: flex; flex-direction: column-reverse; gap: 3px; }
+.nums div { display: flex; flex-direction: column-reverse; gap: 4px; }
 .nums div + div { padding-left: 14px; border-left: 1px solid var(--line); }
 .nums dt { font-size: 13.5px; color: var(--mute); }
 .nums dd { font: 700 28px/1 var(--font); letter-spacing: -0.02em; }
@@ -206,46 +207,50 @@ img { display: block; max-width: 100%; }
 .person .warn { color: var(--danger); font-size: 14.5px; font-weight: 600; }
 .person .what { font-size: 13.5px; color: var(--mute); }
 
-.reviews { display: grid; gap: 12px; }
-.reviews > h2 { font: 700 21px/1.25 var(--font); }
-.review { display: grid; gap: 8px; padding: 14px 18px; }
-.review header { display: flex; align-items: baseline; gap: 10px; }
-.review header strong { font-weight: 700; }
-.review header time { font-size: 14px; color: var(--mute); }
-.review header b { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font-weight: 700; }
-.review p { font-size: 15.5px; overflow-wrap: anywhere; }
+.reviews { display: grid; gap: 10px; }
+.reviews > h2 { font: 700 21px/1.25 var(--font); margin-bottom: 2px; }
+.review { display: grid; gap: 8px; padding: 14px 18px 14px 14px; }
+.review header { display: flex; align-items: center; gap: 11px; }
+.review header strong { display: block; font-weight: 700; line-height: 1.25; }
+.review header time { font-size: 13.5px; color: var(--mute); }
+.review header b { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-weight: 700; }
+.review p { font-size: 15.5px; overflow-wrap: anywhere; padding-left: 49px; }
+.tell { display: inline-flex; align-items: center; gap: 7px; font-size: 14.5px; font-weight: 600; color: var(--mute); text-decoration: none; }
+.tell:hover { color: var(--fg); }
 
 .foot { margin-top: 56px; padding: 22px 0 34px; border-top: 1px solid var(--line); display: grid; gap: 10px; font-size: 13.5px; color: var(--mute); }
-.foot p { font-size: 12.5px; }
 .foot nav { display: flex; flex-wrap: wrap; gap: 6px 18px; }
-.foot a { color: inherit; }
+.foot p { font-size: 12.5px; }
 
-/* A laptop: the bar is one piece, markets stand in a column, results sit two across, and a listing
-   has its person beside it. Not the phone page made wider. */
+/* A laptop: the search and its place on one line, the markets as a grid, results two across with
+   room to read, and a listing with its person beside it. Not the phone page made wider. */
 @media (min-width: 900px) {
   :root { --pad: 32px; }
-  .top { height: 84px; }
-  .find { max-width: 760px; margin: 6px 0 34px; padding: 7px; }
-  .find label { padding-left: 22px; }
-  .find label + label { padding-left: 20px; }
-  .find .btn { width: auto; height: 48px; padding: 0 30px; }
-  .find .btn span { display: inline; }
-  .find .btn svg { display: none; }
+  .banner { padding: 9px 20px; font-size: 13.5px; }
+  .top { height: 80px; }
+  .find { grid-template-columns: minmax(0, 640px) auto; justify-content: start; align-items: center; gap: 14px; margin: 4px 0 34px; }
+  .bar { height: 56px; }
+  .near { position: relative; }
+  .near .field { position: absolute; z-index: 2; top: 44px; left: 0; width: 360px; padding: 10px; border-radius: 22px; background: var(--bg); border: var(--card-border); box-shadow: 0 18px 40px -20px rgba(0, 0, 0, 0.5); }
 
-  .tiles { grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 44px; }
-  .tile { min-height: 132px; padding: 18px 20px; }
-  .tile b { font-size: 21px; }
-  .markets { margin: 0 0 26px; padding: 0; overflow: visible; flex-wrap: wrap; }
+  .tiles { grid-auto-flow: row; grid-template-columns: repeat(4, 1fr); grid-template-rows: none; grid-auto-rows: 108px; gap: 12px; margin: 0 0 44px; padding: 0; overflow: visible; }
+  .tile { padding: 16px 18px 14px; }
+  .tile .big { width: 104px; height: 104px; right: -16px; bottom: -22px; }
+  .tile b { font-size: 18px; }
+  .tile span { font-size: 13.5px; }
+  .markets { flex-wrap: wrap; margin: 0 0 24px; padding: 0; overflow: visible; }
 
   .head { grid-template-columns: 1fr auto; align-items: end; margin-bottom: 18px; }
   .head h1 { font-size: 32px; }
-  .results { grid-template-columns: repeat(3, 1fr); gap: 14px; }
-  .result { padding: 16px 18px; }
+  .sort { justify-content: end; }
+  .results { grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .result { padding: 14px 20px 14px 14px; }
+  .pic { width: 72px; height: 72px; }
   .more, .none { grid-column: 1 / -1; }
 
   .offer { grid-template-columns: minmax(0, 1fr) 372px; gap: 30px 56px; align-items: start; }
-  .offer .main { display: grid; gap: 26px; }
-  .offer h1 { font-size: 42px; }
+  .offer .main { gap: 26px; }
+  .lead h1 { font-size: 42px; }
   .offer .side { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: 20px; display: grid; gap: 14px; }
   .photos { display: grid; grid-template-columns: 2fr 1fr; grid-auto-rows: 1fr; margin: 0; padding: 0; overflow: visible; }
   .photos img { width: 100%; height: 100%; aspect-ratio: auto; }

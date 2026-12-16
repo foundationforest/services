@@ -22,6 +22,7 @@
     "@foundationforest/keys": "file:../standard/keys",
     "@foundationforest/shapes": "file:../shapes/format",
     "@foundationforest/verifiers": "file:../standard/verifiers",
+    "@phosphor-icons/core": "2.1.1",
     "undici": "7.30.5"
   },
   "devDependencies": {
