@@ -836,7 +836,7 @@ loopback, and holds this README's tables and three of its promises to the code.
   person can review their own profile in another role of the same market, with a handshake they
   gave themselves.
 - A handshake never runs out and cannot be taken back: once given, its receiver can review and
-  report its giver at any later time, one of each.
+  report its giver at any later time.
 - A review or a report shows its handshake at its folder's route, about 23,000 characters, so a
   page of 20 there is about 460 KB.
 - The platform in front of it can log each request's network address and path, and with them the
