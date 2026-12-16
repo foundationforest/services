@@ -1,5 +1,6 @@
 // What the index answers: signed lists and JSON, to GET and HEAD, to anyone (CORS `*`), with no sign-up and nothing
-// logged of a request. The README's Its API gives each route's answer (test/readme.test.ts holds ROUTES to
+// logged of a request; and two pages for a person with a browser, a search and a listing's, drawn from
+// the same answers (pages.ts), with GET / a page to a request whose accept names HTML. The README's Its API gives each route's answer (test/readme.test.ts holds ROUTES to
 // it). An id goes in the path, so a link can name it; what is asked about is public anyway.
 //
 // Errors are `{ error }`: 400 `bad_request` (a search's and the place picker's add `why`, the
@@ -24,6 +25,7 @@ import { captionOf, heldFields, listingAnswer, namer, shapesOf } from './listing
 import { KEPT, LISTINGS, PROOFS, isListing } from './paths.ts'
 import { CREDIT, type Places } from './places.ts'
 import { by } from './publication.ts'
+import { CSS, FONT, type ListingShown, type PageContext, type ReviewsShown, type SearchShown, listingPage, notePage, pageHeaders, searchPage, searchParams, wantsHtml } from './pages.ts'
 import { parseQuery, search } from './search.ts'
 import type { Row, Store } from './store.ts'
 
@@ -44,6 +46,10 @@ export const ROUTES = [
   'GET /v1/listings/<folder id>/<listing id>',
   'GET /v1/listings/<folder id>/<listing id>/reviews?after=<cursor>',
   'GET /v1/places?q=<words>',
+  'GET /listings?<filters>',
+  'GET /listings/<folder id>/<listing id>?after=<cursor>',
+  'GET /pages.css',
+  'GET /figtree.woff2',
 ] as const
 
 /**
@@ -104,6 +110,7 @@ export function serve(index: Index): Server {
 
 function answer(index: Index, req: IncomingMessage, res: ServerResponse): void {
   const url = URL.parse(req.url ?? '/', 'http://index.invalid')
+  if (url && answerPage(index, req, res, url)) return
   let route = '?'
   let out: Answer
   try {
@@ -143,7 +150,9 @@ function answer(index: Index, req: IncomingMessage, res: ServerResponse): void {
     index.log(`500 ${req.method} ${route}: ${(err as Error).stack ?? String(err)}`)
     out = fail(500, 'failed')
   }
-  res.writeHead(out.status, out.status === 405 ? { ...HEADERS, allow: 'GET, HEAD' } : HEADERS)
+  // GET / answers a page or JSON by the request's accept, so a cache keeps the two apart.
+  const headers = route === '/' ? { ...HEADERS, vary: 'accept' } : HEADERS
+  res.writeHead(out.status, out.status === 405 ? { ...headers, allow: 'GET, HEAD' } : headers)
   if (req.method === 'HEAD') res.end()
   else if (out.arrays) {
     void pipeline(json(out), res).catch((err) => {
@@ -169,6 +178,7 @@ function about(index: Index) {
     numbers: state.time === null ? null : { time: state.time, settled: state.settled === 1, rounds: state.rounds },
     signings: { reports: signing('reports'), trust: signing('trust') },
     url: index.url,
+    notice: index.notice,
     hosts: index.lists.hosts.map((h) => {
       const r = hosts.find((row) => row.host === h)!
       return { host: h, cursor: Number(r.cursor), read: num(r.read), failed: r.failed ?? null }
@@ -461,4 +471,76 @@ function places(index: Index, params: URLSearchParams): Answer {
       places: index.places.find(q[0]!).map((p) => ({ name: p.name, context: p.context, caption: p.caption, country: p.country, lat: String(p.lat), lon: String(p.lon), radiusKm: p.radiusKm })),
     }),
   )
+}
+
+/** The two files the pages load, served by the index itself. */
+const ASSETS: Record<string, { bytes: Buffer; type: string }> = {
+  '/pages.css': { bytes: CSS, type: 'text/css; charset=utf-8' },
+  '/figtree.woff2': { bytes: FONT, type: 'font/woff2' },
+}
+
+/**
+ * A page, or a file a page loads, when the request asks for one: the search at /listings, and at /
+ * when its accept names HTML; a listing's at /listings/<folder id>/<listing id>; and any other path
+ * outside /v1/ whose accept names HTML, a page that says it holds nothing there. Each is drawn from
+ * the answer its JSON route gives, and one that fails answers a page. Whether it answered.
+ */
+function answerPage(index: Index, req: IncomingMessage, res: ServerResponse, url: URL): boolean {
+  const path = url.pathname
+  const asset = Object.hasOwn(ASSETS, path) ? ASSETS[path]! : null
+  const ids = /^\/listings\/([^/]*)\/([^/]*)$/.exec(path)
+  const html = wantsHtml(req.headers.accept)
+  if (!asset && !ids && path !== '/listings' && !(html && (path === '/' || !path.startsWith('/v1/')))) return false
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { 'content-type': 'text/plain; charset=utf-8', allow: 'GET, HEAD' }).end('This page answers GET and HEAD.')
+    return true
+  }
+  if (asset) {
+    res.writeHead(200, { 'content-type': asset.type, 'content-length': asset.bytes.byteLength, 'cache-control': 'public, max-age=3600', 'x-content-type-options': 'nosniff' })
+    res.end(req.method === 'HEAD' ? undefined : asset.bytes)
+    return true
+  }
+  const c: PageContext = { notice: index.notice, pinned: index.pinned, now: index.now() }
+  const route = ids ? '/listings/<folder id>/<listing id>' : path === '/' || path === '/listings' ? path : '?'
+  let status = 200
+  let text: string
+  try {
+    if (ids) [status, text] = listingAnswerPage(index, c, ids[1]!, ids[2]!, url.searchParams)
+    else if (path === '/' || path === '/listings') [status, text] = searchAnswerPage(index, c, path === '/' ? new URLSearchParams() : searchParams(url.searchParams))
+    else [status, text] = [404, notePage(c, 'Nothing here', 'This index has no page here.')]
+  } catch (err) {
+    index.log(`500 ${req.method} ${route}: ${(err as Error).stack ?? String(err)}`)
+    ;[status, text] = [500, notePage(c, 'Something failed', 'This index could not make this page. Try again in a moment.')]
+  }
+  const headers = { ...pageHeaders(index.lists.hosts), ...(path === '/' && { vary: 'accept' }) }
+  res.writeHead(status, headers)
+  res.end(req.method === 'HEAD' ? undefined : text)
+  return true
+}
+
+/** The search page, from the answer GET /v1/listings gives to the same parameters. */
+function searchAnswerPage(index: Index, c: PageContext, params: URLSearchParams): [number, string] {
+  const out = listings(index, params)
+  const body = out.body as { why?: string; error?: string }
+  const shown: SearchShown =
+    out.status === 200
+      ? { ok: out.body as Extract<SearchShown, { ok: unknown }>['ok'] }
+      : { why: out.status === 503 ? 'Top rated is not ready yet: this index has not worked out its numbers.' : out.status === 400 ? (body.why ?? 'This search cannot be read.') : 'This index could not answer this search. Try again in a moment.' }
+  return [out.status, searchPage(c, params, shown, markets(index).markets)]
+}
+
+/** A listing's page, from the answer GET /v1/listings/<folder id>/<listing id> gives, and its person's reviews from theirs. */
+function listingAnswerPage(index: Index, c: PageContext, folder: string, id: string, query: URLSearchParams): [number, string] {
+  const out = listing(index, folder, id)
+  if (out.status === 400) return [400, notePage(c, 'No such listing', 'This link does not name a listing.')]
+  if (out.status !== 200) return [404, notePage(c, 'Not here', 'This index holds no listing by that name.')]
+  const l = out.body as ListingShown
+  let reviews: ReviewsShown | null = null
+  if (l.profileId !== null) {
+    const after = query.get('after')
+    const r = profileReviews(index, l.profileId, new URLSearchParams(after === null ? {} : { after }))
+    if (r.status !== 200) return [400, notePage(c, 'No such page', 'This link does not name a page of reviews.')]
+    reviews = r.body as ReviewsShown
+  }
+  return [200, listingPage(c, l, reviews, `/v1/listings/${folder}/${id}`)]
 }
