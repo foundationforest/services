@@ -1,11 +1,13 @@
 // The pages: the search and a listing's page answer, drawn from the JSON routes' own answers; a
 // stranger's text never becomes markup, in text or in an attribute; no page holds a script, and every
-// page is sent with a policy that allows none; GET / still answers JSON to a JSON reader; the notice
-// shows on every page and at GET / while it is set.
+// page is sent with a policy that allows none; GET / still answers JSON to a JSON reader; one market
+// lists Top rated unless Newest is asked; the notice shows in the banner on every page and at GET /
+// while it is set.
 
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import { type Body, type Entry, entry } from '@foundationforest/hosts'
+import { ANIMALS, animalOf, icon, loadIcons } from '../src/icons.ts'
 import { colourOf, esc, wantsHtml } from '../src/pages.ts'
 import { NO_PLACE } from '../src/search.ts'
 import { PINNED, type Person, answer, fakeHost, fieldOf, handshake, ownProof, pagesOf, person, profileOf, roleAsking, startIndex, stopCurve } from './world.ts'
@@ -24,7 +26,7 @@ const NOTICE = 'Test network <b>& "all"</b>'
 
 /** What a stranger writes, each a way text could try to become markup, a script or a style. */
 const HOSTILE = ['<script>alert(1)</script>', '"><img src=x onerror=alert(1)>', "' onmouseover='alert(1)", '<style>body{display:none}</style>', '</title><svg onload=alert(1)>']
-const TAGS = new Set(['html', 'head', 'meta', 'title', 'link', 'body', 'p', 'div', 'header', 'a', 'svg', 'polyline', 'line', 'path', 'form', 'input', 'label', 'span', 'button', 'nav', 'h1', 'h2', 'small', 'main', 'ol', 'li', 'time', 'img', 'ul', 'footer', 'article', 'dl', 'dt', 'dd', 'aside', 'section', 'strong', 'b', 'em', 'br', 'circle'])
+const TAGS = new Set(['html', 'head', 'meta', 'title', 'link', 'body', 'p', 'div', 'header', 'a', 'svg', 'polyline', 'line', 'path', 'form', 'input', 'label', 'span', 'button', 'nav', 'h1', 'h2', 'small', 'main', 'ol', 'li', 'time', 'img', 'ul', 'footer', 'article', 'dl', 'dt', 'dd', 'aside', 'section', 'strong', 'b', 'em', 'br', 'details', 'summary'])
 
 const [seller, buyer, shop] = await Promise.all([person(70, M.label), person(71, M.other), person(72, P.label)])
 
@@ -53,7 +55,8 @@ async function page(url: string, path: string) {
 function holds(p: { headers: Headers; html: string }, where: string) {
   assert.equal(p.headers.get('content-type'), 'text/html; charset=utf-8', where)
   const csp = p.headers.get('content-security-policy')!
-  assert.match(csp, /^default-src 'none'; style-src 'self'; font-src 'self'; img-src [^;]+; form-action 'self'; base-uri 'none'; frame-ancestors 'none'$/, where)
+  // Images from any https origin, where a host's files redirect to, and from a listed host that is not https: these tests' on loopback.
+  assert.match(csp, /^default-src 'none'; style-src 'self'; font-src 'self'; img-src https: http:\/\/127\.0\.0\.1:[0-9]+; form-action 'self'; base-uri 'none'; frame-ancestors 'none'$/, where)
   assert.doesNotMatch(csp, /script|unsafe/, where)
   assert.equal(p.headers.get('referrer-policy'), 'no-referrer', where)
   assert.equal(p.headers.get('set-cookie'), null, where)
@@ -61,7 +64,7 @@ function holds(p: { headers: Headers; html: string }, where: string) {
   for (const [tag] of p.html.matchAll(/<[a-zA-Z][^>]*>/g)) {
     // Each attribute's value is between double quotes, escaped, so with the values out only names are left.
     assert.doesNotMatch(tag.slice(1).replace(/"[^"]*"/g, '""'), /\son[a-z]+\s*=|\sstyle\s*=|['<]/i, where)
-    for (const [, value] of tag.matchAll(/\s(?:href|src|action)="([^"]*)"/g)) assert.match(value!, /^(\/|https?:\/\/)/, `${where}: ${tag}`)
+    for (const [, value] of tag.matchAll(/\s(?:href|src|action)="([^"]*)"/g)) assert.match(value!, /^(\/|https?:\/\/|mailto:support@forest\.foundation\?subject=)/, `${where}: ${tag}`)
   }
 }
 
@@ -98,17 +101,22 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
   assert.equal(search.status, 200)
   holds(search, 'search')
   assert.ok(search.html.includes(`<a href="/listings/${seller.folder}/one">${esc(HOSTILE[0]!)}</a>`))
-  assert.ok(search.html.includes(`<link rel="alternate" type="application/json" href="/v1/listings?market=${M.market}">`), 'an empty parameter is not given')
-  assert.ok(search.html.includes(`<p class="strip">${esc(NOTICE)}</p>`))
-  // A card: in one market, the tag is the role and side; the title with the first price beside it;
-  // no rating and no place, so no quiet line. Its photo, when it has one; never the preview's fields.
-  const role = M.label.split('/')[1]!
-  assert.ok(search.html.includes(`>${role.charAt(0).toUpperCase()}${role.slice(1).replaceAll('-', ' ')} offers</span>`))
-  assert.match(search.html, /<h2><a [^>]+>[^<]+<\/a><\/h2><span class="price">\$60<\/span><\/div>\s*<\/div>/)
-  assert.doesNotMatch(search.html, /<time|class="chip"|Confidence/)
+  // One market lists Top rated when no order is asked, and its JSON link says so; an empty parameter is not given.
+  assert.ok(search.html.includes(`<link rel="alternate" type="application/json" href="/v1/listings?market=${M.market}&amp;order=top">`))
+  assert.match(search.html, /<ul><li><a href="[^"]*" aria-current="true">Top rated<\/a><\/li><li><a href="[^"]*order=newest">Newest<\/a><\/li><\/ul>/)
+  assert.ok((await page(url, `/listings?market=${M.market}&order=newest`)).html.includes(`href="/v1/listings?market=${M.market}&amp;order=newest"`))
+  assert.ok(search.html.includes(`<p class="banner">${esc(NOTICE)}</p>`))
+  // A card: a square with its market's icon on its colour, the title with the first price beside it;
+  // an offer, in the market chosen, with no rating and no place: no quiet line.
+  loadIcons([])
+  const market = (name: string) => PINNED.shapes.market(name)!.icon
+  assert.ok(search.html.includes(`<span class="pic m-${colourOf(M.market)} deep">${icon(market(M.market), 'fill', 28)}</span>`))
+  assert.match(search.html, /<h2><a [^>]+>[^<]+<\/a><\/h2><span class="price">\$60<\/span><\/div><\/div><\/li>/)
+  assert.doesNotMatch(search.html, /<time|class="chip"|Confidence|class="tag/)
+  // Its photo fills the square; never the preview's fields.
   const photoCard = (await page(url, `/listings?market=${P.market}`)).html
   assert.doesNotMatch(photoCard, /class="facts"|[0-9] photos?\b/)
-  assert.match(photoCard, /<li class="result card"><img class="thumb" src="[^"]+\/v1\/files\/(ab){32}"/)
+  assert.match(photoCard, /<span class="pic m-[a-z]+ deep"><svg [^]*?<\/svg><img src="[^"]+\/v1\/files\/(ab){32}"/)
   assert.match((await page(url, `/listings/${shop.folder}/photo`)).html, new RegExp(`<dt>${PHOTO.label}</dt>|class="photos"`))
   for (const words of ['All', 'Offers', 'Requests', 'Newest', 'Top rated', 'Everything', 'About this index', 'This page as JSON']) assert.ok(search.html.includes(`>${words}</a>`), words)
   // Its markets: those that list something, and the one chosen; the front: a tile for each that lists something.
@@ -116,15 +124,20 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
   const empty = PINNED.shapes.directory.markets.map((m) => m.name).filter((m) => !listing.includes(m))
   const row = (html: string) => [...html.matchAll(/<nav class="markets"[^]*?<\/nav>/g)][0]![0]
   assert.equal([...row(search.html).matchAll(/<a /g)].length, 3)
+  assert.ok(row(search.html).includes(`<a class="m-${colourOf(M.market)} deep" href="/listings?market=${M.market}" aria-current="page">${icon(market(M.market), 'fill', 18)}`))
   const chosen = (await page(url, `/listings?market=${empty[0]}`)).html
   assert.equal([...row(chosen).matchAll(/<a /g)].length, 4)
+  assert.match(row((await page(url, '/listings?q=test')).html), /^<nav class="markets" aria-label="Markets"><a class="all" href="\/listings\?q=test" aria-current="page">Everything<\/a>/)
   assert.ok(chosen.includes('<p class="none">Nothing found.</p>'))
   const front = (await page(url, '/')).html
   holds({ headers: (await page(url, '/')).headers, html: front }, 'front')
   assert.doesNotMatch(front, /class="markets"|class="sort"/)
-  assert.equal([...front.matchAll(/<a class="tile m-[a-z]+ deep" href="\/listings\?market=[a-z-]+"><b>[^<]+<\/b><span>1 offer<\/span><\/a>/g)].length, 2)
+  assert.ok(front.includes(`<a class="tile m-${colourOf(M.market)} deep" href="/listings?market=${M.market}">${icon(market(M.market), 'fill', 24)}${icon(market(M.market), 'regular', 86, 'big')}<div><b>`))
+  assert.equal([...front.matchAll(/<a class="tile m-[a-z]+ deep" href="\/listings\?market=[a-z-]+">(<svg [^]*?<\/svg>){2}<div><b>[^<]+<\/b><span>1 offer<\/span><\/div><\/a>/g)].length, 2)
   assert.ok(front.includes('<div class="head"><h1>Newest</h1></div>'))
-  assert.ok(front.includes(` · ${role} offers</span>`), 'with no market chosen, a tag names it')
+  assert.ok(front.includes('<title>Forest index</title>'))
+  // With no market chosen, a card's quiet line names its market.
+  assert.ok(front.includes(`<p class="facts">${PINNED.shapes.market(M.market)!.name.charAt(0).toUpperCase()}${M.market.slice(1).replaceAll('-', ' ')}</p>`))
 
   const one = await page(url, `/listings/${seller.folder}/one`)
   assert.equal(one.status, 200)
@@ -136,8 +149,14 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
   assert.ok(one.html.includes(`href="/v1/listings/${seller.folder}/one"`))
   assert.ok(one.html.includes('<h2 id="rv">Reviews</h2>'))
   assert.ok(one.html.includes(`<strong>${seller.profileId.slice(0, 6)}…</strong>`))
-  // The lead: the price in bold, not again as a row; the person in three numbers, a word where there is none.
-  assert.match(one.html, /<p class="facts mute"><b>\$60<\/b> · <time datetime="[0-9-]+">[0-9]+ [A-Z][a-z]+ [0-9]{4}<\/time><\/p>/)
+  // The lead: what kind it is, the price, not again as a row, and the date; the person as the app
+  // draws them, their animal from the listing's folder id, and three numbers, a word where there is none.
+  assert.match(one.html, /<p class="kind"><span class="pic m-[a-z]+ deep"><svg [^]*?<\/svg><\/span>[A-Z][^<]* · [A-Z][a-z ]* offers<\/p>/)
+  assert.match(one.html, /<p class="price">\$60<\/p>\s*<p class="mute"><time datetime="[0-9-]+">[0-9]+ [A-Z][a-z]+ [0-9]{4}<\/time><\/p>/)
+  assert.ok(one.html.includes(`<span class="avatar m-${colourOf(M.market)}" aria-hidden="true">${icon(animalOf(seller.folder), 'regular', 27)}<span class="corner">${icon(market(M.market), 'fill', 11)}</span></span>`))
+  assert.ok(one.html.includes(`<span class="avatar small m-${colourOf(M.market)}" aria-hidden="true">${icon(animalOf(buyer.profileId), 'regular', 21)}</span>`), 'a review\'s writer by their profile id')
+  // Tell Forest: a mail to Forest naming the listing by its folder id and id, as the app's does.
+  assert.ok(one.html.includes(`<a class="tell" href="mailto:support@forest.foundation?subject=${esc(encodeURIComponent(`About the listing "${HOSTILE[0]}" at ${seller.folder}/one`))}">`))
   assert.ok(!one.html.includes(`<dt>${PRICE.label}</dt>`))
   assert.match(one.html, /<div><dt>Rating<\/dt><dd class="word">Not yet<\/dd><\/div>/)
   assert.ok(one.html.includes('#confidence-trust-and-voice">What these mean</a>'))
@@ -197,10 +216,44 @@ test('GET / still answers JSON to a JSON reader, with the notice, and a page to 
   assert.ok(found.html.includes('<h1>“nothing”</h1>'))
 })
 
-test('with no notice set, no strip, and GET / says null', async (t) => {
+test('with no notice set, no banner, and GET / says null', async (t) => {
   const { url } = await world(t, [], null)
   assert.equal((await (await fetch(url + '/')).json()).notice, null)
-  assert.doesNotMatch((await page(url, '/')).html, /class="strip"/)
+  assert.doesNotMatch((await page(url, '/')).html, /class="banner"/)
+})
+
+test('before its first numbers, a market lists Newest instead of Top rated, and asked for Top rated says it is not ready', async (t) => {
+  const { index, url } = await startIndex([])
+  t.after(() => index.close())
+  const market = PINNED.shapes.directory.markets[0]!.name
+  const listed = await page(url, `/listings?market=${market}`)
+  assert.equal(listed.status, 200)
+  assert.ok(listed.html.includes(`href="/v1/listings?market=${market}&amp;order=newest"`))
+  assert.match(listed.html, /aria-current="true">Newest<\/a>/)
+  const top = await page(url, `/listings?market=${market}&order=top`)
+  assert.equal(top.status, 503)
+  assert.ok(top.html.includes('<p class="said">Top rated is not ready yet'))
+})
+
+test('the place: Anywhere, or the place searched with an x for the same search anywhere; open where its words found none', async (t) => {
+  const { url } = await world(t, [])
+  const anywhere = (await page(url, '/')).html
+  assert.match(anywhere, /<summary><svg [^]*?<\/svg><span>Anywhere<\/span>/)
+  assert.doesNotMatch(anywhere, /class="clear"/)
+  const near = (await page(url, '/listings?q=bike&where=Chamber%C3%AD')).html
+  assert.match(near, /<span>Chamberí, Madrid<\/span>/)
+  assert.ok(near.includes('<a class="clear" href="/listings?q=bike" aria-label="Anywhere">'))
+  assert.ok(near.includes('name="where" type="text" value="Chamberí"'))
+  assert.match((await page(url, '/listings?where=Qqzzx')).html, /<details open><summary>/)
+})
+
+test('a person\'s animal by the app\'s rule, and a market\'s icon that Phosphor lacks drawn as a tag', () => {
+  let h = 2166136261
+  for (const c of 'abc') h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0
+  assert.equal(animalOf('abc'), ANIMALS[h % 7])
+  loadIcons(['no-such-icon'])
+  assert.equal(icon('no-such-icon', 'fill', 20), icon('tag', 'fill', 20))
+  assert.match(icon('tag', 'regular', 20, 'big'), /^<svg class="big" width="20" height="20" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="[^"]+"\/><\/svg>$/)
 })
 
 test('a market\'s colour: its own, or one of seven from its name, the same each time; and what asks for a page', () => {
