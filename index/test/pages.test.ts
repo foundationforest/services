@@ -19,11 +19,12 @@ const LINK = fieldOf(M.label, 'link')
 /** A market whose offers ask for a photo. */
 const P = roleAsking(['photo'])
 const PHOTO = fieldOf(P.label, 'photo')
+const PRICE = fieldOf(M.label, 'price')
 const NOTICE = 'Test network <b>& "all"</b>'
 
 /** What a stranger writes, each a way text could try to become markup, a script or a style. */
 const HOSTILE = ['<script>alert(1)</script>', '"><img src=x onerror=alert(1)>', "' onmouseover='alert(1)", '<style>body{display:none}</style>', '</title><svg onload=alert(1)>']
-const TAGS = new Set(['html', 'head', 'meta', 'title', 'link', 'body', 'p', 'div', 'header', 'a', 'svg', 'polyline', 'line', 'path', 'form', 'input', 'label', 'span', 'button', 'nav', 'h1', 'h2', 'small', 'main', 'ol', 'li', 'time', 'img', 'ul', 'footer', 'article', 'dl', 'dt', 'dd', 'aside', 'section', 'strong', 'b', 'em', 'br'])
+const TAGS = new Set(['html', 'head', 'meta', 'title', 'link', 'body', 'p', 'div', 'header', 'a', 'svg', 'polyline', 'line', 'path', 'form', 'input', 'label', 'span', 'button', 'nav', 'h1', 'h2', 'small', 'main', 'ol', 'li', 'time', 'img', 'ul', 'footer', 'article', 'dl', 'dt', 'dd', 'aside', 'section', 'strong', 'b', 'em', 'br', 'circle'])
 
 const [seller, buyer, shop] = await Promise.all([person(70, M.label), person(71, M.other), person(72, P.label)])
 
@@ -77,6 +78,7 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
     description: HOSTILE.join('\n'),
     [LINK.name]: `https://example.org/"><img/src=x/onerror=alert(1)>?q='&x="1"`,
     contact: `https://contact.example ${HOSTILE[2]}`,
+    [PRICE.name]: answer(PRICE, { amount: '60', currency: 'USD' }),
   }
   served.push(entry(seller.writer, 'listing/one', body, T + 10))
   // Not listed: a link that is no web link does not fit, and becomes no link.
@@ -98,13 +100,31 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
   assert.ok(search.html.includes(`<a href="/listings/${seller.folder}/one">${esc(HOSTILE[0]!)}</a>`))
   assert.ok(search.html.includes(`<link rel="alternate" type="application/json" href="/v1/listings?market=${M.market}">`), 'an empty parameter is not given')
   assert.ok(search.html.includes(`<p class="strip">${esc(NOTICE)}</p>`))
-  // A card's facts leave out photo fields, which its photo shows; the listing's page keeps them.
+  // A card: in one market, the tag is the role and side; the title with the first price beside it;
+  // no rating and no place, so no quiet line. Its photo, when it has one; never the preview's fields.
+  const role = M.label.split('/')[1]!
+  assert.ok(search.html.includes(`>${role.charAt(0).toUpperCase()}${role.slice(1).replaceAll('-', ' ')} offers</span>`))
+  assert.match(search.html, /<h2><a [^>]+>[^<]+<\/a><\/h2><span class="price">\$60<\/span><\/div>\s*<\/div>/)
+  assert.doesNotMatch(search.html, /<time|class="chip"|Confidence/)
   const photoCard = (await page(url, `/listings?market=${P.market}`)).html
-  assert.match(photoCard, /<p class="facts">[^<]+<\/p>/)
-  assert.doesNotMatch(photoCard, /<p class="facts">[^<]*photo/i)
-  assert.match(photoCard, /<img class="thumb" src="[^"]+\/v1\/files\/(ab){32}"/)
+  assert.doesNotMatch(photoCard, /class="facts"|[0-9] photos?\b/)
+  assert.match(photoCard, /<li class="result card"><img class="thumb" src="[^"]+\/v1\/files\/(ab){32}"/)
   assert.match((await page(url, `/listings/${shop.folder}/photo`)).html, new RegExp(`<dt>${PHOTO.label}</dt>|class="photos"`))
-  for (const words of ['All', 'Offers', 'Requests', 'Newest', 'Top rated', 'Everything', 'This page as JSON']) assert.ok(search.html.includes(`>${words}</a>`), words)
+  for (const words of ['All', 'Offers', 'Requests', 'Newest', 'Top rated', 'Everything', 'About this index', 'This page as JSON']) assert.ok(search.html.includes(`>${words}</a>`), words)
+  // Its markets: those that list something, and the one chosen; the front: a tile for each that lists something.
+  const listing = [M.market, P.market]
+  const empty = PINNED.shapes.directory.markets.map((m) => m.name).filter((m) => !listing.includes(m))
+  const row = (html: string) => [...html.matchAll(/<nav class="markets"[^]*?<\/nav>/g)][0]![0]
+  assert.equal([...row(search.html).matchAll(/<a /g)].length, 3)
+  const chosen = (await page(url, `/listings?market=${empty[0]}`)).html
+  assert.equal([...row(chosen).matchAll(/<a /g)].length, 4)
+  assert.ok(chosen.includes('<p class="none">Nothing found.</p>'))
+  const front = (await page(url, '/')).html
+  holds({ headers: (await page(url, '/')).headers, html: front }, 'front')
+  assert.doesNotMatch(front, /class="markets"|class="sort"/)
+  assert.equal([...front.matchAll(/<a class="tile m-[a-z]+ deep" href="\/listings\?market=[a-z-]+"><b>[^<]+<\/b><span>1 offer<\/span><\/a>/g)].length, 2)
+  assert.ok(front.includes('<div class="head"><h1>Newest</h1></div>'))
+  assert.ok(front.includes(` · ${role} offers</span>`), 'with no market chosen, a tag names it')
 
   const one = await page(url, `/listings/${seller.folder}/one`)
   assert.equal(one.status, 200)
@@ -116,6 +136,11 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
   assert.ok(one.html.includes(`href="/v1/listings/${seller.folder}/one"`))
   assert.ok(one.html.includes('<h2 id="rv">Reviews</h2>'))
   assert.ok(one.html.includes(`<strong>${seller.profileId.slice(0, 6)}…</strong>`))
+  // The lead: the price in bold, not again as a row; the person in three numbers, a word where there is none.
+  assert.match(one.html, /<p class="facts mute"><b>\$60<\/b> · <time datetime="[0-9-]+">[0-9]+ [A-Z][a-z]+ [0-9]{4}<\/time><\/p>/)
+  assert.ok(!one.html.includes(`<dt>${PRICE.label}</dt>`))
+  assert.match(one.html, /<div><dt>Rating<\/dt><dd class="word">Not yet<\/dd><\/div>/)
+  assert.ok(one.html.includes('#confidence-trust-and-voice">What these mean</a>'))
 
   const two = await page(url, `/listings/${seller.folder}/two`)
   assert.equal(two.status, 200)
@@ -165,6 +190,7 @@ test('GET / still answers JSON to a JSON reader, with the notice, and a page to 
   assert.equal(home.headers.get('vary'), 'accept')
   assert.ok(home.html.includes('<h1>Newest</h1>'))
   assert.ok(home.html.includes('<p class="none">Nothing here yet.</p>'))
+  assert.doesNotMatch(home.html, /class="tiles"/, 'with no listing anywhere, no tiles')
   assert.ok(home.html.includes('href="/v1/listings"'), 'its JSON is the search\'s')
   const found = await page(url, '/listings?q=nothing')
   assert.ok(found.html.includes('<p class="none">Nothing found.</p>'))

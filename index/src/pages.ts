@@ -14,7 +14,7 @@
 
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { type Asked, previewOf } from '@foundationforest/shapes'
+import type { Asked } from '@foundationforest/shapes'
 // The shapes' wording, from the checkout itself: it sits beside format/ there, not in the package.
 import { read, wordsOf } from '../../shapes/wording/read.mts'
 import type { Pinned } from './listings.ts'
@@ -98,10 +98,14 @@ const STAR = new Raw('<svg viewBox="0 0 24 24" width="14" height="14" fill="curr
 const MARK = new Raw('<svg class="mark" viewBox="0 0 40 40" width="30" height="30" fill="none" stroke="currentColor" stroke-width="4" aria-hidden="true"><polyline points="8,12 20,3 32,12"/><polyline points="8,22 20,13 32,22"/><polyline points="8,32 20,23 32,32"/><line x1="20" y1="24" x2="20" y2="38"/></svg>')
 const BACK = new Raw('<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>')
 
+/** The index's README, which "About this index" and "What these mean" link. */
+const README = 'https://github.com/foundationforest/services/tree/main/index'
+const LOOK = new Raw('<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>')
+
 /** What every page shares: the index's notice, the shapes, its clock and the hosts it reads. */
 export type PageContext = { notice: string | null; pinned: Pinned; now: number }
 
-/** A whole page: the strip while a notice is set, the header, the body, and the footer with the place names' credit. */
+/** A whole page: the strip while a notice is set, the header, the body, and the footer: its links, then the place names' credit. */
 function page(c: PageContext, title: string, json: string, body: Raw): string {
   return h`<!doctype html>
 <html lang="en">
@@ -116,13 +120,13 @@ function page(c: PageContext, title: string, json: string, body: Raw): string {
 <body>
 ${c.notice === null ? '' : h`<p class="strip">${c.notice}</p>\n`}<div class="wrap">
 <header class="top">
-  <a href="/" aria-label="Forest index, search">${MARK}</a>
+  <a href="/" aria-label="Forest index">${MARK}</a>
   <a class="to-app" href="https://app.forest.foundation">Open the app</a>
 </header>
 ${body}
 <footer class="foot">
-  <p>This index reads the hosts it lists and shows what counts, and why. ${CREDIT}</p>
-  <nav><a href="${json}">This page as JSON</a><a href="https://github.com/foundationforest/services/tree/main/index">How it works</a><a href="https://forest.foundation">Forest</a><a href="https://forest.foundation/privacy">Privacy</a><a href="https://forest.foundation/terms">Terms</a></nav>
+  <nav><a href="${README}">About this index</a><a href="${json}">This page as JSON</a><a href="https://forest.foundation">Forest</a><a href="https://forest.foundation/privacy">Privacy</a><a href="https://forest.foundation/terms">Terms</a></nav>
+  <p>${CREDIT}</p>
 </footer>
 </div>
 </body>
@@ -144,10 +148,14 @@ type Where = { lat: string; lon: string; radiusKm: number; caption: string | nul
 
 const marketName = (name: string) => wordsOf(name)
 
-/** The tag of a listing: its market, its role and its side, in its market's colour, deep for an offer and light for a request. */
-function tagOf(l: ListingShown): Raw {
+/**
+ * The tag of a listing, in its market's colour, deep for an offer and light for a request: its role
+ * and side, "Tutor offers", and its market before them where no one market is chosen.
+ */
+function tagOf(l: ListingShown, inMarket: boolean): Raw {
   if (l.market === null || l.role === null || l.side === null) return h``
-  return h`<span class="tag m-${colourOf(l.market)} ${l.side === 'offers' ? 'deep' : 'light'}">${marketName(l.market)} · ${l.role} ${l.side}</span>`
+  const words = inMarket ? `${wordsOf(l.role)} ${l.side}` : `${marketName(l.market)} · ${l.role} ${l.side}`
+  return h`<span class="tag m-${colourOf(l.market)} ${l.side === 'offers' ? 'deep' : 'light'}">${words}</span>`
 }
 
 /** The fields a listing's label asks, as `ask` gives them, or none. */
@@ -197,17 +205,23 @@ function titleOf(l: ListingShown): string {
   return `${cut.slice(0, cut.lastIndexOf(' ') > 30 ? cut.lastIndexOf(' ') : cut.length)}…`
 }
 
-/** A listing's preview in words, as a result card shows it: its market's `preview` fields it answers but photos, each a line. */
-function factsOf(c: PageContext, l: ListingShown): string {
-  const market = l.market === null ? undefined : c.pinned.shapes.market(l.market)
-  if (!market || !l.body) return ''
-  const asked = askedOf(c, l)
-  return previewOf(market)
-    .map((name) => asked.find((f) => f.name === name))
-    // A photo field is left out: the card's own photo says there are photos.
-    .filter((f): f is Asked => f !== undefined && f.type !== 'photo' && Object.hasOwn(l.body!, f.name))
-    .map((f) => answerWords(c, l, f, false))
-    .join(' · ')
+/** The first answered field of a type, in the order `ask` gives. */
+const firstOf = (c: PageContext, l: ListingShown, type: string): Asked | undefined =>
+  l.body === null ? undefined : askedOf(c, l).find((f) => f.type === type && Object.hasOwn(l.body!, f.name))
+
+/** A listing's first price, read as a line, or null. */
+function priceOf(c: PageContext, l: ListingShown): string | null {
+  const f = firstOf(c, l, 'price')
+  return f ? answerWords(c, l, f, false) : null
+}
+
+/** A listing's first place's caption, or null where it has none. */
+function captionOf(c: PageContext, l: ListingShown): string | null {
+  const f = firstOf(c, l, 'place')
+  if (!f) return null
+  const captions = l.captions[f.name]
+  const first = Array.isArray(captions) ? captions[0] : captions
+  return typeof first === 'string' ? first : null
 }
 
 /** A listing's photos, in the order its photo fields hold them: each the first place its file is fetched from. */
@@ -225,30 +239,22 @@ function photosOf(c: PageContext, l: ListingShown): string[] {
   return urls
 }
 
-/** The chips of a result card: confidence, the rating, and New or Outdated. */
-function chipsOf(b: By): Raw {
-  return h`${b.confidence === null ? '' : h`<span class="chip">Confidence ${b.confidence}</span>`}${
-    b.rating === null
-      ? h`<span class="chip">No reviews yet</span>`
-      : h`<span class="chip">${STAR}${b.rating.value.toFixed(1)} · ${b.rating.count} ${b.rating.count === 1 ? 'review' : 'reviews'}</span>`
-  }${b.tag === 'new' ? h`<span class="chip">New</span>` : b.tag === 'outdated' ? h`<span class="chip">Outdated</span>` : ''}`
-}
-
 /** Where a listing's page is. */
 const listingPath = (l: { folder: string; id: string }) => `/listings/${encodeURIComponent(l.folder)}/${encodeURIComponent(l.id)}`
 
-/** A result card: one link, the whole card. */
-function card(c: PageContext, l: ListingShown): Raw {
-  const facts = factsOf(c, l)
+/** A result card, one link: its photo, its tag, its title with its price, then the rating and the place. */
+function card(c: PageContext, l: ListingShown, inMarket: boolean): Raw {
   const photo = photosOf(c, l)[0]
-  return h`<li class="result card">
-      <p class="where">${tagOf(l)}${dateOf(l.time, c.now)}</p>
+  const price = priceOf(c, l)
+  const caption = captionOf(c, l)
+  const rating = l.by.rating
+  const facts = rating === null && caption === null ? '' : h`
+        <p class="facts">${rating === null ? '' : h`${STAR}${rating.value.toFixed(1)} (${rating.count})`}${caption === null ? '' : h`<span>${rating === null ? '' : '· '}${caption}</span>`}</p>`
+  return h`<li class="result card">${photo ? h`<img class="thumb" src="${photo}" alt="" loading="lazy">` : ''}
       <div class="text">
-        <h2><a href="${listingPath(l)}">${titleOf(l)}</a></h2>
-        ${facts ? h`<p class="facts">${facts}</p>` : ''}
+        ${tagOf(l, inMarket)}
+        <div class="line"><h2><a href="${listingPath(l)}">${titleOf(l)}</a></h2>${price === null ? '' : h`<span class="price">${price}</span>`}</div>${facts}
       </div>
-      ${photo ? h`<img class="thumb" src="${photo}" alt="" loading="lazy">` : ''}
-      <p class="by">${chipsOf(l.by)}</p>
     </li>`
 }
 
@@ -286,15 +292,27 @@ export type SearchShown =
   | { ok: { where: Where; listings: ListingShown[]; cursor: string | null } }
   | { said: string; why?: string }
 
-/** The search page: the form, the markets, what was understood, side and order, the results and More. */
+/** How many listings a market lists, in words: "3 offers · 1 request", a side with none left out. */
+function countsOf(m: MarketShown): string {
+  const side = (n: number, one: string) => (n === 0 ? [] : [`${n} ${n === 1 ? one : `${one}s`}`])
+  return [...side(m.offers, 'offer'), ...side(m.requests, 'request')].join(' · ')
+}
+
+/**
+ * The search page. With nothing asked, the front: a tile for each market that lists something, then
+ * the newest. With a filter, the markets that list something and the one chosen, what was understood,
+ * side and order. Then the results and More.
+ */
 export function searchPage(c: PageContext, params: URLSearchParams, answer: SearchShown, markets: MarketShown[]): string {
   const market = params.get('market')
   const side = params.get('side')
   const order = params.get('order') ?? 'newest'
   const where = 'ok' in answer ? answer.ok.where : null
-  const title = 'ok' in answer ? understood(params, where, c) : 'Search'
   const json = `/v1/listings${params.size ? `?${params}` : ''}`
   const filtered = [...params.keys()].some((k) => k !== 'order' && k !== 'after')
+  const front = ![...params.keys()].some((k) => k !== 'after')
+  const title = front ? 'Newest' : 'ok' in answer ? understood(params, where, c) : 'Search'
+  const listing = markets.filter((m) => m.offers + m.requests > 0)
   const count = (m: MarketShown) => (side === 'offers' ? m.offers : side === 'requests' ? m.requests : m.offers + m.requests)
   const sideLink = (value: string | undefined, words: string) =>
     h`<li><a href="${linkWith(params, { side: value })}"${(side ?? undefined) === value ? new Raw(' aria-current="true"') : ''}>${words}</a></li>`
@@ -305,39 +323,41 @@ export function searchPage(c: PageContext, params: URLSearchParams, answer: Sear
   else if (!answer.ok.listings.length && answer.ok.cursor === null) results = h`<p class="none">${filtered ? 'Nothing found.' : 'Nothing here yet.'}</p>`
   else
     results = h`<ol class="results">
-    ${answer.ok.listings.map((l) => card(c, l))}
+    ${answer.ok.listings.map((l) => card(c, l, market !== null))}
   </ol>${answer.ok.cursor === null ? '' : h`
   <a class="btn more" href="${linkWith(params, { after: answer.ok.cursor }, true)}">More</a>`}`
-  const body = h`
-<form class="find" action="/listings" method="get" role="search">
-  ${market ? h`<input type="hidden" name="market" value="${market}">` : ''}${side ? h`<input type="hidden" name="side" value="${side}">` : ''}
-  <label><span>Looking for</span><input name="q" type="search" value="${params.get('q') ?? ''}" placeholder="Any words" autocomplete="off" maxlength="200"></label>
-  <label><span>Near</span><input name="where" type="text" value="${params.get('where') ?? ''}" placeholder="A town or a neighbourhood" autocomplete="off" maxlength="100"></label>
-  <button class="btn" type="submit">Search</button>
-</form>
-
-<div class="search">
-<nav class="markets" aria-label="Markets">
-  <h2>Markets</h2>
+  const nav = front
+    ? listing.length
+      ? h`<nav class="tiles" aria-label="Markets">
+  ${listing.map((m) => h`<a class="tile m-${colourOf(m.name)} deep" href="${linkWith(new URLSearchParams(), { market: m.name })}"><b>${marketName(m.name)}</b><span>${countsOf(m)}</span></a>`)}
+</nav>`
+      : ''
+    : h`<nav class="markets" aria-label="Markets">
   <a href="${linkWith(params, { market: undefined, order: undefined, ...fieldsOff(params) })}"${market ? '' : new Raw(' aria-current="page"')}>Everything</a>
-  ${markets.map(
+  ${markets.filter((m) => m.offers + m.requests > 0 || m.name === market).map(
     (m) => h`<a href="${linkWith(params, { market: m.name, ...fieldsOff(params) })}"${market === m.name ? new Raw(' aria-current="page"') : ''}>${marketName(m.name)}${count(m) > 0 ? h` <small>${count(m)}</small>` : ''}</a>`,
   )}
-</nav>
-
-<main>
-  <div class="head">
+</nav>`
+  const head = front
+    ? h`<div class="head"><h1>${title}</h1></div>`
+    : h`<div class="head">
     <h1>${title}</h1>
     <nav class="sort" aria-label="Show">
       <ul>${sideLink(undefined, 'All')}${sideLink('offers', 'Offers')}${sideLink('requests', 'Requests')}</ul>
       ${market ? h`<ul>${orderLink('newest', 'Newest')}${orderLink('top', 'Top rated')}</ul>` : ''}
     </nav>
-  </div>
+  </div>`
+  const body = h`<form class="find" action="/listings" method="get" role="search">
+  ${market ? h`<input type="hidden" name="market" value="${market}">` : ''}${side ? h`<input type="hidden" name="side" value="${side}">` : ''}<label><span class="hide">Search</span><input name="q" type="search" value="${params.get('q') ?? ''}" placeholder="Search" autocomplete="off" maxlength="200"></label>
+  <label><span class="hide">Near</span><input name="where" type="text" value="${params.get('where') ?? ''}" placeholder="Near" autocomplete="off" maxlength="100"></label>
+  <button class="btn" type="submit" aria-label="Search">${LOOK}<span>Search</span></button>
+</form>
+${nav}
+<main>
+  ${head}
   ${results}
-</main>
-</div>
-`
-  return page(c, title, json, body)
+</main>`
+  return page(c, front ? 'Forest index' : title, json, body)
 }
 
 /** A market's field filters: another market does not ask them. */
@@ -351,27 +371,22 @@ const NOT_LISTED: Record<string, string> = {
   time: 'This index does not list it: too many listings share its time, to the millisecond.',
 }
 
-/** The person's numbers, each a word, one plain line, and the number. */
+/** The person, compact: their short profile id and role, three numbers with a word under each, and reports when any count. */
 function personOf(l: ListingShown, reports: number): Raw {
   const b = l.by
-  const row = (word: string, line: string, value: Raw, warn = false) => h`<p class="row${warn ? ' warn' : ''}"><b>${word}</b><span>${line}</span>${value}</p>`
-  const num = (n: number | string, of: string) => h`<em>${n}<small> of ${of}</small></em>`
-  const word = (w: string) => h`<em class="word">${w}</em>`
-  const market = l.market ? marketName(l.market) : 'this market'
-  const trust =
-    b.tag === 'new'
-      ? row('Trust', 'Few people have connected with them yet.', word('New'))
-      : b.tag === 'outdated'
-        ? row('Trust', 'Their trust proof has run out, and no fresh one counts yet.', word('Outdated'))
-        : row('Trust', 'From the people who know them, and any reports.', b.trust === null ? word('Not known yet') : num(b.trust, '100'))
+  const num = (word: string, value: Raw | string | number) => h`<div><dt>${word}</dt><dd>${value}</dd></div>`
+  const word = (word: string, w: string) => h`<div><dt>${word}</dt><dd class="word">${w}</dd></div>`
+  const trust = b.tag === 'new' ? word('Trust', 'New') : b.tag === 'outdated' ? word('Trust', 'Outdated') : b.trust === null ? word('Trust', 'Not yet') : num('Trust', b.trust)
   return h`<aside class="side">
-    <section class="person card" aria-labelledby="who">
-      <h2 id="who">The person</h2>
+    <section class="person card" aria-label="The person">
       <p class="who"><strong>${short(l.profileId!)}</strong>${l.role ? h`<span class="mute">${wordsOf(l.role)}</span>` : ''}</p>
-      ${row('Confidence', 'How sure this index is that this is one real person, from their checks.', b.confidence === null ? word('Not known yet') : num(b.confidence, '100'))}
-      ${b.rating === null ? row('Rating', `From reviews in ${market}.`, word('None yet')) : row('Rating', `From ${b.rating.count} ${b.rating.count === 1 ? 'review' : 'reviews'} in ${market}.`, num(b.rating.value.toFixed(1), '10'))}
-      ${trust}
-      ${reports > 0 ? row('Reports', `${reports} ${reports === 1 ? 'counts' : 'count'} against this person.`, h`<em>${reports}</em>`, true) : ''}
+      <dl class="nums">
+        ${b.confidence === null ? word('Confidence', 'Not yet') : num('Confidence', b.confidence)}
+        ${b.rating === null ? word('Rating', 'Not yet') : num('Rating', h`${b.rating.value.toFixed(1)}<small> (${b.rating.count})</small>`)}
+        ${trust}
+      </dl>
+      ${reports > 0 ? h`<p class="warn">${reports} ${reports === 1 ? 'report counts' : 'reports count'} against this person.</p>` : ''}
+      <a class="what" href="${README}#confidence-trust-and-voice">What these mean</a>
     </section>
   </aside>`
 }
@@ -400,12 +415,13 @@ export function listingPage(c: PageContext, l: ListingShown, reviews: ReviewsSho
   const title = titleOf(l)
   const asked = askedOf(c, l)
   const answered = (f: Asked) => l.body !== null && Object.hasOwn(l.body, f.name)
-  const place = asked.find((f) => f.type === 'place' && answered(f))
-  const price = asked.find((f) => f.type === 'price' && answered(f))
-  const quiet = [place && answerWords(c, l, place, false), price && answerWords(c, l, price, false)].filter((x): x is string => !!x)
+  const price = firstOf(c, l, 'price')
+  const place = firstOf(c, l, 'place')
+  const quiet = [place && answerWords(c, l, place, false)].filter((x): x is string => !!x)
   const photos = photosOf(c, l)
   const description = textOf(l.body?.description)
-  const rows = asked.filter((f) => answered(f) && f.name !== 'title' && f.name !== 'description' && f.type !== 'photo')
+  // The price in the lead is not said again as a row.
+  const rows = asked.filter((f) => answered(f) && f !== price && f.name !== 'title' && f.name !== 'description' && f.type !== 'photo')
   const shown = reviews?.reviews.filter((r) => r.counts) ?? []
   const why = l.listed ? null : `${NOT_LISTED[l.why ?? ''] ?? 'This index does not list it.'}${l.says ? ` It says: ${l.says}` : ''}`
   const back = l.market ? `/listings?market=${encodeURIComponent(l.market)}` : '/listings'
@@ -415,9 +431,9 @@ export function listingPage(c: PageContext, l: ListingShown, reviews: ReviewsSho
   <div class="main">
     ${why === null ? '' : h`<p class="said">${why}</p>`}
     <header class="lead">
-      <p>${tagOf(l)}</p>
+      <p>${tagOf(l, true)}</p>
       <h1>${title}</h1>
-      <p class="facts mute">${quiet.map((q) => h`${q} · `)}posted ${dateOf(l.time, c.now, true)}</p>
+      <p class="facts mute">${price ? h`<b>${answerWords(c, l, price, false)}</b> · ` : ''}${quiet.map((q) => h`${q} · `)}${dateOf(l.time, c.now, true)}</p>
     </header>
     ${photos.length ? h`<div class="photos">${photos.map((u) => h`<img src="${u}" alt="">`)}</div>` : ''}
     ${description === null ? '' : h`<p class="words">${description}</p>`}

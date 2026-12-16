@@ -555,12 +555,13 @@ give to the same question, so a page shows nothing its JSON does not:
 
 | Page | Drawn from | What it shows |
 |---|---|---|
-| `/listings?<filters>`, and `/` to a request whose `accept` names `text/html` | `GET /v1/listings`, `GET /v1/markets` | A search: words (`q`), a place's name (`where`), the markets with how many listings each lists, all, offers or requests, Newest or Top rated in one market, a page of results, and More while the answer gives a cursor |
-| `/listings/<folder id>/<listing id>` | `GET /v1/listings/<folder id>/<listing id>`, `GET /v1/profiles/<profile id>/reviews` | The listing, its person's confidence, rating, trust and reports, and the reviews about them that count; one not listed says why |
+| `/listings?<filters>`, and `/` to a request whose `accept` names `text/html` | `GET /v1/listings`, `GET /v1/markets` | A search bar for words (`q`) and a place's name (`where`). With nothing asked, a tile for each market that lists something, with how many offers and requests, then the newest. With a filter, the markets that list something and the one chosen, all, offers or requests, and Newest or Top rated in one market. Then a page of results, and More while the answer gives a cursor |
+| `/listings/<folder id>/<listing id>` | `GET /v1/listings/<folder id>/<listing id>`, `GET /v1/profiles/<profile id>/reviews` | The listing, with its first price and place on top; its person's confidence, rating and trust, reports when any count, and the reviews about them that count; one not listed says why |
 
 - **Words.** An answer reads as the shapes' `wording/read.mts` reads it, a place by its caption and
-  a market by its name in words; a listing with no title shows the start of its description, and a
-  result card leaves out photo fields, since its photo shows them. A filter left empty is not given.
+  a market by its name in words; a listing with no title shows the start of its description. A
+  result card shows its photo, its title with its first price, and its person's rating and its first
+  place's caption, when it has them. A filter left empty is not given.
   A search it refuses says so in plain words: a place it does not know as such, any other with the
   API's `why` beneath it.
 - **A stranger's text stays text.** Every string from an entry is escaped, in text and in
