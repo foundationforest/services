@@ -5,10 +5,11 @@
 // the shapes' shared title, description and contact.
 //
 // No script, no cookie, nothing from a third party: the stylesheet, the font and the icons come from
-// this index, and a listing's photos are links to its folder's hosts, as `files[].urls` gives them. The
-// content security policy below allows no script in the browser too. Every string that came from an entry is a
-// stranger's text: `h` escapes whatever it is given unless it is markup this file made (`Raw`), in
-// text and in attributes alike, and a link answer becomes a link only when it is http or https.
+// this index, and a listing's photos, on its own page only, are links to its folder's hosts, as
+// `files[].urls` gives them. The content security policy below allows no script in the browser too.
+// Every string that came from an entry is a stranger's text: `h` escapes whatever it is given unless
+// it is markup this file made (`Raw`), in text and in attributes alike, and a link answer becomes a
+// link only when it is http or https.
 //
 // Nothing about a page is kept or logged.
 
@@ -44,19 +45,22 @@ export const h = (strings: TemplateStringsArray, ...values: Part[]): Raw =>
 /** The stylesheet, as the design made it, and the font, Figtree (SIL OFL 1.1), from its npm package, whose LICENSE travels with it. */
 export const CSS = readFileSync(new URL('./pages.css', import.meta.url))
 export const FONT = readFileSync(createRequire(import.meta.url).resolve('@fontsource-variable/figtree/files/figtree-latin-wght-normal.woff2'))
+/** The tab icon and the phone's home screen icon: the Forest mark, as forest.foundation serves it. */
+export const ICON = readFileSync(new URL('./icon.svg', import.meta.url))
+export const ICON_180 = readFileSync(new URL('./icon-180.png', import.meta.url))
 
 /**
  * What every page is sent with: no script source at all, styles and the font from this index alone,
  * forms only to itself, and no referrer, so a search never reaches a host or a linked site.
  *
- * Images from any https origin, and from a host it reads that is not https (one on a developer's own
- * machine). A host may answer a file with a redirect to its storage at another origin, as the
+ * Images from this index, its tab icons, which a browser fetches as images; from any https origin;
+ * and from a host it reads that is not https (one on a developer's own machine). A host may answer a file with a redirect to its storage at another origin, as the
  * foundation's does, and the browser checks a redirect against `img-src` too: hosts alone would block
  * every photo. Wider is safe here because no stranger's text can become markup (`h`), so the only
  * images a page holds are the `files[].urls` the index names.
  */
 export function pageHeaders(hosts: readonly string[]): Record<string, string> {
-  const img = ['https:', ...hosts.filter((host) => !host.startsWith('https:'))].join(' ')
+  const img = ["'self'", 'https:', ...hosts.filter((host) => !host.startsWith('https:'))].join(' ')
   return {
     'content-type': 'text/html; charset=utf-8',
     'content-security-policy': `default-src 'none'; style-src 'self'; font-src 'self'; img-src ${img}; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
@@ -125,6 +129,8 @@ function page(c: PageContext, title: string | null, json: string, body: Raw): st
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <title>${title === null ? 'Forest index' : `${title} · Forest index`}</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="stylesheet" href="/pages.css">
 <link rel="alternate" type="application/json" href="${json}">
 </head>
@@ -253,12 +259,12 @@ const listingPath = (l: { folder: string; id: string }) => `/listings/${encodeUR
 const starOf = (r: { value: number; count: number }) => h`<span class="star">${ico('star', 'fill', 14)}${String(r.value)} <small>(${r.count})</small></span>`
 
 /**
- * A result card, one link: a square with its first photo, or its market's icon on its colour; its
+ * A result card, one link: a square with its market's icon on its colour, never a photo, since every
+ * photo is the original file at the person's host and a page of them is heavy on a phone; its
  * title with its first price; then one quiet line of what it has: Request for a request, its market
  * where none is chosen, its person's rating and its first place's caption.
  */
 function card(c: PageContext, l: ListingShown, inMarket: boolean): Raw {
-  const photo = photosOf(c, l)[0]
   const price = priceOf(c, l)
   const caption = captionOf(c, l)
   const parts: Raw[] = []
@@ -266,7 +272,7 @@ function card(c: PageContext, l: ListingShown, inMarket: boolean): Raw {
   if (!inMarket && l.market !== null) parts.push(h`<span>${marketName(l.market)}</span>`)
   if (l.by.rating !== null) parts.push(starOf(l.by.rating))
   if (caption !== null) parts.push(h`<span>${caption}</span>`)
-  return h`<li class="result card"><span class="pic ${paintOf(l)}">${ico(iconOf(c, l.market), 'fill', 28)}${photo ? h`<img src="${photo}" alt="" loading="lazy">` : ''}</span>
+  return h`<li class="result card"><span class="pic ${paintOf(l)}">${ico(iconOf(c, l.market), 'fill', 28)}</span>
       <div class="text"><div class="line"><h2><a href="${listingPath(l)}">${titleOf(l)}</a></h2>${price === null ? '' : h`<span class="price">${price}</span>`}</div>${parts.length ? h`
       <p class="facts dots">${parts}</p>` : ''}</div></li>`
 }

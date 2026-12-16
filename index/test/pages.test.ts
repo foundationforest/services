@@ -57,7 +57,7 @@ function holds(p: { headers: Headers; html: string }, where: string) {
   assert.equal(p.headers.get('content-type'), 'text/html; charset=utf-8', where)
   const csp = p.headers.get('content-security-policy')!
   // Images from any https origin, where a host's files redirect to, and from a listed host that is not https: these tests' on loopback.
-  assert.match(csp, /^default-src 'none'; style-src 'self'; font-src 'self'; img-src https: http:\/\/127\.0\.0\.1:[0-9]+; form-action 'self'; base-uri 'none'; frame-ancestors 'none'$/, where)
+  assert.match(csp, /^default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' https: http:\/\/127\.0\.0\.1:[0-9]+; form-action 'self'; base-uri 'none'; frame-ancestors 'none'$/, where)
   assert.doesNotMatch(csp, /script|unsafe/, where)
   assert.equal(p.headers.get('referrer-policy'), 'no-referrer', where)
   assert.equal(p.headers.get('set-cookie'), null, where)
@@ -114,10 +114,11 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
   assert.ok(search.html.includes(`<span class="pic m-${colourOf(M.market)} deep">${icon(market(M.market), 'fill', 28)}</span>`))
   assert.match(search.html, /<h2><a [^>]+>[^<]+<\/a><\/h2><span class="price">\$60<\/span><\/div><\/div><\/li>/)
   assert.doesNotMatch(search.html, /<time|class="chip"|Confidence|class="tag/)
-  // Its photo fills the square; never the preview's fields.
+  // A result with a photo still shows its market's icon, never the photo, nor the preview's fields;
+  // the photo is on the listing's own page.
   const photoCard = (await page(url, `/listings?market=${P.market}`)).html
-  assert.doesNotMatch(photoCard, /class="facts"|[0-9] photos?\b/)
-  assert.match(photoCard, /<span class="pic m-[a-z]+ deep"><svg [^]*?<\/svg><img src="[^"]+\/v1\/files\/(ab){32}"/)
+  assert.doesNotMatch(photoCard, /class="facts"|[0-9] photos?\b|<img/)
+  assert.match(photoCard, /<span class="pic m-[a-z]+ deep"><svg [^]*?<\/svg><\/span>/)
   assert.match((await page(url, `/listings/${shop.folder}/photo`)).html, new RegExp(`<dt>${PHOTO.label}</dt>|class="photos"`))
   for (const words of ['All', 'Offers', 'Requests', 'Newest', 'Top rated', 'Everything', 'About this index', 'This page as JSON']) assert.ok(search.html.includes(`>${words}</a>`), words)
   // Its markets: those that list something, and the one chosen; the front: a tile for each that lists something.
@@ -189,12 +190,13 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
   assert.deepEqual(await (await fetch(url + '/v1/listings?where=Qqzzx')).json(), { error: 'bad_request', why: NO_PLACE })
   assert.ok(bad.html.includes(`name="market" value="${esc(HOSTILE[1]!)}"`), 'the form stays filled')
 
-  // The files the pages load, from the index itself.
-  for (const [path, type] of [['/pages.css', 'text/css; charset=utf-8'], ['/figtree.woff2', 'font/woff2']]) {
-    const res = await fetch(url + path)
+  // The files the pages load, from the index itself, the same to a JSON reader; the tab icons linked as forest.foundation links them.
+  for (const [path, type] of [['/pages.css', 'text/css; charset=utf-8'], ['/figtree.woff2', 'font/woff2'], ['/icon.svg', 'image/svg+xml'], ['/icon-180.png', 'image/png']]) {
+    const res = await fetch(url + path, { headers: { accept: 'application/json' } })
     assert.deepEqual([res.status, res.headers.get('content-type')], [200, type])
-    assert.ok((await res.bytes()).length > 1000)
+    assert.ok((await res.bytes()).length > 300)
   }
+  assert.ok(one.html.includes('<link rel="icon" href="/icon.svg" type="image/svg+xml">\n<link rel="apple-touch-icon" href="/icon-180.png">'))
   assert.equal((await fetch(url + '/listings', { method: 'POST' })).status, 405)
 })
 

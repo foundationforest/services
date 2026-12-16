@@ -155,8 +155,7 @@ svg { flex: none; }
    price, then one quiet line. */
 .results { display: grid; gap: 10px; }
 .result { position: relative; display: flex; align-items: center; gap: 14px; padding: 12px 16px 12px 12px; }
-.pic { position: relative; display: grid; place-items: center; flex: none; width: 60px; height: 60px; overflow: hidden; border-radius: 14px; }
-.pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.pic { display: grid; place-items: center; flex: none; width: 60px; height: 60px; border-radius: 14px; }
 .result .text { flex: 1; display: grid; gap: 3px; min-width: 0; }
 .result .line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .result h2 { font: 700 17px/1.3 var(--font); letter-spacing: -0.005em; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
