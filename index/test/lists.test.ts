@@ -10,7 +10,7 @@ import { Index } from '../src/index.ts'
 import { checkHosts, checkVerifiers, readLists } from '../src/lists.ts'
 import { LISTED, samplePlaces, scratch, testSecret } from './world.ts'
 
-test('the lists as shipped: the foundation\'s host, and the verifier\'s three keys', () => {
+test('the lists as shipped: the foundation\'s host, the verifier\'s three keys, and the test people\'s', () => {
   const lists = readLists()
   assert.deepEqual(lists.hosts, ['https://host.forest.foundation'])
   assert.deepEqual(
@@ -19,12 +19,14 @@ test('the lists as shipped: the foundation\'s host, and the verifier\'s three ke
       ['verifier.forest.foundation', 75],
       ['verifier.forest.foundation', 95],
       ['verifier.forest.foundation', 99],
+      ['Forest test people, not real', 75],
     ],
   )
   assert.deepEqual(lists.verifiers.map((v) => v.key), [
     '26ef9ff08cbd96a2fc884bfeae1837a139be1f497caabe9e5f61029f193e2496',
     '43af71814ebc5c52a82f1424c92562c83d0a7e8a1e5a057cdf2d21cccc15ee01',
     '5e13f885e2e9d40c06c49ed687b847555aeac3d5a91015f7e6f2b33b5a865d19',
+    'a6a7b8ae4cf08b5fcc080bca411a8a641d8794268ca1e29cd67efb4360e6442d',
   ])
 })
 
