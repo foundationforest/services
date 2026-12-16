@@ -41,7 +41,7 @@ import { ID_FACTS, PHOTO, RECIPE, faceList, idList, saltsOf } from '../src/facts
 import { referenceHash } from '../src/gift.ts'
 import { INFO, SECRET_FILE, parseSecret, secretFrom } from '../src/secret.ts'
 import type { Hold } from '../src/stripe.ts'
-import { ADULT_AGE, ASK_AFTER_MS, DELETE_AFTER_MS, DELETED_KEPT_MS, FACE_CLOSED_FOR_MS, FACE_KEPT_MS, HOLD_FOR_MS, HOLDS_EVERY_MS, FACE_AGE, ID_CHECK_FOR_MS, OPEN_FOR_MS, PAYMENT_KEPT_MS, PAYS_FOR_MS, SAME_FACE, SIGNED_FOR_MS, SWEEP_EVERY_MS, USER_KEPT_MS, USERS_EVERY_MS, faceUntil, keepDays, lockPayment } from '../src/server.ts'
+import { ADULT_AGE, ASK_AFTER_MS, DELETED_KEPT_MS, FACE_CLOSED_FOR_MS, FACE_KEPT_MS, HOLD_FOR_MS, HOLDS_EVERY_MS, FACE_AGE, ID_CHECK_FOR_MS, OPEN_FOR_MS, PAYMENT_KEPT_MS, PAYS_FOR_MS, SAME_FACE, SIGNED_FOR_MS, SWEEP_EVERY_MS, USER_KEPT_MS, USERS_EVERY_MS, faceUntil, keepDays, lockPayment } from '../src/server.ts'
 import { AGREE, CANCEL_RIGHT, CONSENT, DELETION, FACE_CONSENT, readConfig, startVerifier, type Verifier } from '../src/service.ts'
 import { fromBytes32 } from '../src/number.ts'
 import { FACE_TRIES, ID_TRIES, Store, ownerOf } from '../src/store.ts'
@@ -324,7 +324,7 @@ test('GET /: the name; for each key, face, ID and strong, its verifier key and t
       for (const row of rows.slice(0, -1)) assert.match(row, /^[^.]+\. \S/, 'a label, then more')
       assert.match(rows.at(-1)!, /^[^.]+\.$/, 'the last row one sentence, no label')
     }
-    assert.equal(DELETION, "Deleting your face waits 28 days, and you can undo it until then. Then Didit erases the template of your face and anything else it still holds of your checks, usually that day. Your signatures keep working. The scrambled copies from an ID check stay until five years after Didit first kept your face, so until then a new seed still cannot get an ID signature with the same ID, the same as if you had kept your face.")
+    assert.equal(DELETION, "Deleting your face cannot be undone. Didit erases the template of your face and anything else it still holds of your checks, usually at once. Your signatures keep working. The scrambled copies from an ID check stay until five years after Didit first kept your face, so until then a new seed still cannot get an ID signature with the same ID, the same as if you had kept your face.")
     for (const text of [CONSENT, FACE_CONSENT, DELETION]) {
       // In the new standard's words: a signature, never a stamp; and it claims nothing of a changed name.
       assert.equal(/stamp/i.test(text), false)
@@ -823,8 +823,6 @@ test('the same face: a number whose face Didit holds gets another signature only
     // A number whose person deleted the face holds none to compare: its next check passes, though no
     // face of its own is found (README.md, FAQ), and no face search is run.
     assert.equal((await h.post('/delete', { number: m.toString() })).status, 200)
-    h.later(DELETE_AFTER_MS)
-    await h.verifier.sweep()
     const after = h.faces.searched.length
     assert.equal((await idSignature(h, await h.idSession(passedId('bob', doc('Marley')), m), m)).status, 200)
     assert.equal(h.faces.searched.length, after)
@@ -968,8 +966,6 @@ test('one free face check a number: a face session Didit finished that an app as
     }
     assert.equal(h.faces.created, before, 'Didit is not asked')
     assert.equal((await h.post('/delete', { number: q.toString() })).status, 200)
-    h.later(DELETE_AFTER_MS)
-    await h.verifier.sweep()
     assert.equal((await h.post('/face/session', { number: q.toString() })).status, 201)
   } finally {
     await h.verifier.close()
@@ -1014,8 +1010,7 @@ test('free face checks close: Didit refusing a new face session for want of cred
     // face deleted, and an ID check opened and signed.
     assert.equal((await faceSignature(h, opened, ada)).status, 200)
     assert.deepEqual(own((await signatureBack(h, bo)).body.face), own(signature))
-    assert.equal((await h.post('/delete', { number: bo.toString() })).status, 200)
-    assert.equal((await h.post('/delete/undo', { number: bo.toString() })).status, 200)
+    assert.equal((await h.post('/delete', { number: bo.toString() })).body.deletion.state, 'done')
     assert.equal((await idSignature(h, await h.idSession(passedId('cy'), cy), cy)).status, 200)
 
     // The wait over, Didit still out: GET / says open, the next asks Didit, and they close again.
@@ -1706,10 +1701,8 @@ test('the scrambled copy: an ID check whose first name, first last name and birt
     const gs = await h.idSession(passedId('zoe', zoe), g)
     assert.deepEqual((await Promise.all([idSignature(h, fs, f), idSignature(h, gs, g)])).map((r) => r.status).sort(), [200, 403])
 
-    // a deletes her face: 28 days on, Didit holds none of hers, and the file keeps that she deleted it...
+    // a deletes her face: Didit holds none of hers, and the file keeps that she deleted it...
     assert.equal((await h.post('/delete', { number: a.toString() })).status, 200)
-    h.later(DELETE_AFTER_MS)
-    await h.verifier.sweep()
     assert.ok(h.faces.deletedUsers.includes(numberHash(key, a)))
     // ...so a match alone refuses d, whose face Didit names as nobody's, though c, the stranger, was never matched: its own numbers, and none national,
     assert.deepEqual(await idSignature(h, await h.idSession(passedId('ada', doc('Lovelace', { document_number: 'DL0000001' })), d), d), { status: 403, body: { error: 'known_name' } })
@@ -1764,10 +1757,8 @@ test('the match rule: a match of the copy is refused while Didit holds the earli
     assert.deepEqual(await status(bea, 'bea'), REFUSED, 'named, at 71')
     h.faces.likeness = SAME
 
-    // She deletes her face. 28 days on, Didit holds none of n's; the file keeps that she deleted it.
+    // She deletes her face: Didit holds none of n's; the file keeps that she deleted it.
     assert.equal((await h.post('/delete', { number: n.toString() })).status, 200)
-    h.later(DELETE_AFTER_MS)
-    await h.verifier.sweep()
     assert.ok(h.faces.deletedUsers.includes(face(n)))
     // Refused with no face to compare, whatever the new ID shows besides the name and the birth date, and whoever the person is:
     // her ID showed no national number, so none tells them apart.
@@ -1806,8 +1797,6 @@ test('a national number tells a namesake from a person who deleted their face: t
     }
     const deleteFace = async (n: bigint) => {
       assert.equal((await h.post('/delete', { number: n.toString() })).status, 200)
-      h.later(DELETE_AFTER_MS)
-      await h.verifier.sweep()
       assert.ok(h.faces.deletedUsers.includes(numberHash(key, n)))
     }
     const NAME = [403, 'known_name']
@@ -1865,7 +1854,7 @@ test('a national number tells a namesake from a person who deleted their face: t
   }
 })
 
-test('a face deleted: POST /delete waits 28 days and can be undone till then; then its template is purged by its id and its Didit user deleted, every session of it with it, the signatures and scrambled copies kept, and POST /signature says so for 90 days', async () => {
+test('a face deleted: POST /delete deletes it at once, its Didit user with every session of it, then its template purged by its id, the signatures and scrambled copies kept, and POST /signature says so for 90 days; nothing undoes it', async () => {
   const secret = secretJson()
   const h = await start({ secret: secret.json })
   try {
@@ -1874,36 +1863,22 @@ test('a face deleted: POST /delete waits 28 days and can be undone till then; th
     const n = await aNumber()
     const mine = numberHash(key, n)
     const ask = (path: string, k = n) => h.post(path, { number: k.toString() })
-    // Nothing to delete for a number with no signature, and nothing to undo; a body of anything else refused.
+    // Nothing to delete for a number with no signature; a body of anything else refused; no route undoes a deletion.
     assert.deepEqual(await ask('/delete'), { status: 409, body: { error: 'nothing_to_delete' } })
-    assert.deepEqual(await ask('/delete/undo'), { status: 409, body: { error: 'nothing_to_undo' } })
-    for (const path of ['/delete', '/delete/undo']) {
-      assert.deepEqual(await h.post(path, { number: n.toString(), now: true }), { status: 400, body: { error: 'bad_request' } })
-      assert.deepEqual(await h.post(path, { number: '-1' }), { status: 400, body: { error: 'bad_number' } })
-    }
+    assert.deepEqual(await h.post('/delete', { number: n.toString(), now: true }), { status: 400, body: { error: 'bad_request' } })
+    assert.deepEqual(await h.post('/delete', { number: '-1' }), { status: 400, body: { error: 'bad_number' } })
+    assert.deepEqual(await ask('/delete/undo'), { status: 404, body: { error: 'not_found' } })
 
     const signed = await face(h, 'ada', n)
     const idSession = await h.idSession(passedId('ada', doc('Lovelace')), n)
     const id = await idSignature(h, idSession, n)
     assert.equal(id.status, 200)
-    const first = { deletion: { state: 'requested', runsOn: day(h.now() + DELETE_AFTER_MS) } }
-    assert.deepEqual(await ask('/delete'), { status: 200, body: first })
-    h.later(OPEN_FOR_MS)
-    assert.deepEqual(await ask('/delete'), { status: 200, body: first }, 'asked again while it waits: the same day')
-    assert.deepEqual((await signatureBack(h, n)).body.deletion, first.deletion)
-    // Undone; asked again, a new day.
-    assert.deepEqual(await ask('/delete/undo'), { status: 200, body: { deletion: { state: 'undone' } } })
-    assert.equal((await signatureBack(h, n)).body.deletion, null)
-    assert.deepEqual(await ask('/delete/undo'), { status: 409, body: { error: 'nothing_to_undo' } })
-    const runsOn = day(h.now() + DELETE_AFTER_MS)
-    assert.deepEqual((await ask('/delete')).body, { deletion: { state: 'requested', runsOn } })
-
-    // Till then Didit keeps n's face: its Didit user went in the hourly pass, its face kept with no user.
-    h.later(DELETE_AFTER_MS - 1)
+    // A day on, Didit keeps n's face: its Didit user went in the hourly pass, its face kept with no user.
+    h.later(USER_KEPT_MS)
     await h.verifier.sweep()
     const [template] = [...h.application.templates.keys()]
     assert.deepEqual([...h.application.templates.values()].map(({ vendorData, person }) => ({ vendorData, person })), [{ vendorData: null, person: 'ada' }])
-    assert.deepEqual([h.faces.keptUsers, h.application.purged], [[mine], []], 'nothing purged before its time')
+    assert.deepEqual([h.faces.keptUsers, h.application.purged], [[mine], []], 'nothing purged before it is asked')
     // A session of n's that the verifier does not know of, as one opened by hand, made its Didit user again; and one of someone else's.
     const unknown = randomUUID()
     const theirs = randomUUID()
@@ -1912,19 +1887,19 @@ test('a face deleted: POST /delete waits 28 days and can be undone till then; th
       h.application.held.set(sessionId, vendorData)
       h.application.users.set(vendorData, h.now())
     }
-    h.later(1)
-    await h.verifier.sweep()
+    // Deleted with the request: done, that day.
+    assert.deepEqual(await ask('/delete'), { status: 200, body: { deletion: { state: 'done', doneOn: day(h.now()) } } })
     assert.deepEqual(h.application.purged, [template], 'its template purged, by its id')
     assert.equal(h.faces.deletedUsers.at(-1), mine)
     assert.deepEqual(h.faces.keptUsers, [mine], 'its user deleted keeping nothing')
     assert.deepEqual([h.application.held.has(unknown), h.application.held.has(theirs)], [false, true], 'every session of n with it, and nobody else’s')
     assert.equal(h.application.templates.size, 0)
     await h.verifier.sweep()
-    assert.equal(h.faces.deletedUsers.filter((user) => user === mine).length, 2, 'once, besides the hourly pass')
+    assert.equal(h.faces.deletedUsers.filter((user) => user === mine).length, 2, 'once, besides the hourly pass: the sweep finds nothing left to run')
     const back = (await signatureBack(h, n)).body
     assert.deepEqual([back.face, back.id], [own(signed.signature), [own(id.body.id)]], 'the signatures stay')
     assert.deepEqual(back.deletion, { state: 'done', doneOn: day(h.now()) })
-    assert.deepEqual(await ask('/delete/undo'), { status: 409, body: { error: 'nothing_to_undo' } }, 'too late to undo')
+    assert.deepEqual(await ask('/delete'), { status: 409, body: { error: 'nothing_to_delete' } }, 'asked again: nothing left')
 
     // Its next check, an ID check, as its free face check is used, keeps a template again: Didit holds none of n's.
     const next = await h.idSession(passedId('ada', doc('Lovelace')), n)
@@ -1933,23 +1908,36 @@ test('a face deleted: POST /delete waits 28 days and can be undone till then; th
     await h.verifier.sweep()
     assert.equal(h.ids.keptFaces.at(-1), next)
 
-    // Didit not answering a purge, or a user's deletion: tried again at the next sweep, logged without the number.
+    // Didit not answering a user's deletion, or a purge: the answer says it is asked, logged without
+    // the number, and the sweep finishes it.
     const m = await aNumber()
     const bob = await face(h, 'bob', m)
-    await ask('/delete', m)
-    h.later(DELETE_AFTER_MS)
-    h.faces.purgeDown = true
+    h.later(SIGNED_FOR_MS)
     await h.verifier.sweep()
-    assert.deepEqual(h.logs, ['verifier: 1 face deletion could not be finished in Didit, tried again at the next sweep (Error)'])
-    h.faces.purgeDown = false
     h.faces.usersDown = true
+    assert.deepEqual(await ask('/delete', m), { status: 200, body: { deletion: { state: 'requested', runsOn: day(h.now()) } } })
+    h.faces.usersDown = false
+    h.faces.purgeDown = true
     h.later(60_000)
     await h.verifier.sweep()
-    assert.equal(h.logs.at(-1), 'verifier: 1 face deletion could not be finished in Didit, tried again at the next sweep (Error)')
-    h.faces.usersDown = false
+    assert.equal((await signatureBack(h, m)).body.deletion.state, 'requested')
+    assert.deepEqual(h.logs, [
+      'verifier: a face deletion could not be finished in Didit, tried again at the next sweep (Error)',
+      'verifier: 1 face deletion could not be finished in Didit, tried again at the next sweep (Error)',
+    ])
+    h.faces.purgeDown = false
     await h.verifier.sweep()
     assert.equal(h.faces.deletedUsers.at(-1), numberHash(key, m))
     assert.equal([...h.application.templates.values()].some((t) => t.person === 'bob'), false)
+    assert.equal((await signatureBack(h, m)).body.deletion.state, 'done')
+
+    // A deletion kept with a later day runs at the next sweep all the same: none waits.
+    const p = await aNumber()
+    const cy = await face(h, 'cy', p)
+    h.verifier.store.deleteFaceNow(numberHash(key, p), h.now() + 28 * OPEN_FOR_MS)
+    await h.verifier.sweep()
+    assert.equal(h.faces.deletedUsers.at(-1), numberHash(key, p))
+    assert.equal((await signatureBack(h, p)).body.deletion.state, 'done')
 
     // 90 days after it ran, the deletion is forgotten; and every payment, 30 days after its first session.
     h.later(DELETED_KEPT_MS)
@@ -1957,11 +1945,11 @@ test('a face deleted: POST /delete waits 28 days and can be undone till then; th
     assert.equal((await signatureBack(h, n)).body.deletion, null)
     await h.verifier.close()
     assertKept(h.dbPath, {
-      sessions: [[signed.sessionId, n, 'face'], [idSession, n, 'id'], [next, n, 'id'], [bob.sessionId, m, 'face']],
-      faceTries: [[n, 1], [m, 1]],
-      // n's new face, held again; m's, deleted, kept so for good; both deletions, and the payment, forgotten.
+      sessions: [[signed.sessionId, n, 'face'], [idSession, n, 'id'], [next, n, 'id'], [bob.sessionId, m, 'face'], [cy.sessionId, p, 'face']],
+      faceTries: [[n, 1], [m, 1], [p, 1]],
+      // n's new face, held again; m's and p's, deleted, kept so for good; the deletions, and the payment, forgotten.
       faces: [mine],
-      deletedFaces: [numberHash(key, m)],
+      deletedFaces: [numberHash(key, m), numberHash(key, p)],
       names: [[mine, 1]],
       documents: [[mine, 1]],
       never: [],
@@ -1971,40 +1959,55 @@ test('a face deleted: POST /delete waits 28 days and can be undone till then; th
   }
 })
 
-test('a face deletion on its day is past undoing: asked while the sweep runs it, or while Didit does not answer the sweep, POST /delete/undo answers nothing_to_undo, never undone for a face that goes', async () => {
+test('a person who deletes their face and makes a new seed takes the free face check again as a new person, and passes: Didit holds nothing of that face, kept with no user, on its Didit user, or not kept yet', async () => {
   const h = await start()
   try {
-    const n = await aNumber()
-    await face(h, 'ada', n)
-    const ask = (path: string, k = n) => h.post(path, { number: k.toString() })
-    assert.equal((await ask('/delete')).status, 200)
-    h.later(DELETE_AFTER_MS - 1)
-    // The instant before its day, still undone; asked again, it waits 28 days from then.
-    assert.deepEqual(await ask('/delete/undo'), { status: 200, body: { deletion: { state: 'undone' } } })
-    assert.equal((await ask('/delete')).status, 200)
-    h.later(DELETE_AFTER_MS)
-    // Asked while the sweep deletes n's Didit user, its template purged before: too late, and it runs.
-    let undo: { status: number; body: unknown } | undefined
-    h.faces.meanwhile = async (call) => {
-      if (call === 'deleteUser' && !undo) undo = await ask('/delete/undo')
+    // A day on, an hour on, or in its hour: the face kept with no user, on its Didit user, or still in its session.
+    let pending = ''
+    for (const wait of [USER_KEPT_MS, SIGNED_FOR_MS, 0]) {
+      const who = `carlos-${wait}`
+      const old = await aNumber()
+      const first = await face(h, who, old)
+      if (wait === 0) pending = first.sessionId
+      h.later(wait)
+      await h.verifier.sweep()
+      assert.equal((await h.post('/delete', { number: old.toString() })).body.deletion.state, 'done')
+      // Nothing of that face is left at Didit for its face workflow to find.
+      assert.equal([...h.application.templates.values()].some((t) => t.person === who), false, `${wait}: no template`)
+      assert.deepEqual(h.faces.listed(passed(who)), [], `${wait}: no face listed like it`)
+      // A new seed, a new number: its free face check passes, and its face is the one kept now.
+      const fresh = await aNumber()
+      assert.equal((await faceCheck(h, passed(who), fresh)).status, 200, `${wait}: passes`)
+      assert.equal((await signatureBack(h, fresh)).body.faceTriesLeft, 0)
     }
+    // The session deleted with its user, in its hour, keeps no face at the end of that hour.
+    h.later(SIGNED_FOR_MS)
     await h.verifier.sweep()
-    h.faces.meanwhile = undefined
-    assert.deepEqual(undo, { status: 409, body: { error: 'nothing_to_undo' } })
-    assert.equal((await signatureBack(h, n)).body.deletion.state, 'done', 'it ran, as the app was told')
+    assert.equal(h.faces.keptFaces.includes(pending), false)
+  } finally {
+    await h.verifier.close()
+  }
+})
 
-    // Its day come while Didit does not answer the purge: due, not yet run, and past undoing all the same.
-    const m = await aNumber()
-    await face(h, 'bob', m)
-    assert.equal((await ask('/delete', m)).status, 200)
-    h.later(DELETE_AFTER_MS)
-    h.faces.purgeDown = true
-    await h.verifier.sweep()
-    assert.equal((await signatureBack(h, m)).body.deletion.state, 'requested')
-    assert.deepEqual(await ask('/delete/undo', m), { status: 409, body: { error: 'nothing_to_undo' } })
-    h.faces.purgeDown = false
-    await h.verifier.sweep()
-    assert.equal((await signatureBack(h, m)).body.deletion.state, 'done')
+test('a face deleted as the hourly pass keeps its template with no user: the template’s id is read once its Didit user is gone, so it is purged, never left at Didit', async () => {
+  const secret = secretJson()
+  const h = await start({ secret: secret.json })
+  try {
+    const n = await aNumber()
+    const vd = numberHash(derived(secret.bytes, 'vendor-data'), n)
+    await face(h, 'eve', n)
+    // In its hour the file knows no template; as Didit takes the request's user deletion, the hourly
+    // pass has just kept one with no user, its id in the file first, as the pass keeps it.
+    const template = randomUUID()
+    h.faces.meanwhile = async (call) => {
+      if (call !== 'deleteUser') return
+      h.faces.meanwhile = undefined
+      h.application.templates.set(template, { vendorData: null, person: 'eve', expiresAt: h.now() + OPEN_FOR_MS })
+      h.verifier.store.setTemplate(vd, template, null)
+    }
+    assert.equal((await h.post('/delete', { number: n.toString() })).body.deletion.state, 'done')
+    assert.deepEqual(h.application.purged, [template])
+    assert.equal(h.application.templates.size, 0)
   } finally {
     await h.verifier.close()
   }
@@ -2094,13 +2097,14 @@ test('a face kept again after its person deleted it keeps the first one’s date
       }
     }
     assert.deepEqual(kept(), { faces: [[until, 0]], copies: 2 })
-    // Deleted by its person: its template and Didit's user go, the date stays.
+    // Its session's hour over, Didit keeps its template; deleted by its person, its template and Didit's user go at once, the date stays.
+    h.later(SIGNED_FOR_MS)
+    await h.verifier.sweep()
     assert.equal((await h.post('/delete', { number: n.toString() })).status, 200)
-    h.later(DELETE_AFTER_MS)
-    for (let i = 0; i < 3; i++) await h.verifier.sweep()
     assert.deepEqual([h.faces.deletedUsers, h.application.purged.length, h.application.templates.size], [[vd], 1, 0])
     assert.deepEqual(kept(), { faces: [[until, 1]], copies: 2 })
     // Its next check, a month on, keeps a face again, held till the first one's date, not five years from now.
+    h.later(30 * OPEN_FOR_MS)
     const again = await h.idSession(passedId('ada', doc('Lovelace', { issuing_state: 'IRL' })), n)
     assert.equal((await idSignature(h, again, n)).status, 200)
     h.later(SIGNED_FOR_MS)
@@ -2128,8 +2132,6 @@ test('the five-year end wins: a face kept again in the hour before its date is n
     const until = faceUntil(h.now())
     assert.equal((await idSignature(h, await h.idSession(passedId('ada', doc('Lovelace')), n), n)).status, 200)
     assert.equal((await h.post('/delete', { number: n.toString() })).status, 200)
-    h.later(DELETE_AFTER_MS)
-    for (let i = 0; i < 3; i++) await h.verifier.sweep()
     // Half an hour before the date, a new check keeps the face again.
     h.later(until - h.now() - SIGNED_FOR_MS / 2)
     const again = await h.idSession(passedId('ada', doc('Lovelace', { issuing_state: 'IRL' })), n)
@@ -2163,8 +2165,11 @@ test('a lost seed stays locked out until five years after Didit first kept the f
     // Two people, both signed at once: one keeps their face, one deletes it.
     assert.equal((await idSignature(h, await h.idSession(passedId('ada', doc('Lovelace')), kept), kept)).status, 200)
     assert.equal((await idSignature(h, await h.idSession(passedId('bob', doc('Byron', { first_name: 'George' })), gone), gone)).status, 200)
+    // Their sessions' hour over, Didit keeps both faces; then one is deleted, and a day on the other's user goes.
+    h.later(SIGNED_FOR_MS)
+    await h.verifier.sweep()
     assert.equal((await h.post('/delete', { number: gone.toString() })).status, 200)
-    h.later(DELETE_AFTER_MS)
+    h.later(USER_KEPT_MS)
     await h.verifier.sweep()
     assert.deepEqual(h.faces.deletedUsers, [numberHash(key, gone), numberHash(key, kept)], 'its user went with the deletion; the other’s in the hourly pass')
     assert.deepEqual(h.faces.keptUsers, [numberHash(key, kept)], 'keeping its face')
@@ -3123,9 +3128,6 @@ test('at start, a kept signature its key did not sign is forgotten, for each key
 
     h = await start({ dbPath, application })
     assert.deepEqual((await signatureBack(h, n)).body, { face: null, id: [], strong: [], faceTriesLeft: FACE_TRIES, deletion: null }, 'both forgotten, and the free face try back')
-    // Didit still holds n's face: its person can ask to delete it, and undo that.
-    assert.equal((await h.post('/delete', { number: n.toString() })).status, 200)
-    assert.equal((await h.post('/delete/undo', { number: n.toString() })).status, 200)
     // Another face on n is still compared with that face, though n holds no face signature now.
     const bob = await h.idSession(passedId('bob', doc('Byron')), n)
     assert.deepEqual(await idSignature(h, bob, n), { status: 403, body: { error: 'different_face' } })
@@ -3669,7 +3671,7 @@ test('an under-18 refusal is never charged, never brings a forgotten face signat
     const j = await aNumber()
     assert.equal((await faceCheck(h, passed('ivo'), j)).status, 200)
     assert.equal((await h.post('/delete', { number: j.toString() })).status, 200)
-    h.later(DELETE_AFTER_MS + SIGNED_FOR_MS)
+    h.later(SIGNED_FOR_MS)
     await h.verifier.sweep()
     assert.ok((await signatureBack(h, j)).body.face, 'its face signature still kept')
     const minor = await h.idSession(passedId('zed', doc('Zed', { date_of_birth: yearsAgo(17) })), j)
@@ -3727,7 +3729,7 @@ test('the ID check refuses a birth date under 18 on either way, ends the payment
     assert.equal((await idSignature(h, adult, m)).status, 200, '18 today')
 
     // A minor whose number holds a face, on that same face: the face deleted now, at the next sweep,
-    // with no undo, and its face signature no longer handed back; another person's selfie is a
+    // and its face signature no longer handed back; another person's selfie is a
     // different face, its face untouched.
     const k = await aNumber()
     assert.equal((await faceCheck(h, passed('pip'), k)).status, 200)
@@ -3744,7 +3746,6 @@ test('the ID check refuses a birth date under 18 on either way, ends the payment
     const back = (await signatureBack(h, k)).body
     assert.equal(back.face, null, 'its face signature no longer handed back')
     assert.equal(back.deletion.state, 'requested', 'its deletion due')
-    assert.deepEqual((await h.post('/delete/undo', { number: k.toString() })).body, { error: 'nothing_to_undo' }, 'and no undo')
     await h.verifier.sweep()
     assert.equal((await signatureBack(h, k)).body.deletion.state, 'done', 'run at the next sweep')
     assert.deepEqual(await h.post('/face/session', { number: k.toString() }), { status: 409, body: { error: 'face_tries_used' } }, 'no new face check')
