@@ -26,7 +26,7 @@ import { KEPT, LISTINGS, PROOFS, isListing } from './paths.ts'
 import { CREDIT, type Places } from './places.ts'
 import { by } from './publication.ts'
 import { loadIcons } from './icons.ts'
-import { CSS, FONT, type ListingShown, type PageContext, type ReviewsShown, type SearchShown, listingPage, notePage, orderOf, pageHeaders, searchPage, searchParams, wantsHtml } from './pages.ts'
+import { CSS, FONT, ICON, ICON_180, type ListingShown, type PageContext, type ReviewsShown, type SearchShown, listingPage, notePage, orderOf, pageHeaders, searchPage, searchParams, wantsHtml } from './pages.ts'
 import { NO_PLACE, parseQuery, search } from './search.ts'
 import type { Row, Store } from './store.ts'
 
@@ -51,6 +51,8 @@ export const ROUTES = [
   'GET /listings/<folder id>/<listing id>?after=<cursor>',
   'GET /pages.css',
   'GET /figtree.woff2',
+  'GET /icon.svg',
+  'GET /icon-180.png',
 ] as const
 
 /**
@@ -476,10 +478,12 @@ function places(index: Index, params: URLSearchParams): Answer {
   )
 }
 
-/** The two files the pages load, served by the index itself. */
+/** The files the pages load, served by the index itself: the stylesheet, the font and the two icons. */
 const ASSETS: Record<string, { bytes: Buffer; type: string }> = {
   '/pages.css': { bytes: CSS, type: 'text/css; charset=utf-8' },
   '/figtree.woff2': { bytes: FONT, type: 'font/woff2' },
+  '/icon.svg': { bytes: ICON, type: 'image/svg+xml' },
+  '/icon-180.png': { bytes: ICON_180, type: 'image/png' },
 }
 
 /**

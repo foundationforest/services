@@ -578,24 +578,25 @@ give to the same question, so a page shows nothing its JSON does not:
 
 - **Words.** An answer reads as the shapes' `wording/read.mts` reads it, a place by its caption and
   a market by its name in words; a listing with no title shows the start of its description. A
-  result shows its first photo, or its market's icon, its title with its first price, and, of
-  what it has, Request for a request, its market where none is chosen, its person's rating and its
-  first place's caption, a dot between two parts only where both sit on one line. A filter left
-  empty is not given. Till this index has published its first numbers, a market lists Newest.
+  result shows its market's icon, never a photo, which is the original file at the person's host
+  and heavy on a phone twenty at a time; its title with its first price; and, of what it has,
+  Request for a request, its market where none is chosen, its person's rating and its first place's
+  caption, a dot between two parts only where both sit on one line. A filter left empty is not
+  given. Till this index has published its first numbers, a market lists Newest. A search it refuses
+  says so in plain words: a place it does not know as such, any other with the API's `why` beneath
+  it.
 - **A page fills itself.** A page of the JSON can come back short, even empty, with a cursor
   ([Search](#search), step 5), as it does on listings not read from the disk for a while. A search
   page reads on from each cursor, as the JSON's next page would, till it holds `searchPage` or the
   end, at most 10 reads, and its More goes on from the last cursor read. Its "This page as JSON"
   link is the first read.
-  A search it refuses says so in plain words: a place it does not know as such, any other with the
-  API's `why` beneath it.
 - **A stranger's text stays text.** Every string from an entry is escaped, in text and in
   attributes. A contact is never a link, and a link answer is one only when it is http or https,
   with `rel="nofollow noopener noreferrer"`.
-- **No script, no cookie, nothing from another site** but a listing's photos, which the browser
-  fetches from its folder's hosts as `files[].urls` names them. Each page is sent with a content
-  security policy that allows no script, styles and the font only from the index, images from any
-  https origin, since a host may answer a file with a redirect to its storage elsewhere, and from a
+- **No script, no cookie, nothing from another site** but a listing's photos, on its own page,
+  which the browser fetches from its folder's hosts as `files[].urls` names them. Each page is sent
+  with a content security policy that allows no script, styles and the font only from the index,
+  images from the index, its tab icons, and from any https origin, since a host may answer a file with a redirect to its storage elsewhere, and from a
   listed host that is not https, and forms only to itself; and with `referrer-policy: no-referrer`,
   so neither a host nor a linked site learns what was searched.
 - **The look** is the Forest app's, `src/pages.css`, light or dark as the device says, with the
@@ -603,7 +604,8 @@ give to the same question, so a page shows nothing its JSON does not:
   and a person is drawn as the app draws them: one of seven animals, picked from their folder id, or
   a review's writer from their profile id, by the app's rule. Icons are Phosphor's, from
   `@phosphor-icons/core` (MIT), read at start and drawn inline; a name it lacks is drawn as `tag`. The
-  font is Figtree, from `@fontsource-variable/figtree`, under the SIL Open Font License.
+  font is Figtree, from `@fontsource-variable/figtree`, under the SIL Open Font License. The tab
+  icon is the Forest mark, `src/icon.svg` and `src/icon-180.png`, the files forest.foundation serves.
 
 ### What it keeps
 
@@ -687,7 +689,7 @@ A refusal says why in its own words, naming no network address and no URL a redi
 
 ## Its API
 
-JSON except for the two signed lists and the [pages](#its-pages) with the two files they load, to GET
+JSON except for the two signed lists and the [pages](#its-pages) with the four files they load, to GET
 and HEAD, to anyone (`access-control-allow-origin: *` on the JSON and the lists). An id goes in the
 path, so a link can name it. A page, and any other path outside `/v1/` asked with an `accept` that
 names `text/html`, answers a page, its errors too. Times are ms since 1970. Errors are `{ error }`: 400 `bad_request` (a search's and the place
@@ -740,6 +742,8 @@ where `giver` names its folder; a connection's `counts` and `why` take in `back`
 | `GET /listings/<folder id>/<listing id>?after=<cursor>` | A listing's page, `text/html`, from `GET /v1/listings/<folder id>/<listing id>`, with its person's reviews from `GET /v1/profiles/<profile id>/reviews?after=<cursor>`; 404 for one it does not hold |
 | `GET /pages.css` | The pages' stylesheet |
 | `GET /figtree.woff2` | The pages' font |
+| `GET /icon.svg` | The pages' tab icon, the Forest mark, as forest.foundation serves it |
+| `GET /icon-180.png` | The pages' home screen icon, as forest.foundation serves it |
 
 ## How we run it
 
