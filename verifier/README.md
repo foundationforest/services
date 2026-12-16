@@ -2,11 +2,11 @@
 
 ## In short
 
-- **What:** The verifier the Forest Foundation runs, at verifier.forest.foundation. It checks that you are one real person, by a selfie (free) or by a government ID (paid, not open yet), and signs for it. Your device then proves on each profile that a checked person is behind it. The verifier never learns which profiles are yours.
-- **Ours to choose:** how it checks (a selfie through Didit, its check provider), that each person is checked only once, what it charges, and what it keeps. To count each person once, something has to be remembered: Didit keeps a template of your face with no name on it, and the verifier keeps a number only your seed makes, which face goes with it, and what it signed. After an ID check it also keeps scrambled copies of your name, birth date and document numbers. Every column is listed under [What it keeps](#what-it-keeps), and a test ties that list to the database.
+- **What:** The verifier the Forest Foundation runs, at verifier.forest.foundation. It checks that you are one real person, by a selfie (free) or by a government ID (paid, and off in the test network), and signs for it. Your device then proves on each profile that a checked person is behind it. The verifier never learns which profiles are yours.
+- **Ours to choose:** how it checks (a selfie through Didit, its check provider), that each person is checked only once, what it charges, and what it keeps. To count each person once, something has to be remembered: Didit keeps a template of your face, and any name an ID check left with it goes after about a day, and the verifier keeps a number only your seed makes, which face goes with it, and what it signed. After an ID check it also keeps scrambled copies of your name, birth date and document numbers. Every column is listed under [What it keeps](#what-it-keeps), and a test ties that list to the database.
 - **Why it stays good:** A check is only worth what indexes make of it. Every proof names the verifier that signed it, and each index sets how much that verifier counts. If this one fails you, another verifier can check you, and your profiles stay the same.
 - **Holds:** It keeps only what its table lists. It logs no request. Nothing it keeps ties you to a profile. It signs only for a check that passed. ([Promises](#promises))
-- **Stops:** It trusts Didit's decisions. A twin or a look-alike can be refused, and nobody reviews a refusal. A deleted face can be checked again on a new seed; an ID check cannot, for five years. It is for people 18 and older. ([Limits](#limits))
+- **Stops:** It trusts Didit's decisions. A twin or a look-alike can be refused, and nobody reviews a refusal. A deleted face can be checked again on a new seed. An ID check is harder to repeat: its scrambled copies stay five years, with the gaps its Limits list. It is for people 18 and older: an ID check refuses anyone younger, and the face check refuses a face that looks under 16. ([Limits](#limits))
 - **Leaving:** you can ask it to delete your face, and the deletion runs 28 days later. See [Leaving](#leaving).
 - **Try it:** the face check in the app. `GET https://verifier.forest.foundation/` shows its keys and the exact texts you agree to.
 - **The rules it follows:** [standards/verifiers](https://github.com/foundationforest/standards/tree/main/verifiers).
@@ -17,7 +17,7 @@ A verifier: it checks that you are one real person, by your face or a
 government ID, and signs a verifier's signature for your number at it, so your profiles can show a
 verification proof without saying who you are or which of them go together. Anyone can sign for
 people; the main way is a verifier like this one, and each reader decides which verifiers count. The
-Open Forest Foundation runs this one; it took the old verifier's place at what this README calls
+Forest Foundation runs this one; it took the old verifier's place at what this README calls
 the switch. It is for people 18 and older: each person says so, the ID check refuses a birth date
 under 18, and the face check refuses a face Didit estimates under 16. It keeps your number, the signatures it signed
 you and, after an ID check, scrambled copies of your name, birth date and ID numbers; Didit, its

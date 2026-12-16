@@ -3,16 +3,16 @@
 ## In short
 
 - **What:** A small helper. When a profile of yours has news, the host pings an address, and notify turns that into at most one email a morning that says only "there is news".
-- **Why:** So a host never needs your email. Notify knows your email and nothing about your profiles. It is off until you turn it on in the app.
-- **Holds:** An email never says who, what or which profile. One press on the stop link removes your email and everything with it. ([Promises](#promises))
-- **Stops:** Whoever runs the host, the connector and notify together could join what each knows, and today we run all three. ([Limits](#limits))
+- **Why:** So a host never needs your email. Notify never learns which folders are yours: it knows your email, one random address per profile, and when each was pinged. Our app turns it on only when you ask.
+- **Holds:** An email never says who, what or which profile. The stop link removes your email and its addresses, with one press on its page. ([Promises](#promises))
+- **Stops:** Whoever runs both the host and notify can tie a folder to an email, and today we run both. ([Limits](#limits))
 
 ## What it is
 
 A notifications service: a push service a host pings when a folder has news, which then emails
 the person who asked for it, at most once a morning, that there is news in Forest, and nothing
 more. It also puts an email on the waitlist for free face checks, at Resend, and keeps nothing of it.
-The Open Forest Foundation's code; anyone can run another, and an app picks which one it uses. It
+The Forest Foundation's code; anyone can run another, and an app picks which one it uses. It
 keeps each email asked for with its time zone and language, and each address with whether it has
 news ([What it keeps](#what-it-keeps)). No key of yours, no account, nothing about a folder.
 

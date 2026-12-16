@@ -3,17 +3,17 @@
 ## In short
 
 - **What:** The host the Forest Foundation runs, at host.forest.foundation. It keeps people's folders and files and serves them to anyone, and it carries their conversations without being able to read them.
-- **Ours to choose:** its price (a tiny amount per write, paid in credits; reading is free), its size limits, which folders it takes, and what it keeps. All of it is under [How we run it](#how-we-run-it). Credits go into one balance and are spent as pieces the host signs without seeing, so a piece does not say who paid for it. The pieces are in a published format, so any app can pay.
-- **Why it stays good:** It earns a little on every write, so it wants your folder. You do not have to trust it: every entry carries your own signature. If it fails you, your profile can name another host, as well or instead.
-- **Holds:** No sign-up, no login, and no network address kept. You can always leave, and the update that says so costs nothing here. It opens nothing locked. It passes the standard's host check. ([Promises](#promises))
-- **Stops:** Amounts and timing can still hint at who paid for what. We can remove something by hand when the law or our terms call for it. Nothing limits how often anyone calls it. Credits stay here if you leave. ([Limits](#limits))
-- **Try it:** `GET https://host.forest.foundation/` says what it is. To run your own, see [Run a copy](../README.md#run-a-copy).
+- **Ours to choose:** its price (a tiny amount per write, paid in credits; reading is free), its size limits, which folders it takes, and what it keeps. All of it is under [How we run it](#how-we-run-it). Credits sit in a folder's balance. To pay into another folder or a conversation, they move as pieces the host signs without seeing, so a piece does not say who paid for it. Pieces are Privacy Pass tokens, a published format, so any app can pay.
+- **Why it stays good:** It earns a little on most writes, so it wants your folder. You do not have to trust it: every entry carries your own signature. If it fails you, your profile can name another host, as well or instead.
+- **Holds:** No sign-up, no login, and no network address kept. You can always leave: the update that says so is free here, unless it grows well past what you already paid for. It opens nothing locked. It passes the standard's host check. ([Promises](#promises))
+- **Stops:** Amounts and timing can still hint at who paid for what. We can remove something by hand when the law calls for it, or when a person asks to erase a conversation they are in. Nothing limits how often anyone calls it. Credits stay here if you leave. ([Limits](#limits))
+- **Try it:** `GET https://host.forest.foundation/` says what it is. To run your own, see [Run a copy](../README.md#run-a-copy), in the repo's README.
 - **The rules it follows:** [standards/hosts](https://github.com/foundationforest/standards/tree/main/hosts), with [conversations](https://github.com/foundationforest/standards/tree/main/hosts/conversations) inside it.
 
 ## What it is
 
 A host: it keeps people's folders, the files their entries name, and the conversations and knocks
-left at it, and serves them to anyone who asks. The Open Forest Foundation runs this one
+left at it, and serves them to anyone who asks. The Forest Foundation runs this one
 ([How we run it](#how-we-run-it)). Anyone can run a host; the main way is this code, or their
 own that passes the standard's
 [host check](https://github.com/foundationforest/standards/blob/main/hosts/conversations/README.md#the-host-check),
