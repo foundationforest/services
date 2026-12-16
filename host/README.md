@@ -1,10 +1,22 @@
 # host
 
+## In short
+
+- **What:** The host the Forest Foundation runs, at host.forest.foundation. It keeps people's folders and files and serves them to anyone, and it carries their conversations without being able to read them.
+- **Ours to choose:** its price (a tiny amount per write, paid in credits; reading is free), its size limits, which folders it takes, and what it keeps. All of it is under [How we run it](#how-we-run-it). Credits go into one balance and are spent as pieces the host signs without seeing, so a piece does not say who paid for it. The pieces are in a published format, so any app can pay.
+- **Why it stays good:** It earns a little on every write, so it wants your folder. You do not have to trust it: every entry carries your own signature. If it fails you, your profile can name another host, as well or instead.
+- **Holds:** No sign-up, no login, and no network address kept. You can always leave, and the update that says so costs nothing here. It opens nothing locked. It passes the standard's host check. ([Promises](#promises))
+- **Stops:** Amounts and timing can still hint at who paid for what. We can remove something by hand when the law or our terms call for it. Nothing limits how often anyone calls it. Credits stay here if you leave. ([Limits](#limits))
+- **Try it:** `GET https://host.forest.foundation/` says what it is. To run your own, see [Run a copy](../README.md#run-a-copy).
+- **The rules it follows:** [standards/hosts](https://github.com/foundationforest/standards/tree/main/hosts), with [conversations](https://github.com/foundationforest/standards/tree/main/hosts/conversations) inside it.
+
+## What it is
+
 A host: it keeps people's folders, the files their entries name, and the conversations and knocks
 left at it, and serves them to anyone who asks. The Open Forest Foundation runs this one
 ([How we run it](#how-we-run-it)). Anyone can run a host; the main way is this code, or their
 own that passes the standard's
-[host check](https://github.com/foundationforest/standards/blob/main/conversations/README.md#the-host-check),
+[host check](https://github.com/foundationforest/standards/blob/main/hosts/conversations/README.md#the-host-check),
 the 16 checks this host runs. It keeps what [the database](#the-database) lists, for as long as it
 runs, and nothing else: no key of yours, no account. A write is paid in credits by its size, a knock
 by one piece whatever its size, and a flag, a delete over a live entry and every read are free
@@ -19,7 +31,7 @@ by one piece whatever its size, and a flag, a delete over a live entry and every
 | profile entry | The entry at `profile`, signed by the main key: the folder's hosts, its access keys with their rights, its knock key and its `start` ([hosts](https://github.com/foundationforest/standards/blob/main/hosts/README.md)) |
 | access key | A key the profile entry lists with its rights: `write` signs the folder's other entries, `read-conversations` lists and removes its knocks |
 | file | Bytes an entry or an item names by their SHA-256, type and size |
-| conversation | Items at an address, a start then messages, each locked: the host reads only the address and the files named ([conversations](https://github.com/foundationforest/standards/blob/main/conversations/README.md)) |
+| conversation | Items at an address, a start then messages, each locked: the host reads only the address and the files named ([conversations](https://github.com/foundationforest/standards/blob/main/hosts/conversations/README.md)) |
 | knock | What a member of a conversation leaves for a folder, under a knock id, locked to its knock key, so the folder's app finds the conversation. A folder's knocks are a list, in the order taken; removed, a knock's id is closed |
 | flag | Raised on a knock by anyone who knows its id: the knock moves to the end of the list |
 
@@ -305,7 +317,7 @@ Beside the numbers, what this host chooses for itself:
 
 At the sizes the standard measures
 ([hosts](https://github.com/foundationforest/standards/blob/main/hosts/README.md#what-it-costs),
-[conversations](https://github.com/foundationforest/standards/blob/main/conversations/README.md#what-it-costs)):
+[conversations](https://github.com/foundationforest/standards/blob/main/hosts/conversations/README.md#what-it-costs)):
 
 | A write | Size | Credits |
 |---|---|---|
