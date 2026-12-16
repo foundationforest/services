@@ -1,18 +1,24 @@
 # services
 
-One running copy of each service Forest needs, so it works from the first day. Anyone can run another, and each app picks which ones it uses. None of them holds your seed or any key of yours, so none can take your profiles.
+One running copy of each service Forest needs, so it works from the first day: one for each layer that needs a server. Anyone can run another, and each app picks which ones it uses. None of them holds your seed or any key of yours, so none can take your profiles.
 
 The map of all of Forest is on [the front page](https://github.com/foundationforest). For now Forest is a test network.
 
 Found a hole, or something unclear? [Open an issue](https://github.com/foundationforest/services/issues/new/choose), or write to support@forest.foundation.
 
-| Service | What it does for you | The rules it follows | Where | What it charges |
-|---|---|---|---|---|
-| [host](host/README.md) | Keeps your profiles' folders and files and serves them to anyone. It also carries your conversations, locked (encrypted): it cannot read them. | [standards/hosts](https://github.com/foundationforest/standards/tree/main/hosts) | host.forest.foundation | A tiny amount per write, paid in credits that do not show who paid |
-| [verifier](verifier/README.md) | Checks that you are one real person, and signs so your profiles can prove it without saying who you are. What it keeps to count each person once is listed in its README. | [standards/verifiers](https://github.com/foundationforest/standards/tree/main/verifiers) | verifier.forest.foundation | Face check free. A government ID check, which counts for more, is paid and not open yet |
-| [index](index/README.md) | Reads the hosts, checks everything itself, decides which profiles, listings and reviews count, and lets you search them. | [standards/indexes](https://github.com/foundationforest/standards/tree/main/indexes) | index.forest.foundation | Nothing |
+| Layer | Service | What it does for you | The rules it follows | Where | What it charges |
+|---|---|---|---|---|---|
+| Verification | [verifier](verifier/README.md) | Checks that you are one real person, and signs so your profiles can prove it without saying who you are. What it keeps to count each person once is listed in its README. | [standards/verifiers](https://github.com/foundationforest/standards/tree/main/verifiers) | verifier.forest.foundation | Face check free. A government ID check, which counts for more, is paid and not open yet |
+| Storage | [host](host/README.md) | Keeps your profiles' folders and files and serves them to anyone. It also carries your conversations, locked (encrypted): it cannot read them. | [standards/hosts](https://github.com/foundationforest/standards/tree/main/hosts) | host.forest.foundation | A tiny amount per write, paid in credits that do not show who paid |
+| Ranking | [index](index/README.md) | Reads the hosts, checks everything itself, decides which profiles, listings and reviews count, and lets you search them. | [standards/indexes](https://github.com/foundationforest/standards/tree/main/indexes) | index.forest.foundation | Nothing |
+| Notifications | [notify](notify/README.md) | Sends you at most one email a morning when a profile of yours has news, so a host never needs your email. Off until you turn it on. | None: an app chooses it | notify.forest.foundation | Nothing |
 
-This repo also holds [notify](notify/README.md), a small helper the app uses to send you at most one email a morning when a profile has news. The connector that lets an AI app act for you is in the [app](https://github.com/foundationforest/app) repo. We run it too, at mcp.forest.foundation.
+**The other layers are not services:**
+
+- **Profiles** are made on your device, by the [app](https://github.com/foundationforest/app), from the rules in [standards/keys](https://github.com/foundationforest/standards/tree/main/keys).
+- **Markets** are files, in [shapes](https://github.com/foundationforest/shapes).
+- **Payments** are not live yet. They will be code on a public chain that both sides use, with no service in the middle: [standards/payments](https://github.com/foundationforest/standards/tree/main/payments).
+- **The app and its connector** live in the [app](https://github.com/foundationforest/app) repo. The line between the two repos: a service here serves everyone and holds nobody's keys. The app and the connector act for one person, with that person's keys. We run both, at app.forest.foundation and mcp.forest.foundation.
 
 ## No service takes another's word
 
@@ -27,7 +33,7 @@ Each one checks for itself, so none has to be trusted by the others.
 Two links exist only between our own services. Neither is part of any standard:
 
 - Our verifier hands out a gift of credits with a check, and our host accepts it. Another host picks its own sponsors.
-- Our host pings `notify`, so it can send your morning email.
+- Our host pings [notify](notify/README.md), so it can send your morning email.
 
 ## What is the standard's, and what is ours
 
