@@ -7,7 +7,7 @@
 - **Why it stays good:** A check is only worth what indexes make of it. Every proof names the verifier that signed it, and each index sets how much that verifier counts. If this one fails you, another verifier can check you, and your profiles stay the same.
 - **Holds:** It keeps only what its table lists. It logs no request. Nothing it keeps ties you to a profile. It signs only for a check that passed. ([Promises](#promises))
 - **Stops:** It trusts Didit's decisions. A twin or a look-alike can be refused, and nobody reviews a refusal. A deleted face can be checked again on a new seed; an ID check cannot, for five years. It is for people 18 and older. ([Limits](#limits))
-- **Leaving:** you can ask it to delete your face, and the deletion runs 28 days later. See [Leaving](#leaving).
+- **Leaving:** you can delete your face, at once and for good. See [Leaving](#leaving).
 - **Try it:** the face check in the app. `GET https://verifier.forest.foundation/` shows its keys and the exact texts you agree to.
 - **The rules it follows:** [standards/verifiers](https://github.com/foundationforest/standards/tree/main/verifiers).
 
@@ -59,7 +59,7 @@ One SQLite file of its own, fourteen tables, each column here in backticks; hash
 | `copies` | After an ID check, each scrambled copy (`value`) and its `kind`, `name`, `number` or `personal` ([below](#counting-each-person-once)); for a `number` copy, which of this verifier's keys signed for its document, ID or strong (`key`); beside N's hash (`owner`) | Five years after Didit first kept N's face |
 | `faces` | N's hash (`owner`), once Didit keeps its face: the day its five years end (`until`); whether it ended before, deleted by its person or not kept by Didit (`deleted`); the id Didit gave the template (`template`), so the sweep purges it by its id and a match on it is known as N's; and the day Didit said it purges it (`expires`). N's face is held till the earlier of the two days | Till its five years end; `template` and `expires` till then, unless the face ends before |
 | `strays` | The id of each template Didit kept under no user beside N's one, unasked, when it deleted N's Didit user (`template`) | Till the sweep purges it |
-| `deletions` | N's hash (`owner`), once its person asks to delete its face: the day it runs (`runs_at`) and the day it ran (`done_at`) | Till undone, or 90 days after it ran |
+| `deletions` | N's hash (`owner`), once its person deletes its face: the day it was asked (`runs_at`) and the day it ran (`done_at`) | 90 days after it ran |
 
 | Elsewhere | What | For how long |
 |---|---|---|
@@ -70,14 +70,14 @@ One SQLite file of its own, fourteen tables, each column here in backticks; hash
 
 ### Leaving
 
-- **Deleting your face:** your app asks `POST /delete` with N, whose face Didit must hold; it runs 28
-  days on, and `POST /delete/undo` stops it till then. It waits because it cannot be taken back and
-  anyone who knows N can ask it: the app shows each ask (`deletion`, from `POST /signature`), and the
-  person has 28 days to undo one they did not make. From the moment those 28 days end, counted to
-  the millisecond from the ask, an undo answers `409 nothing_to_undo`, even while Didit does not
-  answer the sweep, and the next [sweep](#the-sweep) runs it;
-  `POST /signature` then answers `"deletion": {"state": "done", "doneOn": "<YYYY-MM-DD>"}` for 90
-  days.
+- **Deleting your face:** your app asks `POST /delete` with N, whose face Didit must hold, and it
+  runs with the request: N's Didit user deleted, with every session of it and any template on it,
+  then N's template, kept with no user, purged by its id. It answers
+  `{"deletion": {"state": "done", "doneOn": "<YYYY-MM-DD>"}}`, and `POST /signature` the same
+  `deletion` for 90 days, so the app can show a deletion its person did not make. Nothing undoes it,
+  and anyone who knows N can ask it ([Who knows your number](#who-knows-your-number)). When Didit
+  does not answer, the deletion is still asked, `{"state": "requested", "runsOn": "<YYYY-MM-DD>"}`,
+  and the next [sweep](#the-sweep) Didit answers runs it.
 - **What stays:** your number, with its tries, dates and gifts, as
   [What it keeps](#what-it-keeps) lists; your signatures; and the copies till five years after Didit
   first kept your face, so till then a new seed of yours gets no ID signature here. N's next check
@@ -92,14 +92,12 @@ N is no secret: your app sends it with each request, and the verifier keeps it. 
 learns it, from a leaky app, can:
 
 - read what `POST /signature` answers ([asked back](#the-signatures));
-- ask to delete N's face, or undo the person's own ask every time it is made: so the person may
-  never get their face deleted;
+- delete N's face, at once;
 - use N's free face check, while Didit keeps no face of N's;
 - put their own face on N with a check of their own, a paid ID check once N's free face check is
-  used: at once on an N whose face Didit does not hold; on one whose face it holds, by asking that
-  face deleted and taking the check 28 days later. What it signs is no use to them without the seed,
-  but the person's own checks are then refused, `different_face`, till that face is deleted, which
-  the same someone can keep undoing.
+  used, at once, deleting N's face first if Didit holds one. What it signs is no use to them without
+  the seed, but the person's own checks are then refused, `different_face`, till that face is
+  deleted.
 
 They cannot make any proof, which takes the proof secret behind N; learn a profile, a name or a
 document; or get a facts list, which comes only with the answer that signed it, to whoever holds its
@@ -221,7 +219,7 @@ code with no status is a `403`.
 | 7 | On the strong way, each government step is one `ways.json` names for it | `government_mismatch` |
 | 8 | Didit read a name, a plausible birth date and a document number | `id_unclear` |
 | 9 | [The face model](#the-face-model) finds a face in the selfie | `face_unclear` |
-| 10 | [The same face](#the-same-face); then, for an ID check, the birth date says 18 or older on the UTC day (`ADULT_AGE`) | `different_face`; `under_18`, which ends the payment, its hold cancelled at once, whichever try it was, with no scrambled copy made. When the number holds a face and the selfie is that face, the face is deleted as a deletion due now, which the next sweep runs and nothing undoes, and the file forgets the number's face signature, so `POST /signature` never hands it back; its free face tries count as used, so it opens no new face check; a face session asked again after this is not signed again (`session_used`); the refusal keeps no owner that ties it to the number, and a request beside it, asked across midnight, is refused at its keep; its gifts stay |
+| 10 | [The same face](#the-same-face); then, for an ID check, the birth date says 18 or older on the UTC day (`ADULT_AGE`) | `different_face`; `under_18`, which ends the payment, its hold cancelled at once, whichever try it was, with no scrambled copy made. When the number holds a face and the selfie is that face, the face is deleted as a deletion due now, which the next sweep runs, and the file forgets the number's face signature, so `POST /signature` never hands it back; its free face tries count as used, so it opens no new face check; a face session asked again after this is not signed again (`session_used`); the refusal keeps no owner that ties it to the number, and a request beside it, asked across midnight, is refused at its keep; its gifts stay |
 | 11 | One check at a time, [the scrambled copies](#counting-each-person-once) match no other number | `known_person`, `known_document`, `known_name` |
 | 12 | A new signature: its hold is still there, holding the money or taken in full before. Then the signature is kept, and only then the hold taken | `409 payment_used`: it was cancelled, and nothing is kept |
 
@@ -460,7 +458,7 @@ Every minute; what Didit or Stripe does not answer is tried at the next.
 | An ID session not refused, 23 hours after its payment was held, or once its payment is used up, unfinished | Deleted, face and all: it can give no signature |
 | An hour after a session's first signing | Deleted, keeping one face template (`retain_face_embeddings`, `face_retention_days` the days left till that face's day, rounded up, one at least) if Didit held no face of N's when it was signed, a first or one ended before, and none ended within the hour: numbers, no image, for face searches alone. Its id (`biometric_template_uuid`) and the day Didit says it purges it (`biometric_template_expires_at`) go in `faces`. When Didit keeps none, or the session is gone already, N holds no face, as after a deletion |
 | The hourly pass: at the first sweep, then at the first an hour after the last list Didit answered | Each Didit user whose newest session opened 25 hours ago or more (`GET /v3/users/`, `last_session_at`), read again just before it goes (`GET /v3/users/{vendor_data}/`), deleted, with every session of it (`POST /v3/users/delete/`). It waits while that read says a newer session, or while N has a session that gave a signature and is not yet deleted, as the file says then. While Didit holds N's face, the templates on the user are listed (`GET /v3/biometric-templates/`), every one but N's purged, and only then the user deleted, N's kept under no user for the days left, rounded up, and the day Didit says it purges it put in `faces`. A purge Didit does not answer leaves the user till the next hour; a template Didit keeps beside N's unasked goes in `strays`, purged at the next sweep. Else Didit's default purges the user's templates with it |
-| A face delete's day | N's template purged by its id (`POST /v3/biometric-templates/delete/`), then N's Didit user deleted, with every session of it and any template on it |
+| A face delete not yet run: one `POST /delete` could not finish, or a minor's own face ([Before it signs](#before-it-signs)) | N's Didit user deleted, with every session of it and any template on it, then N's template purged by its id (`POST /v3/biometric-templates/delete/`), as `POST /delete` runs it |
 | Five years after Didit first kept N's face | N's template purged by its id, unless its person deleted it before |
 
 A session deleted (`DELETE /v3/session/{id}/delete/`) takes all Didit held of it
@@ -477,8 +475,8 @@ was to keep and kept no template of (its `face_retention_outcome`, or `gone` for
 longer had), a hold found cancelled when its kept signature took it, a face check whose report
 carried no age estimate (one line, nothing of the person or the session), that free face checks
 closed as Didit has no credits, and why Stripe or Didit failed
-(a `502`, a cancel, a taking after the keep, the search for old holds, the price, a
-sweep's steps, the hourly pass's list, and how many users it could not delete and how many templates
+(a `502`, a cancel, a taking after the keep, the search for old holds, the price, a face
+deletion, a sweep's steps, the hourly pass's list, and how many users it could not delete and how many templates
 in `strays` it could not purge, never which): the error's kind, its HTTP status and codes (Stripe's `type`, `code`,
 `param`; Didit's `code`), each code only when shaped as one (lower case, digits, `_`, `.`, brackets,
 64 at most, not a Stripe key or Checkout Session), else left out, or for the face, `no code`. Never
@@ -518,7 +516,7 @@ with a Didit on this machine only, gives every photo one embedding, model `stand
 | `POST /id/signature` | `{"sessionId", "number", "payment"}`, may add `"gift"` | `200 {"face", "id", "strong"}`, `null` for none |
 | `POST /id/cancel` | `{"payment"}` | `200 {"cancelled": true}` |
 | `POST /signature` | `{"number"}` | `200 {"face", "id", "strong", "faceTriesLeft", "deletion"}` |
-| `POST /delete`, `POST /delete/undo` | `{"number"}` | `200 {"deletion"}` |
+| `POST /delete` | `{"number"}` | `200 {"deletion"}` |
 
 A signature asked with a gift adds `"gift"`. N is the decimal text of the number the standard's
 `verifierNumber` gives: no sign, no leading zero, below BN254's scalar order. A payment is
@@ -534,7 +532,7 @@ is open. Every code is in `src/codes.ts`. Errors are `{"error": "<code>"}`:
   `government_mismatch`, `other`, `unknown_session`, `wrong_workflow`, `expired`, `not_approved`,
   `under_18`, `face_young`.
 - **`409`:** `session_used`, `payment_used`, `check_ended`, `strong_tries_used`, `face_tries_used`,
-  `face_kept`, `face_closed`, `nothing_to_delete`, `nothing_to_undo`.
+  `face_kept`, `face_closed`, `nothing_to_delete`.
 - **Others:** `404 not_found`, `405 post_only`, `405 get_only`, `413 too_large`,
   `502 face_check_unavailable` (Didit), `502 payment_unavailable` (Stripe), `503 not_for_sale`,
   `500 internal`.
@@ -681,11 +679,10 @@ starts at once; until its price is taken, the app cancels it with `POST /id/canc
 
 **Deleting a face.** `face.deletion`, which the app shows before `POST /delete`:
 
-> Deleting your face waits 28 days, and you can undo it until then. Then Didit erases the template
-> of your face and anything else it still holds of your checks, usually that day. Your signatures
-> keep working. The scrambled copies from an ID check stay until five years after Didit first kept
-> your face, so until then a new seed still cannot get an ID signature with the same ID, the same
-> as if you had kept your face.
+> Deleting your face cannot be undone. Didit erases the template of your face and anything else it
+> still holds of your checks, usually at once. Your signatures keep working. The scrambled copies
+> from an ID check stay until five years after Didit first kept your face, so until then a new seed
+> still cannot get an ID signature with the same ID, the same as if you had kept your face.
 
 **Data law:** the Open Forest Foundation is the responsible party for every check, so two things sit
 outside this code: a processing agreement with Didit, and Didit's retention setting. The consent
@@ -752,16 +749,16 @@ against the code.
   the sponsor key tickets, nothing else; a new recipe is a new key.
 - **It deletes in Didit every session it opens: one that gave a signature an hour after it was first
   signed, a refused or unfinished one within a day. What Didit keeps after that, a template of the
-  face and after an ID check the name, birth date and country with it, goes 28 days after a face
-  delete is asked, unless someone who knows the number undoes it or holds it up
-  ([Who knows your number](#who-knows-your-number)), or after five years.**
+  face and after an ID check the name, birth date and country with it, goes when a face delete is
+  asked, or after five years.**
 
 ## Limits
 
 - A changed name on a new document matches no copy: a second ID signature, no face compared.
 - So do names written otherwise (no machine-readable zone, `Ø` for `OE`, another name first) and a number read otherwise (a space, a letter for a digit).
 - Someone who has Didit erase their data, not by `POST /delete`, can get an ID signature on another seed with another document.
-- A deleted face lets its person get a face signature on another seed.
+- A deleted face lets its person get a face signature on another seed at once, and again after each deletion, so one person can hold face signatures on many seeds.
+- Whoever knows a number can delete its face at once: the verifier knows a person only by their number and holds no key of theirs, so `POST /delete` is not signed.
 - A twin or look-alike is refused the face check, `known_face`, and the ID check too when they share the name and birth date and Didit's list names the twin's face.
 - One person can hold a face signature on one seed and an ID and a face one on another ([Didit](#didit)).
 - Two face checks finished at the same moment do not see each other.

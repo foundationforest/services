@@ -50,7 +50,6 @@ export const CODES = [
   // free face checks closed: by hand, or for a while after Didit refused one for want of credits
   'face_closed',
   'nothing_to_delete',
-  'nothing_to_undo',
   // 404, 405, 413, 502, 503, 500
   'not_found',
   'post_only',
