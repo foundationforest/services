@@ -58,6 +58,8 @@ export type IndexOptions = {
   turnMs?: number
   /** Folder ids whose links it drops, each while its folder does not count (README, Links): none unless given. */
   drops?: string[]
+  /** One line every page shows on top, and GET / carries as `notice`: none unless given (main.ts's NOTICE). */
+  notice?: string | null
 }
 
 export const READ_SECONDS = 30
@@ -73,6 +75,8 @@ export class Index {
   readonly removals: Removal[]
   readonly removed: Removed
   readonly url: string
+  /** The line every page shows on top while it is set, and GET / carries; null when unset. */
+  readonly notice: string | null
   readonly readSeconds: number
   readonly now: () => number
   readonly log: (line: string) => void
@@ -109,6 +113,7 @@ export class Index {
     this.removals = o.lists.removed ?? []
     this.removed = removedOf(this.removals)
     this.drops = o.drops ?? []
+    this.notice = o.notice ?? null
     this.url = o.url
     this.readSeconds = o.readSeconds ?? READ_SECONDS
     this.now = o.now ?? Date.now

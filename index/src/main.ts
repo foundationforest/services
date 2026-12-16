@@ -7,6 +7,8 @@
 //   PUBLIC_URL    where it is reached, an https origin, shown at GET / (required)
 //   READ_SECONDS  seconds from the end of one pass to the start of the next (30)
 //   DROP_LINKS    folder ids, spaces between: the links of each go while it does not count (none)
+//   NOTICE        one line every page shows on top, and GET / carries as `notice` (none): its words
+//                 live only here, never in the code
 //
 // Every fetch goes through the guard as it is (fetch.ts), loopback never allowed. Its place file is
 // index/places.sqlite, which the image builds (deploy/Dockerfile) and `npm run places` makes.
@@ -33,10 +35,11 @@ if (!/^[0-9]{1,5}$/.test(portText) || port < 1 || port > 65_535) throw new Error
 // Never said back: a start that fails prints its error, and this setting is kept out of the repo so that no id of it is written anywhere.
 const drops = (env.DROP_LINKS ?? '').split(/\s+/).filter(Boolean)
 if (!drops.every((id) => idBytesOf(id))) throw new Error('DROP_LINKS holds something that is not a folder id')
+const notice = env.NOTICE?.trim() || null
 const places = fileURLToPath(new URL(`../${FILE}`, import.meta.url))
 const secret = env.INDEX_SECRET
 if (!secret || !/^[0-9a-f]{64}$/.test(secret)) throw new Error('INDEX_SECRET must be 32 bytes in lowercase hex')
-const index = new Index({ secret: Uint8Array.from(Buffer.from(secret, 'hex')), dataDir: resolve(env.DATA_DIR ?? './data'), lists: readLists(), url, readSeconds, places, drops })
+const index = new Index({ secret: Uint8Array.from(Buffer.from(secret, 'hex')), dataDir: resolve(env.DATA_DIR ?? './data'), lists: readLists(), url, readSeconds, places, drops, notice })
 await index.listen(port, true)
 console.log(`index at ${url}, listening on port ${port}, reading ${index.lists.hosts.join(' ')} every ${readSeconds} s, counting ${index.lists.verifiers.length} verifier keys`)
 index.run()

@@ -3,7 +3,8 @@
 An index: it reads hosts, checks every entry and every verification proof itself, and says which
 folders count, by profile id, which listings are listed, with a name for each of their places, and
 which reviews, reports and connections count. Anyone can search, read the ratings and trust and take
-both signed lists. The Open Forest Foundation runs this one ([How we run it](#how-we-run-it)). Anyone
+both signed lists, as JSON, and a person with a browser can search and read each listing on its
+[pages](#its-pages). The Open Forest Foundation runs this one ([How we run it](#how-we-run-it)). Anyone
 can run an index. The main way is this code with their own lists and index key. It keeps
 [one file](#what-it-keeps) and its signing secret separately. It keeps no request or search.
 
@@ -547,6 +548,33 @@ and only the lists due.
 | 10,000 | 8.4 s | 5.1 s |
 | 100,000 | 74.3 s | 50.5 s |
 
+### Its pages
+
+A person with a browser gets two pages, which `src/pages.ts` draws from the answers the JSON routes
+give to the same question, so a page shows nothing its JSON does not:
+
+| Page | Drawn from | What it shows |
+|---|---|---|
+| `/listings?<filters>`, and `/` to a request whose `accept` names `text/html` | `GET /v1/listings`, `GET /v1/markets` | A search bar for words (`q`) and a place's name (`where`). With nothing asked, a tile for each market that lists something, with how many offers and requests, then the newest. With a filter, the markets that list something and the one chosen, all, offers or requests, and Newest or Top rated in one market. Then a page of results, and More while the answer gives a cursor |
+| `/listings/<folder id>/<listing id>` | `GET /v1/listings/<folder id>/<listing id>`, `GET /v1/profiles/<profile id>/reviews` | The listing, with its first price and place on top; its person's confidence, rating and trust, reports when any count, and the reviews about them that count; one not listed says why |
+
+- **Words.** An answer reads as the shapes' `wording/read.mts` reads it, a place by its caption and
+  a market by its name in words; a listing with no title shows the start of its description. A
+  result card shows its photo, its title with its first price, and its person's rating and its first
+  place's caption, when it has them. A filter left empty is not given.
+  A search it refuses says so in plain words: a place it does not know as such, any other with the
+  API's `why` beneath it.
+- **A stranger's text stays text.** Every string from an entry is escaped, in text and in
+  attributes. A contact is never a link, and a link answer is one only when it is http or https,
+  with `rel="nofollow noopener noreferrer"`.
+- **No script, no cookie, nothing from another site** but a listing's photos, which the browser
+  fetches from its folder's hosts as `files[].urls` names them. Each page is sent with a content
+  security policy that allows no script, styles and the font only from the index, images only from
+  the hosts in `lists/hosts.json`, and forms only to itself; and with `referrer-policy: no-referrer`,
+  so neither a host nor a linked site learns what was searched.
+- **The look** is the Forest app's, `src/pages.css`, light or dark as the device says; the font is
+  Figtree, from `@fontsource-variable/figtree`, under the SIL Open Font License.
+
 ### What it keeps
 
 One SQLite file of its own, `DATA_DIR/index/index.sqlite`, twenty-seven tables, each column here in
@@ -629,8 +657,10 @@ A refusal says why in its own words, naming no network address and no URL a redi
 
 ## Its API
 
-JSON except for the two signed lists, to GET and HEAD, to anyone (`access-control-allow-origin: *`). An id goes in the path, so a link can
-name it. Times are ms since 1970. Errors are `{ error }`: 400 `bad_request` (a search's and the place
+JSON except for the two signed lists and the [pages](#its-pages) with the two files they load, to GET
+and HEAD, to anyone (`access-control-allow-origin: *` on the JSON and the lists). An id goes in the
+path, so a link can name it. A page, and any other path outside `/v1/` asked with an `accept` that
+names `text/html`, answers a page, its errors too. Times are ms since 1970. Errors are `{ error }`: 400 `bad_request` (a search's and the place
 picker's with `why`, the parameter and what it takes), 404 `unknown` (a route, or an id it holds
 nothing of), 405 `method`, and 500 `failed`, logged with its route and never the id, the search or
 the place's name asked.
@@ -660,7 +690,7 @@ where `giver` names its folder; a connection's `counts` and `why` take in `back`
 
 | Request | Answer |
 |---|---|
-| `GET /` | `{ about, indexKey, numbers, signings: { reports, trust }, url, hosts: [{ host, cursor, read, failed }], verifiers: [{ key, name, confidence, until? }], shapes, shapesMove, paths, remembers, readSeconds, removed, folders, counted, profileIds, listings, places: { credit, built, sources: [{ url, bytes, sha256, modified }], counts: { towns, countries, names, gone } } }`: its lists, and how many lines `lists/removed.json` holds; the shapes' commit the listings were worked out with, `null` while a move is worked out, and then `shapesMove`, `{ to, from }`, the commit it moves to and those some listings still come from; how far it read each host, how many folders it holds, how many count, how many profile ids they give, and how many listings are listed; `remembers`, the routes where what it remembers is published whole; and `places`, where its place names come from: the credit GeoNames' license asks for, when the file was built, each file it was built from with its bytes, SHA-256 and the time GeoNames gave it as its last change, how many towns, countries and other names it holds, and how many it left out as no longer there. `folders` is how many it has counted: one read and not counted yet answers `uncounted` at its own route |
+| `GET /` | To a request whose `accept` names `text/html`, the search page, as `GET /listings`. Else `{ about, indexKey, numbers, signings: { reports, trust }, url, notice, hosts: [{ host, cursor, read, failed }], verifiers: [{ key, name, confidence, until? }], shapes, shapesMove, paths, remembers, readSeconds, removed, folders, counted, profileIds, listings, places: { credit, built, sources: [{ url, bytes, sha256, modified }], counts: { towns, countries, names, gone } } }`: `notice`, the line every page shows on top, `null` when there is none; its lists, and how many lines `lists/removed.json` holds; the shapes' commit the listings were worked out with, `null` while a move is worked out, and then `shapesMove`, `{ to, from }`, the commit it moves to and those some listings still come from; how far it read each host, how many folders it holds, how many count, how many profile ids they give, and how many listings are listed; `remembers`, the routes where what it remembers is published whole; and `places`, where its place names come from: the credit GeoNames' license asks for, when the file was built, each file it was built from with its bytes, SHA-256 and the time GeoNames gave it as its last change, how many towns, countries and other names it holds, and how many it left out as no longer there. `folders` is how many it has counted: one read and not counted yet answers `uncounted` at its own route |
 | `GET /v1/reports` | `application/octet-stream`, the whole signed reports list |
 | `GET /v1/trust` | `application/octet-stream`, the whole signed trust list |
 | `GET /v1/folders/<folder id>` | `{ folder, counts, why, profileId, profile: { entry, time, label, hosts } \| null, proofs: [{ key, entry, time, name, profileId, seen, why }], indexProofs: [<index proof>], ignored: [{ entry, path, why }], listings: { listed, notListed: [{ id, entry, why, says }] }, removed: [{ entry, date, reason }] }`: a folder as [Which folders count](#which-folders-count) works it out, `why` `uncounted` and the rest empty between its read and its count, or `removed`, the rest empty, for one [removed](#removals) whole; its `removed` lines; `profileId` when it counts, and each proof's own; `ignored`, what it holds that does not count; how many of its listings are listed, and the first `folderListings` of the others, by id, with why |
@@ -676,6 +706,10 @@ where `giver` names its folder; a connection's `counts` and `why` take in `back`
 | `GET /v1/listings/<folder id>/<listing id>` | `<listing>`: `{ folder, id, entry, time, label, market, role, side, profileId, by, listed, why, says, body, captions: { <field>: caption \| [captions] }, files: [{ sha256, type, size, urls }] }`, listed or not; `market`, `role` and `side` null where the label names no role the shapes hold, `profileId` its folder's when it counts, `body` null and `files` empty when locked; `captions`, by place field, its place's caption, or a list for a field of several, null where no town is near, and none when locked, when the label names no role or when the body does not fit; and `urls` where each file is fetched, one a host its folder names that this index reads |
 | `GET /v1/listings/<folder id>/<listing id>/reviews?after=<cursor>` | `{ folder, id, reviews: [<said>], cursor }`: the reviews that name this listing among each writer's newest about each profile id, so one replaced by a newer review elsewhere no longer shows here; newest first, `feedbackPage` a page, whether the listing is held or not |
 | `GET /v1/places?q=<words>` | `{ places: [{ name, context, caption, country, lat, lon, radiusKm }] }`: up to 8 towns found for these words, best first, as [Place names](#place-names) finds them, for a place picker: the name that matched, its context, its caption, its country in two letters, and its place, `lat` and `lon` in decimal text as the shapes write them; none for fewer than 2 letters, more than 100 characters or no match. `q` given once, and nothing else |
+| `GET /listings?<filters>` | The search page, `text/html`, from `GET /v1/listings` with the same filters, each left empty not given: a 400 says so in plain words, with its `why` beneath but for a place it does not know |
+| `GET /listings/<folder id>/<listing id>?after=<cursor>` | A listing's page, `text/html`, from `GET /v1/listings/<folder id>/<listing id>`, with its person's reviews from `GET /v1/profiles/<profile id>/reviews?after=<cursor>`; 404 for one it does not hold |
+| `GET /pages.css` | The pages' stylesheet |
+| `GET /figtree.woff2` | The pages' font |
 
 ## How we run it
 
@@ -770,6 +804,7 @@ counting. Devices need proofs under the new key.
 | `PORT` | `8080` | A port, from 1 to 65535 |
 | `READ_SECONDS` | `30` | Seconds from the end of one pass to the start of the next |
 | `DROP_LINKS` | none | Folder ids, spaces between: the links of each go while it does not count ([Links](#links)) |
+| `NOTICE` | none | One line every page shows on top, and `GET /` gives as `notice`: its words live only here, never in the code |
 
 ### The image and the commands
 
@@ -792,7 +827,7 @@ PUBLIC_URL=https://index.example npm start  # with INDEX_SECRET set
 listings in markets picked from the shapes by what they ask, and reviews, reports and connections
 with real handshakes, signed lists and proofs back from the device over several passes, with and
 without lines in `lists/removed.json`, with place names built from a small GeoNames sample served on
-loopback, and holds this README's tables and three of its promises to the code.
+loopback, its pages with text written to become markup, and holds this README's tables and three of its promises to the code.
 
 ## Promises
 
@@ -906,6 +941,9 @@ loopback, and holds this README's tables and three of its promises to the code.
   others.
 - A caption names a town near the place, not the place: one in the countryside takes the nearest
   town's name, and one past 30 degrees of arc from every town has none.
+- Its pages are in English, the shapes' words.
+- A market's number on the search page is how many listings it lists, not how many match the words
+  or the place asked.
 - A context names states and countries as GeoNames does, countries in English, whatever the language
   of the name typed.
 
