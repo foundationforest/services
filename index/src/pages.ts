@@ -263,13 +263,12 @@ function card(c: PageContext, l: ListingShown, inMarket: boolean): Raw {
   const caption = captionOf(c, l)
   const parts: Raw[] = []
   if (l.side === 'requests') parts.push(h`<span class="req">Request</span>`)
-  if (!inMarket && l.market !== null) parts.push(h`${marketName(l.market)}`)
+  if (!inMarket && l.market !== null) parts.push(h`<span>${marketName(l.market)}</span>`)
   if (l.by.rating !== null) parts.push(starOf(l.by.rating))
-  if (caption !== null) parts.push(h`${caption}`)
-  const facts = parts.flatMap((p, i) => (i ? [h` <span>·</span> `, p] : [p]))
+  if (caption !== null) parts.push(h`<span>${caption}</span>`)
   return h`<li class="result card"><span class="pic ${paintOf(l)}">${ico(iconOf(c, l.market), 'fill', 28)}${photo ? h`<img src="${photo}" alt="" loading="lazy">` : ''}</span>
       <div class="text"><div class="line"><h2><a href="${listingPath(l)}">${titleOf(l)}</a></h2>${price === null ? '' : h`<span class="price">${price}</span>`}</div>${parts.length ? h`
-      <p class="facts">${facts}</p>` : ''}</div></li>`
+      <p class="facts dots">${parts}</p>` : ''}</div></li>`
 }
 
 /** A search's own parameters, as the page and its JSON take them: empty ones are not given. */
@@ -482,7 +481,7 @@ export function listingPage(c: PageContext, l: ListingShown, reviews: ReviewsSho
       ${l.market === null || l.role === null ? '' : h`<p class="kind"><span class="pic ${paintOf(l)}">${ico(iconOf(c, l.market), 'fill', 17)}</span>${marketName(l.market)} · ${wordsOf(l.role)} ${l.side}</p>`}
       <h1>${title}</h1>
       ${price ? h`<p class="price">${answerWords(c, l, price, false)}</p>` : ''}
-      <p class="mute">${place ? h`${answerWords(c, l, place, false)} · ` : ''}${dateOf(l.time, c.now, true)}</p>
+      <p class="mute dots">${place ? h`<span>${answerWords(c, l, place, false)}</span>` : ''}${dateOf(l.time, c.now, true)}</p>
     </header>
     ${photos.length ? h`<div class="photos">${photos.map((u) => h`<img src="${u}" alt="">`)}</div>` : ''}
     ${description === null ? '' : h`<p class="words">${description}</p>`}

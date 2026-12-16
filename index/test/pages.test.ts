@@ -10,6 +10,7 @@ import { type Body, type Entry, entry } from '@foundationforest/hosts'
 import { ANIMALS, animalOf, icon, loadIcons } from '../src/icons.ts'
 import { colourOf, esc, wantsHtml } from '../src/pages.ts'
 import { NO_PLACE } from '../src/search.ts'
+import { FILL_READS } from '../src/api.ts'
 import { PINNED, type Person, answer, fakeHost, fieldOf, handshake, ownProof, pagesOf, person, profileOf, roleAsking, startIndex, stopCurve } from './world.ts'
 
 after(stopCurve)
@@ -137,7 +138,9 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
   assert.ok(front.includes('<div class="head"><h1>Newest</h1></div>'))
   assert.ok(front.includes('<title>Forest index</title>'))
   // With no market chosen, a card's quiet line names its market.
-  assert.ok(front.includes(`<p class="facts">${PINNED.shapes.market(M.market)!.name.charAt(0).toUpperCase()}${M.market.slice(1).replaceAll('-', ' ')}</p>`))
+  // Each part of a quiet line in a tag of its own, the dots drawn between by the stylesheet, never in the text.
+  assert.ok(front.includes(`<p class="facts dots"><span>${PINNED.shapes.market(M.market)!.name.charAt(0).toUpperCase()}${M.market.slice(1).replaceAll('-', ' ')}</span></p>`))
+  assert.doesNotMatch(front, /·<\/span>|<span>·/)
 
   const one = await page(url, `/listings/${seller.folder}/one`)
   assert.equal(one.status, 200)
@@ -152,7 +155,7 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
   // The lead: what kind it is, the price, not again as a row, and the date; the person as the app
   // draws them, their animal from the listing's folder id, and three numbers, a word where there is none.
   assert.match(one.html, /<p class="kind"><span class="pic m-[a-z]+ deep"><svg [^]*?<\/svg><\/span>[A-Z][^<]* · [A-Z][a-z ]* offers<\/p>/)
-  assert.match(one.html, /<p class="price">\$60<\/p>\s*<p class="mute"><time datetime="[0-9-]+">[0-9]+ [A-Z][a-z]+ [0-9]{4}<\/time><\/p>/)
+  assert.match(one.html, /<p class="price">\$60<\/p>\s*<p class="mute dots"><time datetime="[0-9-]+">[0-9]+ [A-Z][a-z]+ [0-9]{4}<\/time><\/p>/)
   assert.ok(one.html.includes(`<span class="avatar m-${colourOf(M.market)}" aria-hidden="true">${icon(animalOf(seller.folder), 'regular', 27)}<span class="corner">${icon(market(M.market), 'fill', 11)}</span></span>`))
   assert.ok(one.html.includes(`<span class="avatar small m-${colourOf(M.market)}" aria-hidden="true">${icon(animalOf(buyer.profileId), 'regular', 21)}</span>`), 'a review\'s writer by their profile id')
   // Tell Forest: a mail to Forest naming the listing by its folder id and id, as the app's does.
@@ -193,6 +196,33 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
     assert.ok((await res.bytes()).length > 1000)
   }
   assert.equal((await fetch(url + '/listings', { method: 'POST' })).status, 405)
+})
+
+test('a search page fills itself from the next cursors when its JSON pages come back short, at most FILL_READS reads, and More goes on from the last', async (t) => {
+  const served: Entry[] = []
+  const host = await fakeHost((at) => pagesOf(served)(at))
+  t.after(() => host.server.close())
+  served.push(...(await folder(seller, host.url)))
+  for (let i = 0; i < 12; i++) served.push(entry(seller.writer, `listing/n${i}`, { title: `Listing ${i}` }, T + 100 + i))
+  // Each JSON page visits one listing, so each comes back with one and a cursor.
+  const open = async (searchPage: number) => {
+    const started = await startIndex([host.url], { now: () => T + 3_600_000, choices: { searchScan: 1, searchPage } })
+    t.after(() => started.index.close())
+    await started.index.pass()
+    await started.index.pass()
+    return started.url
+  }
+  const path = `/listings?market=${M.market}&order=newest`
+  const three = await open(3)
+  const one = await (await fetch(`${three}/v1${path}`)).json()
+  assert.equal(one.listings.length, 1, 'the JSON does not change')
+  const cards = (html: string) => [...html.matchAll(/<li class="result card">/g)].length
+  const filled = (await page(three, path)).html
+  assert.equal(cards(filled), 3)
+  let cursor = one.cursor
+  for (let i = 1; i < 3; i++) cursor = (await (await fetch(`${three}/v1/listings?market=${M.market}&order=newest&after=${cursor}`)).json()).cursor
+  assert.ok(filled.includes(`<a class="btn more" href="/listings?market=${M.market}&amp;after=${cursor}&amp;order=newest">More</a>`))
+  assert.equal(cards((await page(await open(20), path)).html), FILL_READS)
 })
 
 test('GET / still answers JSON to a JSON reader, with the notice, and a page to a browser', async (t) => {

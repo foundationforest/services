@@ -163,8 +163,14 @@ svg { flex: none; }
 .result h2 a { text-decoration: none; }
 .result h2 a::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius-card); }
 .result .price { flex: none; font-weight: 700; white-space: nowrap; }
-.result .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; font-size: 14px; color: var(--mute); }
+.result .facts { font-size: 14px; color: var(--mute); }
 .result .facts .req { color: var(--fg); font-weight: 600; }
+
+/* The parts of one quiet line, with a dot between two only when both sit on one line: each part stays
+   whole where it fits a line, carries its dot before it, out in the gap, and the row clips the dot
+   of a part that starts a line. */
+.dots { display: flex; flex-wrap: wrap; align-items: center; column-gap: 14px; overflow: hidden; }
+.dots > * + *::before { content: '·'; display: inline-block; width: 14px; margin-left: -14px; text-align: center; font-weight: 400; color: var(--mute); }
 .star { display: inline-flex; align-items: center; gap: 3px; color: var(--fg); font-weight: 600; }
 .star small { color: var(--mute); font-weight: 400; font-size: inherit; }
 .more { justify-self: center; margin: 14px auto 0; display: flex; width: fit-content; background: none; color: var(--fg); border: var(--ghost-border); }

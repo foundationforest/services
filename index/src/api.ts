@@ -521,6 +521,31 @@ function answerPage(index: Index, req: IncomingMessage, res: ServerResponse, url
   return true
 }
 
+/** Reads a page of the search page takes at most, the first one included, so one request cannot run on. */
+export const FILL_READS = 10
+type Filled = { listings: unknown[]; cursor: string | null }
+
+/**
+ * A search page filled: a page of the JSON can come back short, even empty, with a cursor, when its
+ * time runs out (the README's Search, step 5), as it does on listings not read from the disk for a
+ * while. So the page reads on from each cursor, as the JSON's next page would, and adds what comes,
+ * till it holds `searchPage` or the end, at most FILL_READS reads; More then goes on from the last
+ * cursor read. Each read shows a profile id once, so one person can show again in a later read, as
+ * on the JSON's next page; and a read can take the page past `searchPage`, never cut, since a cursor
+ * names only where a read stopped.
+ */
+function fill(index: Index, asked: URLSearchParams, page: Filled): void {
+  for (let reads = 1; page.listings.length < index.choices.searchPage && page.cursor !== null && reads < FILL_READS; reads++) {
+    const next = new URLSearchParams(asked)
+    next.set('after', page.cursor)
+    const more = listings(index, next)
+    if (more.status !== 200) return
+    const body = more.body as Filled
+    page.listings.push(...body.listings)
+    page.cursor = body.cursor
+  }
+}
+
 /**
  * The search page, from the answer GET /v1/listings gives to the same parameters. In one market with
  * no order asked, the page lists Top rated, the order the index ranks by; till its first numbers are
@@ -528,11 +553,14 @@ function answerPage(index: Index, req: IncomingMessage, res: ServerResponse, url
  */
 function searchAnswerPage(index: Index, c: PageContext, params: URLSearchParams): [number, string] {
   let order = orderOf(params)
-  let out = listings(index, order === 'top' && !params.has('order') ? new URLSearchParams([...params, ['order', 'top']]) : params)
+  let asked = order === 'top' && !params.has('order') ? new URLSearchParams([...params, ['order', 'top']]) : params
+  let out = listings(index, asked)
   if (out.status === 503 && !params.has('order')) {
     order = 'newest'
-    out = listings(index, new URLSearchParams([...params, ['order', 'newest']]))
+    asked = new URLSearchParams([...params, ['order', 'newest']])
+    out = listings(index, asked)
   }
+  if (out.status === 200) fill(index, asked, out.body as Filled)
   const body = out.body as { why?: string; error?: string }
   // A refusal in a person's words: a place it does not know as such, any other with the API's own why
   // beneath, for a developer. The JSON's 400 and its why do not change.

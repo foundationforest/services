@@ -580,8 +580,13 @@ give to the same question, so a page shows nothing its JSON does not:
   a market by its name in words; a listing with no title shows the start of its description. A
   result shows its first photo, or its market's icon, its title with its first price, and, of
   what it has, Request for a request, its market where none is chosen, its person's rating and its
-  first place's caption. A filter left empty is not given. Till this index has published its first
-  numbers, a market lists Newest.
+  first place's caption, a dot between two parts only where both sit on one line. A filter left
+  empty is not given. Till this index has published its first numbers, a market lists Newest.
+- **A page fills itself.** A page of the JSON can come back short, even empty, with a cursor
+  ([Search](#search), step 5), as it does on listings not read from the disk for a while. A search
+  page reads on from each cursor, as the JSON's next page would, till it holds `searchPage` or the
+  end, at most 10 reads, and its More goes on from the last cursor read. Its "This page as JSON"
+  link is the first read.
   A search it refuses says so in plain words: a place it does not know as such, any other with the
   API's `why` beneath it.
 - **A stranger's text stays text.** Every string from an entry is escaped, in text and in
@@ -731,7 +736,7 @@ where `giver` names its folder; a connection's `counts` and `why` take in `back`
 | `GET /v1/listings/<folder id>/<listing id>` | `<listing>`: `{ folder, id, entry, time, label, market, role, side, profileId, by, listed, why, says, body, captions: { <field>: caption \| [captions] }, files: [{ sha256, type, size, urls }] }`, listed or not; `market`, `role` and `side` null where the label names no role the shapes hold, `profileId` its folder's when it counts, `body` null and `files` empty when locked; `captions`, by place field, its place's caption, or a list for a field of several, null where no town is near, and none when locked, when the label names no role or when the body does not fit; and `urls` where each file is fetched, one a host its folder names that this index reads |
 | `GET /v1/listings/<folder id>/<listing id>/reviews?after=<cursor>` | `{ folder, id, reviews: [<said>], cursor }`: the reviews that name this listing among each writer's newest about each profile id, so one replaced by a newer review elsewhere no longer shows here; newest first, `feedbackPage` a page, whether the listing is held or not |
 | `GET /v1/places?q=<words>` | `{ places: [{ name, context, caption, country, lat, lon, radiusKm }] }`: up to 8 towns found for these words, best first, as [Place names](#place-names) finds them, for a place picker: the name that matched, its context, its caption, its country in two letters, and its place, `lat` and `lon` in decimal text as the shapes write them; none for fewer than 2 letters, more than 100 characters or no match. `q` given once, and nothing else |
-| `GET /listings?<filters>` | The search page, `text/html`, from `GET /v1/listings` with the same filters, each left empty not given, and in one market `order=top` unless an order is asked: a 400 says so in plain words, with its `why` beneath but for a place it does not know |
+| `GET /listings?<filters>` | The search page, `text/html`, from `GET /v1/listings` with the same filters, each left empty not given, and in one market `order=top` unless an order is asked, filled from the next cursors while short: a 400 says so in plain words, with its `why` beneath but for a place it does not know |
 | `GET /listings/<folder id>/<listing id>?after=<cursor>` | A listing's page, `text/html`, from `GET /v1/listings/<folder id>/<listing id>`, with its person's reviews from `GET /v1/profiles/<profile id>/reviews?after=<cursor>`; 404 for one it does not hold |
 | `GET /pages.css` | The pages' stylesheet |
 | `GET /figtree.woff2` | The pages' font |
