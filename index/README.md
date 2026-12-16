@@ -5,15 +5,15 @@
 - **What:** The index the Forest Foundation runs, at index.forest.foundation. It reads the hosts, and answers the two questions a stranger has: who offers what I am looking for, and can I trust them?
 - **It trusts nobody's word:** It checks every signature and every proof itself, whatever a host says, so a host can hide something from it but never make it count something false. Which hosts it reads and which verifiers it counts are two files in this repo, [lists/hosts.json](lists/hosts.json) and [lists/verifiers.json](lists/verifiers.json).
 - **How it decides.** What a review, a report, a connection and a handshake are is shared by everyone, in [shapes](https://github.com/foundationforest/shapes). What each one counts for is this index's own choice:
-  1. **Real people only.** A profile counts when it proves a checked person is behind it. A face check gives a confidence of 75 out of 100, a government ID 95. Anyone else can be read but counts for nothing.
-  2. **Trust is about the person.** It comes from people who know you: connections both sides confirm, each weighed by how trusted that person is. It is earned once, on your People profile, and a proof carries it to your other profiles.
-  3. **Reports take trust away.** A report says someone dealt dishonestly. It counts only with a handshake, the signed note the other side gave you, so nobody can report a stranger. One report weighs as much as three connections, and reports follow the person across all their profiles. The proof of that is good for 30 days: a profile that stops renewing it shows as outdated.
+  1. **Real people only.** A profile counts when it proves a checked person is behind it. A face check gives a confidence of 75 out of 100, a government ID 95, or 99 the strong way. On the test network, the made-up test people count as face-checked. Anyone else can be read but counts for nothing.
+  2. **Trust is about the person.** It comes from people who know you: connections both sides confirm, each weighed by that person's voice: how sure the index is they are real, times how trusted they are. It is earned once, on your People profile, and a proof carries it to your other profiles.
+  3. **Reports take trust away.** A report says someone dealt dishonestly. It counts only with a handshake, the signed note the other side gave you, so nobody can report a stranger. A report weighs three times as much as a connection from someone with the same voice, and reports follow the person across all their profiles. The proof of that is good for 30 days: a profile that stops renewing it shows as outdated.
   4. **Your connections count.** If people you connected with get reported, your own voice weighs less.
   5. **Ratings are about the work.** A review is a score and words, in one market. It counts only with a handshake too, once per writer, weighed by the writer's voice. Reviews never change trust.
-- **Why it stays good:** It holds nothing of yours, so the only thing that keeps you is that its answers are good. Everything it reads is public, so anyone can run another index on the same data. This one is free, paid for by the foundation's other services, and no place in its results can be bought.
-- **Holds:** No hidden input. No sign-up, no login, no request logged. Every folder it holds can be read, with the reason when it does not count. ([Promises](#promises))
+- **Why it stays good:** It holds no key and nothing private of yours, so the only thing that keeps you is that its answers are good. Everything it reads is public, so anyone can run another index on the same data. This one is free, and no place in its results can be bought.
+- **Holds:** No hidden input, beyond a link dropped by hand at the law's request, which its removed list records. No sign-up, no login, no request logged. Every folder it holds can be read, with the reason when it does not count. ([Promises](#promises))
 - **Stops:** It sees only the hosts on its list, and a profile at any other host does not count here. It cannot tell that two seeds are one person. A person can review their own other role in the same market. A handshake cannot be taken back. ([Limits](#limits))
-- **Try it:** open [index.forest.foundation](https://index.forest.foundation) in a browser to search. Asked for JSON, `GET /` lists everything it serves.
+- **Try it:** open [index.forest.foundation](https://index.forest.foundation) in a browser to search. Asked for JSON, `GET /` describes it and where its lists are.
 - **The rules it follows:** [standards/indexes](https://github.com/foundationforest/standards/tree/main/indexes), which says what every index must publish.
 
 ## What it is
@@ -22,7 +22,7 @@ An index: it reads hosts, checks every entry and every verification proof itself
 folders count, by profile id, which listings are listed, with a name for each of their places, and
 which reviews, reports and connections count. Anyone can search, read the ratings and trust and take
 both signed lists, as JSON, and a person with a browser can search and read each listing on its
-[pages](#its-pages). The Open Forest Foundation runs this one ([How we run it](#how-we-run-it)). Anyone
+[pages](#its-pages). The Forest Foundation runs this one ([How we run it](#how-we-run-it)). Anyone
 can run an index. The main way is this code with their own lists and index key. It keeps
 [one file](#what-it-keeps) and its signing secret separately. It keeps no request or search.
 
