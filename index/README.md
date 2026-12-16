@@ -742,7 +742,11 @@ until one of the three files it copies changes; `GET /` dates it and each file i
 - **Hosts:** `https://host.forest.foundation`.
 - **Verifier keys:** the foundation's verifier's three, each under the name
   `verifier.forest.foundation`, none with an `until`: its face key `26ef9ff0…2496`, at 75; its ID
-  key `43af7181…ee01`, at 95; and its strong key `5e13f885…5d19`, at 99.
+  key `43af7181…ee01`, at 95; and its strong key `5e13f885…5d19`, at 99. And a fourth, of test
+  people the foundation made up, under the name `Forest test people, not real`, no `until`:
+  `a6a7b8ae…442d`, at 75. Each of their offers and requests starts its title with "Test:". At 75
+  their reviews weigh as a face-checked person's would. Removing its line stops all of them counting
+  at once.
 - **Removals:** whoever removes something at the foundation's host adds the same removal to
   `lists/removed.json` by pull request: an entry as its folder id and entry id, a profile entry
   (which takes its folder) as its folder id alone, and a file or a conversation as a line with
