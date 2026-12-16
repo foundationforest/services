@@ -26,7 +26,7 @@ import { KEPT, LISTINGS, PROOFS, isListing } from './paths.ts'
 import { CREDIT, type Places } from './places.ts'
 import { by } from './publication.ts'
 import { CSS, FONT, type ListingShown, type PageContext, type ReviewsShown, type SearchShown, listingPage, notePage, pageHeaders, searchPage, searchParams, wantsHtml } from './pages.ts'
-import { parseQuery, search } from './search.ts'
+import { NO_PLACE, parseQuery, search } from './search.ts'
 import type { Row, Store } from './store.ts'
 
 export const ROUTES = [
@@ -522,10 +522,18 @@ function answerPage(index: Index, req: IncomingMessage, res: ServerResponse, url
 function searchAnswerPage(index: Index, c: PageContext, params: URLSearchParams): [number, string] {
   const out = listings(index, params)
   const body = out.body as { why?: string; error?: string }
+  // A refusal in a person's words: a place it does not know as such, any other with the API's own why
+  // beneath, for a developer. The JSON's 400 and its why do not change.
   const shown: SearchShown =
     out.status === 200
       ? { ok: out.body as Extract<SearchShown, { ok: unknown }>['ok'] }
-      : { why: out.status === 503 ? 'Top rated is not ready yet: this index has not worked out its numbers.' : out.status === 400 ? (body.why ?? 'This search cannot be read.') : 'This index could not answer this search. Try again in a moment.' }
+      : out.status === 503
+        ? { said: 'Top rated is not ready yet: this index has not worked out its numbers.' }
+        : out.status !== 400
+          ? { said: 'This index could not answer this search. Try again in a moment.' }
+          : body.why === NO_PLACE
+            ? { said: `No place found for "${params.get('where') ?? ''}". Try a town's name.` }
+            : { said: 'This search could not be read.', ...(body.why !== undefined && { why: body.why }) }
   return [out.status, searchPage(c, params, shown, markets(index).markets)]
 }
 

@@ -7,7 +7,8 @@ import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import { type Body, type Entry, entry } from '@foundationforest/hosts'
 import { colourOf, esc, wantsHtml } from '../src/pages.ts'
-import { type Person, fakeHost, fieldOf, handshake, ownProof, pagesOf, person, profileOf, roleAsking, startIndex, stopCurve } from './world.ts'
+import { NO_PLACE } from '../src/search.ts'
+import { PINNED, type Person, answer, fakeHost, fieldOf, handshake, ownProof, pagesOf, person, profileOf, roleAsking, startIndex, stopCurve } from './world.ts'
 
 after(stopCurve)
 
@@ -15,13 +16,16 @@ const T = 1_000_000
 /** A market whose offers ask for a link. */
 const M = roleAsking(['link'])
 const LINK = fieldOf(M.label, 'link')
+/** A market whose offers ask for a photo. */
+const P = roleAsking(['photo'])
+const PHOTO = fieldOf(P.label, 'photo')
 const NOTICE = 'Test network <b>& "all"</b>'
 
 /** What a stranger writes, each a way text could try to become markup, a script or a style. */
 const HOSTILE = ['<script>alert(1)</script>', '"><img src=x onerror=alert(1)>', "' onmouseover='alert(1)", '<style>body{display:none}</style>', '</title><svg onload=alert(1)>']
-const TAGS = new Set(['html', 'head', 'meta', 'title', 'link', 'body', 'p', 'div', 'header', 'a', 'svg', 'polyline', 'line', 'path', 'form', 'input', 'label', 'span', 'button', 'nav', 'h1', 'h2', 'small', 'main', 'ol', 'li', 'time', 'img', 'ul', 'footer', 'article', 'dl', 'dt', 'dd', 'aside', 'section', 'strong', 'b', 'em'])
+const TAGS = new Set(['html', 'head', 'meta', 'title', 'link', 'body', 'p', 'div', 'header', 'a', 'svg', 'polyline', 'line', 'path', 'form', 'input', 'label', 'span', 'button', 'nav', 'h1', 'h2', 'small', 'main', 'ol', 'li', 'time', 'img', 'ul', 'footer', 'article', 'dl', 'dt', 'dd', 'aside', 'section', 'strong', 'b', 'em', 'br'])
 
-const [seller, buyer] = await Promise.all([person(70, M.label), person(71, M.other)])
+const [seller, buyer, shop] = await Promise.all([person(70, M.label), person(71, M.other), person(72, P.label)])
 
 /** One host serving these entries, and an index reading it, its clock at T + 1 hour. */
 async function world(t: { after: (fn: () => unknown) => void }, served: Entry[], notice: string | null = NOTICE) {
@@ -63,7 +67,11 @@ function holds(p: { headers: Headers; html: string }, where: string) {
 test('the search and a listing\'s page, from their JSON, with a stranger\'s text always as text', async (t) => {
   const served: Entry[] = []
   const { index, url, host: h } = await world(t, served)
-  served.push(...(await folder(seller, h.url)), ...(await folder(buyer, h.url)))
+  served.push(...(await folder(seller, h.url)), ...(await folder(buyer, h.url)), ...(await folder(shop, h.url)))
+  // A photo, and the first other field the market's preview names that is a choice, answered.
+  const sha256 = 'ab'.repeat(32)
+  const shown = PINNED.fields(P.label)!.find((f) => f.type === 'choice' && !f.when && PINNED.shapes.market(P.market)!.preview?.includes(f.name))!
+  served.push(entry(shop.writer, 'listing/photo', { title: 'With a photo', [PHOTO.name]: answer(PHOTO, sha256), [shown.name]: answer(shown, shown.choices![0]!.value) }, T + 9, [{ sha256, type: 'image/jpeg', size: 10 }]))
   const body: Body = {
     title: HOSTILE[0]!,
     description: HOSTILE.join('\n'),
@@ -90,6 +98,12 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
   assert.ok(search.html.includes(`<a href="/listings/${seller.folder}/one">${esc(HOSTILE[0]!)}</a>`))
   assert.ok(search.html.includes(`<link rel="alternate" type="application/json" href="/v1/listings?market=${M.market}">`), 'an empty parameter is not given')
   assert.ok(search.html.includes(`<p class="strip">${esc(NOTICE)}</p>`))
+  // A card's facts leave out photo fields, which its photo shows; the listing's page keeps them.
+  const photoCard = (await page(url, `/listings?market=${P.market}`)).html
+  assert.match(photoCard, /<p class="facts">[^<]+<\/p>/)
+  assert.doesNotMatch(photoCard, /<p class="facts">[^<]*photo/i)
+  assert.match(photoCard, /<img class="thumb" src="[^"]+\/v1\/files\/(ab){32}"/)
+  assert.match((await page(url, `/listings/${shop.folder}/photo`)).html, new RegExp(`<dt>${PHOTO.label}</dt>|class="photos"`))
   for (const words of ['All', 'Offers', 'Requests', 'Newest', 'Top rated', 'Everything', 'This page as JSON']) assert.ok(search.html.includes(`>${words}</a>`), words)
 
   const one = await page(url, `/listings/${seller.folder}/one`)
@@ -119,7 +133,13 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
   const bad = await page(url, `/listings?market=${encodeURIComponent(HOSTILE[1]!)}`)
   assert.equal(bad.status, 400)
   holds(bad, '400')
-  assert.match(bad.html, /<p class="said">market: /)
+  assert.match(bad.html, /<p class="said">This search could not be read\.<br><small class="mute">market: [^<]+<\/small><\/p>/)
+  // A place it does not know, in a person's words on the page; the JSON's why does not change.
+  const nowhere = await page(url, '/listings?where=Qqzzx')
+  assert.equal(nowhere.status, 400)
+  assert.ok(nowhere.html.includes('<p class="said">No place found for &quot;Qqzzx&quot;. Try a town&#39;s name.</p>'))
+  assert.ok(nowhere.html.includes('name="where" type="text" value="Qqzzx"'), 'the form stays filled')
+  assert.deepEqual(await (await fetch(url + '/v1/listings?where=Qqzzx')).json(), { error: 'bad_request', why: NO_PLACE })
   assert.ok(bad.html.includes(`name="market" value="${esc(HOSTILE[1]!)}"`), 'the form stays filled')
 
   // The files the pages load, from the index itself.

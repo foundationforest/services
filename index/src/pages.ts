@@ -197,14 +197,15 @@ function titleOf(l: ListingShown): string {
   return `${cut.slice(0, cut.lastIndexOf(' ') > 30 ? cut.lastIndexOf(' ') : cut.length)}…`
 }
 
-/** A listing's preview in words, as a result card shows it: its market's `preview` fields it answers, each a line. */
+/** A listing's preview in words, as a result card shows it: its market's `preview` fields it answers but photos, each a line. */
 function factsOf(c: PageContext, l: ListingShown): string {
   const market = l.market === null ? undefined : c.pinned.shapes.market(l.market)
   if (!market || !l.body) return ''
   const asked = askedOf(c, l)
   return previewOf(market)
     .map((name) => asked.find((f) => f.name === name))
-    .filter((f): f is Asked => f !== undefined && Object.hasOwn(l.body!, f.name))
+    // A photo field is left out: the card's own photo says there are photos.
+    .filter((f): f is Asked => f !== undefined && f.type !== 'photo' && Object.hasOwn(l.body!, f.name))
     .map((f) => answerWords(c, l, f, false))
     .join(' · ')
 }
@@ -283,7 +284,7 @@ function understood(params: URLSearchParams, where: Where, c: PageContext): stri
 
 export type SearchShown =
   | { ok: { where: Where; listings: ListingShown[]; cursor: string | null } }
-  | { why: string }
+  | { said: string; why?: string }
 
 /** The search page: the form, the markets, what was understood, side and order, the results and More. */
 export function searchPage(c: PageContext, params: URLSearchParams, answer: SearchShown, markets: MarketShown[]): string {
@@ -300,7 +301,7 @@ export function searchPage(c: PageContext, params: URLSearchParams, answer: Sear
   const orderLink = (value: string, words: string) =>
     h`<li><a href="${linkWith(params, { order: value === 'newest' ? undefined : value })}"${order === value ? new Raw(' aria-current="true"') : ''}>${words}</a></li>`
   let results: Raw
-  if ('why' in answer) results = h`<p class="said">${answer.why}</p>`
+  if ('said' in answer) results = h`<p class="said">${answer.said}${answer.why === undefined ? '' : h`<br><small class="mute">${answer.why}</small>`}</p>`
   else if (!answer.ok.listings.length && answer.ok.cursor === null) results = h`<p class="none">${filtered ? 'Nothing found.' : 'Nothing here yet.'}</p>`
   else
     results = h`<ol class="results">

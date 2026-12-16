@@ -559,8 +559,10 @@ give to the same question, so a page shows nothing its JSON does not:
 | `/listings/<folder id>/<listing id>` | `GET /v1/listings/<folder id>/<listing id>`, `GET /v1/profiles/<profile id>/reviews` | The listing, its person's confidence, rating, trust and reports, and the reviews about them that count; one not listed says why |
 
 - **Words.** An answer reads as the shapes' `wording/read.mts` reads it, a place by its caption and
-  a market by its name in words; a listing with no title shows the start of its description. A
-  filter left empty is not given.
+  a market by its name in words; a listing with no title shows the start of its description, and a
+  result card leaves out photo fields, since its photo shows them. A filter left empty is not given.
+  A search it refuses says so in plain words: a place it does not know as such, any other with the
+  API's `why` beneath it.
 - **A stranger's text stays text.** Every string from an entry is escaped, in text and in
   attributes. A contact is never a link, and a link answer is one only when it is http or https,
   with `rel="nofollow noopener noreferrer"`.
@@ -703,7 +705,7 @@ where `giver` names its folder; a connection's `counts` and `why` take in `back`
 | `GET /v1/listings/<folder id>/<listing id>` | `<listing>`: `{ folder, id, entry, time, label, market, role, side, profileId, by, listed, why, says, body, captions: { <field>: caption \| [captions] }, files: [{ sha256, type, size, urls }] }`, listed or not; `market`, `role` and `side` null where the label names no role the shapes hold, `profileId` its folder's when it counts, `body` null and `files` empty when locked; `captions`, by place field, its place's caption, or a list for a field of several, null where no town is near, and none when locked, when the label names no role or when the body does not fit; and `urls` where each file is fetched, one a host its folder names that this index reads |
 | `GET /v1/listings/<folder id>/<listing id>/reviews?after=<cursor>` | `{ folder, id, reviews: [<said>], cursor }`: the reviews that name this listing among each writer's newest about each profile id, so one replaced by a newer review elsewhere no longer shows here; newest first, `feedbackPage` a page, whether the listing is held or not |
 | `GET /v1/places?q=<words>` | `{ places: [{ name, context, caption, country, lat, lon, radiusKm }] }`: up to 8 towns found for these words, best first, as [Place names](#place-names) finds them, for a place picker: the name that matched, its context, its caption, its country in two letters, and its place, `lat` and `lon` in decimal text as the shapes write them; none for fewer than 2 letters, more than 100 characters or no match. `q` given once, and nothing else |
-| `GET /listings?<filters>` | The search page, `text/html`, from `GET /v1/listings` with the same filters, each left empty not given: a 400 shows its `why` on the page |
+| `GET /listings?<filters>` | The search page, `text/html`, from `GET /v1/listings` with the same filters, each left empty not given: a 400 says so in plain words, with its `why` beneath but for a place it does not know |
 | `GET /listings/<folder id>/<listing id>?after=<cursor>` | A listing's page, `text/html`, from `GET /v1/listings/<folder id>/<listing id>`, with its person's reviews from `GET /v1/profiles/<profile id>/reviews?after=<cursor>`; 404 for one it does not hold |
 | `GET /pages.css` | The pages' stylesheet |
 | `GET /figtree.woff2` | The pages' font |
