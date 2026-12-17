@@ -22,6 +22,8 @@ export const CHOICES = {
   cellDegrees: 0.5,
   /** Names of places a list of the place picker's suggestions gives at most, those with the most listings. */
   placeNames: 200,
+  /** People at least in each city the place picker suggests after the places listings are in, so a person finds their own. */
+  cityPeople: 500_000,
   /** Listings not listed a folder's answer shows, at most, by id: each says why at its own route too. */
   folderListings: 1000,
   /** Reviews, reports or connections a page of their routes holds. */

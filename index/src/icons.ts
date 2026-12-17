@@ -11,7 +11,7 @@ export type Weight = 'regular' | 'fill' | 'bold'
 /** The icons every page may draw, by weight, besides the markets' own. */
 const FIXED: Array<[string, Weight]> = [
   ['magnifying-glass', 'bold'], ['arrow-right', 'bold'], ['arrow-left', 'bold'], ['caret-down', 'bold'], ['x', 'bold'],
-  ['map-pin', 'fill'], ['star', 'fill'], ['envelope-simple', 'regular'],
+  ['map-pin', 'fill'], ['star', 'fill'], ['envelope-simple', 'regular'], ['squares-four', 'fill'],
   ['cat', 'regular'], ['dog', 'regular'], ['bird', 'regular'], ['fish', 'regular'], ['butterfly', 'regular'], ['rabbit', 'regular'], ['horse', 'regular'],
 ]
 /** The icon a market's name falls back to. */

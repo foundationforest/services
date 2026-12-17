@@ -128,20 +128,36 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
   assert.ok(offers.html.includes(`<li><a href="/listings?market=${M.market}" aria-current="true">Offers</a></li><li><a href="/listings?market=${M.market}&amp;side=requests">Requests</a></li>`))
   // The place names' credit, small, as GeoNames' license asks: its source, its license, and that they were adapted.
   assert.ok(search.html.includes('<small>Place names from <a href="https://www.geonames.org">GeoNames</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, adapted</small>'))
-  // Its markets: only those that list something, even the one chosen; the front: a tile for each that lists something.
+  // The top: the mark, the search with its place, and Open the app, in one header.
+  assert.match(search.html, /<header class="top with-find">\s*<a class="home" href="\/" aria-label="Forest index"><svg class="mark"[^]*?<\/svg><\/a>\s*<form class="find" action="\/listings" method="get" role="search">[^]*?<div class="bar">[^]*?<div class="near">[^]*?<\/form><a class="to-app" href="https:\/\/app\.forest\.foundation">Open the app<\/a>\s*<\/header>/)
+  // A market's page: its square and name as a menu to the others and Everything, its shape's line
+  // for what it is, then the filters. The menu holds only markets that list something, even the one chosen.
   const listing = [M.market, P.market]
   const empty = PINNED.shapes.directory.markets.map((m) => m.name).filter((m) => !listing.includes(m))
-  const row = (html: string) => [...html.matchAll(/<nav class="markets"[^]*?<\/nav>/g)][0]![0]
-  assert.equal([...row(search.html).matchAll(/<a /g)].length, 3)
-  assert.ok(row(search.html).includes(`<a class="m-${colourOf(M.market)} deep" href="/listings?market=${M.market}" aria-current="page">${icon(market(M.market), 'fill', 18)}`))
+  const name = (m: string) => `${m.charAt(0).toUpperCase()}${m.slice(1).replaceAll('-', ' ')}`
+  const menu = (html: string) => /<details class="pick">[^]*?<\/details>/.exec(html)![0]
+  assert.equal(
+    menu(search.html),
+    `<details class="pick"><summary><span class="pic m-${colourOf(M.market)} deep">${icon(market(M.market), 'fill', 18)}</span><h1>${name(M.market)}</h1>${icon('caret-down', 'bold', 16, 'caret')}</summary><ul class="menu">` +
+      `<li><a href="/listings"><span class="pic all">${icon('squares-four', 'fill', 16)}</span>Everything</a></li>` +
+      [...listing].sort().map((m) => `<li><a href="/listings?market=${m}"${m === M.market ? ' aria-current="page"' : ''}><span class="pic m-${colourOf(m)} deep">${icon(market(m), 'fill', 16)}</span>${name(m)}</a></li>`).join('') +
+      '</ul></details>',
+  )
+  assert.ok(search.html.includes(`</details><p class="about">${esc(PINNED.shapes.market(M.market)!.summary)}</p><nav class="sort" aria-label="Show">`))
+  assert.doesNotMatch(search.html, /class="markets"/)
   const chosen = (await page(url, `/listings?market=${empty[0]}`)).html
-  assert.equal([...row(chosen).matchAll(/<a /g)].length, 3)
-  assert.ok(!row(chosen).includes(`market=${empty[0]}`))
-  assert.match(row((await page(url, '/listings?q=test')).html), /^<nav class="markets" aria-label="Markets"><a class="all" href="\/listings\?q=test" aria-current="page">Everything<\/a>/)
+  assert.ok(menu(chosen).includes(`<h1>${name(empty[0]!)}</h1>`))
+  assert.equal([...menu(chosen).matchAll(/<li>/g)].length, 3)
+  assert.ok(!menu(chosen).includes(`market=${empty[0]}`))
+  // Across markets: Everything, with no line.
+  const everything = (await page(url, '/listings?q=test')).html
+  assert.ok(menu(everything).startsWith(`<details class="pick"><summary><span class="pic all">${icon('squares-four', 'fill', 18)}</span><h1>Everything</h1>`))
+  assert.ok(menu(everything).includes('<li><a href="/listings?q=test" aria-current="page"><span class="pic all">'))
+  assert.doesNotMatch(everything, /class="about"/)
   assert.ok(chosen.includes('<p class="none">Nothing found.</p>'))
   const front = (await page(url, '/')).html
   holds({ headers: (await page(url, '/')).headers, html: front }, 'front')
-  assert.doesNotMatch(front, /class="markets"|class="sort"/)
+  assert.doesNotMatch(front, /class="markets"|class="sort"|class="pick"/)
   assert.ok(front.includes(`<a class="tile m-${colourOf(M.market)} deep" href="/listings?market=${M.market}">${icon(market(M.market), 'fill', 24)}${icon(market(M.market), 'regular', 86, 'big')}<div><b>`))
   assert.equal([...front.matchAll(/<a class="tile m-[a-z]+ deep" href="\/listings\?market=[a-z-]+">(<svg [^]*?<\/svg>){2}<div><b>[^<]+<\/b><span>1 listing<\/span><\/div><\/a>/g)].length, 2)
   assert.ok(front.includes('<div class="head"><h1>Newest</h1></div>'))
@@ -154,6 +170,7 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
   const one = await page(url, `/listings/${seller.folder}/one`)
   assert.equal(one.status, 200)
   holds(one, 'listing')
+  assert.match(one.html, /<header class="top">\s*<a class="home" href="\/" aria-label="Forest index"><svg class="mark"[^]*?<\/svg><\/a>\s*<a class="to-app" href="https:\/\/app\.forest\.foundation">Open the app<\/a>\s*<\/header>/)
   for (const text of HOSTILE) assert.ok(one.html.includes(esc(text)), text)
   // An https link becomes a link that sends no referrer; the contact never does.
   assert.ok(one.html.includes(`<a href="${esc(new URL(body[LINK.name] as string).href)}" rel="nofollow noopener noreferrer">${esc(body[LINK.name] as string)}</a>`))
@@ -255,7 +272,8 @@ test('GET / still answers JSON to a JSON reader, with the notice, and a page to 
   assert.ok(home.html.includes('href="/v1/listings"'), 'its JSON is the search\'s')
   const found = await page(url, '/listings?q=nothing')
   assert.ok(found.html.includes('<p class="none">Nothing found.</p>'))
-  assert.ok(found.html.includes('<h1>“nothing”</h1>'))
+  assert.ok(found.html.includes('<h1>Everything</h1>'))
+  assert.ok(found.html.includes('<title>“nothing” · Forest index</title>'))
 })
 
 test('with no notice set, no banner, and GET / says null', async (t) => {
@@ -283,7 +301,8 @@ test('the place: Anywhere, or the place searched with an x for the same search a
   assert.match(anywhere, /<summary><svg [^]*?<\/svg><span>Anywhere<\/span>/)
   assert.doesNotMatch(anywhere, /class="clear"/)
   const near = (await page(url, '/listings?q=bike&where=Chamber%C3%AD')).html
-  assert.match(near, /<span>Chamberí, Madrid<\/span>/)
+  // Its caption: the town's name, then what it stands within, which a phone leaves out.
+  assert.ok(near.includes('<span>Chamberí<span class="within">, Madrid</span></span>'))
   assert.ok(near.includes('<a class="clear" href="/listings?q=bike" aria-label="Anywhere">'))
   assert.ok(near.includes('name="where" type="text" value="Chamberí"'))
   assert.match((await page(url, '/listings?where=Qqzzx')).html, /<details open><summary>/)
@@ -314,7 +333,7 @@ test('a market\'s colour: its own, or one of eight from its name, the same each 
   assert.ok(!wantsHtml(undefined))
 })
 
-test('a request is drawn light, but in a market where no role offers, deep, as the app draws it; and Request leads its quiet line', async (t) => {
+test('every result\'s square is its market\'s deep colour, a request\'s too, as the market\'s tile; and Request leads its quiet line', async (t) => {
   const looks = PINNED.shapes.directory.markets.find((m) => !m.roles.some((r) => r.listings === 'offers'))!
   const partner = await person(74, `${looks.name}/${looks.roles[0]!.role}`)
   const served: Entry[] = []
@@ -324,12 +343,15 @@ test('a request is drawn light, but in a market where no role offers, deep, as t
   await index.pass()
   await index.pass()
   const front = (await page(url, '/')).html
-  assert.match(front, new RegExp(`<span class="pic m-${colourOf(M.market)} light">[^]*?<h2><a href="/listings/${buyer.folder}/wanted">Wanted</a></h2></div>\\s*<p class="facts dots"><span class="req">Request</span>`))
+  assert.match(front, new RegExp(`<span class="pic m-${colourOf(M.market)} deep">[^]*?<h2><a href="/listings/${buyer.folder}/wanted">Wanted</a></h2></div>\\s*<p class="facts dots"><span class="req">Request</span>`))
   assert.match(front, new RegExp(`<span class="pic m-${colourOf(looks.name)} deep">[^]*?<h2><a href="/listings/${partner.folder}/tandem">Tandem</a></h2></div>\\s*<p class="facts dots"><span class="req">Request</span>`))
-  assert.match((await page(url, `/listings/${buyer.folder}/wanted`)).html, /<p class="mute dots"><span class="req">Request<\/span><time /)
+  assert.doesNotMatch(front, /class="pic [^"]*light/)
+  const wanted = (await page(url, `/listings/${buyer.folder}/wanted`)).html
+  assert.match(wanted, /<p class="mute dots"><span class="req">Request<\/span><time /)
+  assert.ok(wanted.includes(`<a class="back" href="/listings?market=${M.market}">${icon('arrow-left', 'bold', 18)}<span class="pic m-${colourOf(M.market)} deep">`), 'its way back too')
 })
 
-test('the eight market colours: cream on each deep one at 4.6:1 or more, green on each light one at 7:1 or more', () => {
+test('the eight market colours: cream on each deep one at 4.6:1 or more, green on each light one, a person\'s disc, at 7:1 or more', () => {
   const css = readFileSync(new URL('../src/pages.css', import.meta.url), 'utf8')
   const lum = (hex: string) => {
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4))

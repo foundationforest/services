@@ -121,9 +121,11 @@ export type PageContext = { notice: string | null; pinned: Pinned; now: number }
 /**
  * A whole page: the banner while a notice is set, the header, the body, and the footer: one quiet
  * line of links, the place names' credit last, as GeoNames' license asks: its source, its license and
- * that the names were adapted. A page with no title of its own is "Forest index".
+ * that the names were adapted. A page with no title of its own is "Forest index". On a search page
+ * the header holds the search between the mark and Open the app: one row on a laptop, and on a phone
+ * the mark and the search on one row, the place and Open the app under them.
  */
-function page(c: PageContext, title: string | null, json: string, body: Raw): string {
+function page(c: PageContext, title: string | null, json: string, body: Raw, find: Raw | null = null): string {
   return h`<!doctype html>
 <html lang="en">
 <head>
@@ -138,9 +140,9 @@ function page(c: PageContext, title: string | null, json: string, body: Raw): st
 </head>
 <body>
 ${c.notice === null ? '' : h`<p class="banner">${c.notice}</p>\n`}<div class="wrap">
-<header class="top">
-  <a href="/" aria-label="Forest index">${MARK}</a>
-  <a class="to-app" href="https://app.forest.foundation">Open the app</a>
+<header class="top${find === null ? '' : ' with-find'}">
+  <a class="home" href="/" aria-label="Forest index">${MARK}</a>
+  ${find ?? ''}<a class="to-app" href="https://app.forest.foundation">Open the app</a>
 </header>
 ${body}
 <footer class="foot">
@@ -162,7 +164,7 @@ export type ListingShown = {
   body: { [field: string]: unknown } | null; captions: { [field: string]: string | null | Array<string | null> }; files: FileAt[]
 }
 type Said = { writer: string | null; folder: string; entry: string; time: number; counts: boolean; body: { [key: string]: unknown } | null }
-type MarketShown = { name: string; icon: string | null; offers: number; requests: number }
+type MarketShown = { name: string; summary: string; icon: string | null; offers: number; requests: number }
 type Where = { lat: string; lon: string; radiusKm: number; caption: string | null } | null
 
 const marketName = (name: string) => wordsOf(name)
@@ -171,13 +173,10 @@ const marketName = (name: string) => wordsOf(name)
 const iconOf = (c: PageContext, market: string | null): string | undefined => (market === null ? undefined : c.pinned.shapes.market(market)?.icon)
 
 /**
- * A listing's market colour and side, for a square: deep for an offer, light for a request, and deep
- * in a market where no role offers, as the app draws a profile there.
+ * A listing's square: its market's deep colour, as the market's tile, an offer or a request alike,
+ * since Request on its line already says which.
  */
-function paintOf(c: PageContext, l: ListingShown): string {
-  const offers = c.pinned.shapes.market(l.market ?? '')?.roles.some((r) => r.listings === 'offers') ?? true
-  return `m-${colourOf(l.market ?? '')} ${l.side === 'requests' && offers ? 'light' : 'deep'}`
-}
+const paintOf = (l: ListingShown): string => `m-${colourOf(l.market ?? '')} deep`
 
 /** The fields a listing's label asks, as `ask` gives them, or none. */
 const askedOf = (c: PageContext, l: ListingShown): Asked[] => (l.market && l.role ? (c.pinned.fields(`${l.market}/${l.role}`) ?? []) : [])
@@ -280,7 +279,7 @@ function card(c: PageContext, l: ListingShown, inMarket: boolean): Raw {
   if (!inMarket && l.market !== null) parts.push(h`<span>${marketName(l.market)}</span>`)
   if (l.by.rating !== null) parts.push(starOf(l.by.rating))
   if (caption !== null) parts.push(h`<span>${caption}</span>`)
-  return h`<li class="result card"><span class="pic ${paintOf(c, l)}">${ico(iconOf(c, l.market), 'fill', 28)}</span>
+  return h`<li class="result card"><span class="pic ${paintOf(l)}">${ico(iconOf(c, l.market), 'fill', 28)}</span>
       <div class="text"><div class="line"><h2><a href="${listingPath(l)}">${titleOf(l)}</a></h2>${price === null ? '' : h`<span class="price">${price}</span>`}</div>${parts.length ? h`
       <p class="facts dots">${parts}</p>` : ''}</div></li>`
 }
@@ -344,7 +343,12 @@ function findOf(c: PageContext, params: URLSearchParams, answer: SearchShown, na
   const side = params.get('side')
   const where = params.get('where')
   const found = 'ok' in answer ? answer.ok.where : null
-  const place = found ? placeWords(found, c) : (where ?? 'Anywhere')
+  // A town's caption is its name, then what it stands within, which a phone leaves out (pages.css):
+  // "Monterrey", where a laptop shows "Monterrey, Nuevo León".
+  const cut = found?.caption ? found.caption.indexOf(', ') : -1
+  const place = found
+    ? cut > 0 ? h`${found.caption!.slice(0, cut)}<span class="within">${found.caption!.slice(cut)}</span>` : placeWords(found, c)
+    : (where ?? 'Anywhere')
   const hidden = (name: string, value: string | null) => (value === null ? '' : h`<input type="hidden" name="${name}" value="${value}">`)
   return h`<form class="find" action="/listings" method="get" role="search">${hidden('market', market)}${hidden('side', side)}${hidden('order', params.get('order'))}
   <div class="bar">${ico('magnifying-glass', 'bold', 20)}<input name="q" type="search" value="${params.get('q') ?? ''}" placeholder="Search Forest" aria-label="Search" autocomplete="off" maxlength="200"><button class="go" type="submit" aria-label="Search">${ico('arrow-right', 'bold', 18)}</button></div>
@@ -357,11 +361,29 @@ function findOf(c: PageContext, params: URLSearchParams, answer: SearchShown, na
 }
 
 /**
+ * Which market a search is in, as the page's heading: a <details> whose summary is the market's
+ * square and its name, or Everything, and opens to Everything and each market that lists something,
+ * the one chosen marked, each the same search there, with no script.
+ */
+function menuOf(params: URLSearchParams, markets: MarketShown[]): Raw {
+  const market = params.get('market')
+  const iconNamed = (name: string) => markets.find((m) => m.name === name)?.icon ?? undefined
+  const square = (name: string | null, size: number) =>
+    name === null ? h`<span class="pic all">${ico('squares-four', 'fill', size)}</span>` : h`<span class="pic m-${colourOf(name)} deep">${ico(iconNamed(name), 'fill', size)}</span>`
+  const item = (name: string | null, href: string) =>
+    h`<li><a href="${href}"${name === market ? new Raw(' aria-current="page"') : ''}>${square(name, 16)}${name === null ? 'Everything' : marketName(name)}</a></li>`
+  const everything = item(null, linkWith(params, { market: undefined, order: undefined, ...fieldsOff(params) }))
+  const listing = markets.filter((m) => m.offers + m.requests > 0).map((m) => item(m.name, linkWith(params, { market: m.name, ...fieldsOff(params) })))
+  return h`<details class="pick"><summary>${square(market, 18)}<h1>${market === null ? 'Everything' : marketName(market)}</h1>${ico('caret-down', 'bold', 16, 'caret')}</summary><ul class="menu">${everything}${listing}</ul></details>`
+}
+
+/**
  * The search page. With nothing asked, the front: a tile for each market that lists something, then
- * the newest. With a filter, the markets that list something, what was understood, offers or
- * requests, and in one market Top rated or Newest. Then the results and More; a search it refuses,
- * one line why, alone. `params` is what was asked; `order` the order the answer is in; `names`, the
- * place picker's suggestions.
+ * the newest. With a filter, the market as a menu (menuOf), the line its shape gives for what it is,
+ * offers or requests, and in one market Top rated or Newest; across markets the menu says Everything,
+ * with no line. Then the results and More; a search it refuses, one line why, alone. The search
+ * itself is in the page's header. `params` is what was asked; `order` the order the answer is in;
+ * `names`, the place picker's suggestions.
  */
 export function searchPage(c: PageContext, params: URLSearchParams, answer: SearchShown, markets: MarketShown[], order: 'top' | 'newest', names: string[]): string {
   const market = params.get('market')
@@ -388,31 +410,26 @@ export function searchPage(c: PageContext, params: URLSearchParams, answer: Sear
   </ol>${answer.ok.cursor === null ? '' : h`
   <a class="btn more" href="${linkWith(params, { after: answer.ok.cursor, ...(market !== null && { order }) }, true)}">More</a>`}`
   const listing = markets.filter((m) => m.offers + m.requests > 0)
-  const nav = front
-    ? listing.length
-      ? h`<nav class="tiles" aria-label="Markets">
+  const tiles = front && listing.length
+    ? h`<nav class="tiles" aria-label="Markets">
   ${listing.map((m) => h`<a class="tile m-${colourOf(m.name)} deep" href="${linkWith(new URLSearchParams(), { market: m.name })}">${ico(m.icon ?? undefined, 'fill', 24)}${ico(m.icon ?? undefined, 'regular', 86, 'big')}<div><b>${marketName(m.name)}</b><span>${countsOf(m)}</span></div></a>`)}
-</nav>`
-      : ''
-    : h`<nav class="markets" aria-label="Markets"><a class="all" href="${linkWith(params, { market: undefined, order: undefined, ...fieldsOff(params) })}"${market ? '' : new Raw(' aria-current="page"')}>Everything</a>${listing.map((m) =>
-          market === m.name
-            ? h`<a class="m-${colourOf(m.name)} deep" href="${linkWith(params, { market: m.name, ...fieldsOff(params) })}" aria-current="page">${ico(m.icon ?? undefined, 'fill', 18)}${marketName(m.name)}</a>`
-            : h`<a href="${linkWith(params, { market: m.name, ...fieldsOff(params) })}">${ico(m.icon ?? undefined, 'fill', 18)}${marketName(m.name)}</a>`,
-        )}</nav>`
+</nav>
+`
+    : ''
+  // What the market is, in its shape's own words, as GET /v1/markets gives them.
+  const about = market === null ? null : (markets.find((m) => m.name === market)?.summary ?? null)
   const head = 'said' in answer
     ? ''
     : front
       ? h`<div class="head"><h1>${title}</h1></div>`
-      : h`<div class="head"><h1>${title}</h1><nav class="sort" aria-label="Show"><ul>${sideLink('offers', 'Offers')}${sideLink('requests', 'Requests')}</ul>${
+      : h`<div class="head">${menuOf(params, markets)}${about === null ? '' : h`<p class="about">${about}</p>`}<nav class="sort" aria-label="Show"><ul>${sideLink('offers', 'Offers')}${sideLink('requests', 'Requests')}</ul>${
           market ? h`<ul>${orderLink('top', 'Top rated')}${orderLink('newest', 'Newest')}</ul>` : ''
         }</nav></div>`
-  const body = h`${findOf(c, params, answer, names)}
-${nav}
-<main>
+  const body = h`${tiles}<main>
   ${head}
   ${results}
 </main>`
-  return page(c, front ? null : title, json, body)
+  return page(c, front ? null : title, json, body, findOf(c, params, answer, names))
 }
 
 /** A market's field filters: another market does not ask them. */
@@ -494,7 +511,7 @@ export function listingPage(c: PageContext, l: ListingShown, reviews: ReviewsSho
   const back = l.market ? `/listings?market=${encodeURIComponent(l.market)}` : '/listings'
   const tell = `mailto:${SUPPORT}?subject=${encodeURIComponent(`About the listing "${title}" at ${l.folder}/${l.id}`)}`
   const body = h`<a class="back" href="${back}">${ico('arrow-left', 'bold', 18)}${
-    l.market === null ? 'Search' : h`<span class="pic ${paintOf(c, l)}">${ico(iconOf(c, l.market), 'fill', 15)}</span>${marketName(l.market)}`
+    l.market === null ? 'Search' : h`<span class="pic ${paintOf(l)}">${ico(iconOf(c, l.market), 'fill', 15)}</span>${marketName(l.market)}`
   }</a>
 <article class="offer">
   <div class="main">

@@ -16,12 +16,19 @@
 // only when the file changed since, in turns of TURN_MS with requests answered between: a listing no
 // longer listed goes, a new one is named. A list is its `most` names with the most listings, then in
 // alphabetical order, as a person reads a list of places.
+//
+// After them the picker suggests the world's cities, the towns of the place file where at least
+// `people` live, so a person finds their own city by typing it, listings there or not: each by its
+// own name where `where` finds that very town by it, else by its caption where that does ("Valencia,
+// Spain", since "Valencia" finds the bigger one in Venezuela), else not at all. They come from the
+// place file alone, which never changes while it is open, so they are named once, after a start, in
+// the same turns, and given only once all are.
 
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import type { Named } from '@foundationforest/shapes'
 import { TURN_MS } from './feedback.ts'
 import { heldFields, type Pinned } from './listings.ts'
-import { type Circle, type Places, captionOf, fold } from './places.ts'
+import { type Circle, type Place, type Places, captionOf, fold } from './places.ts'
 import type { Row, Store } from './store.ts'
 
 /** `where` as search checks it: a place. */
@@ -32,8 +39,11 @@ const byName = new Intl.Collator('en').compare
 
 export type ListedPlaces = ReturnType<typeof listedPlaces>
 
-/** `most`: the names a list gives at most (choices.ts's `placeNames`). `turnMs`: TURN_MS unless a test gives its own. */
-export function listedPlaces(c: { store: Store; pinned: Pinned; places: Places; most: number; turnMs?: number }) {
+/**
+ * `most`: the names a list gives at most (choices.ts's `placeNames`). `people`: how many live in the
+ * smallest city it suggests (`cityPeople`). `turnMs`: TURN_MS unless a test gives its own.
+ */
+export function listedPlaces(c: { store: Store; pinned: Pinned; places: Places; most: number; people: number; turnMs?: number }) {
   /** Each listed listing named, by its entry's id: its market and the names that find it. */
   const named = new Map<string, { market: string; names: string[] }>()
   /** How many listings each name finds, by market, and in every market. */
@@ -45,6 +55,8 @@ export function listedPlaces(c: { store: Store; pinned: Pinned; places: Places; 
   const captions = new Map<string, Circle | null>()
   /** The file's changes when the names were last brought up to date (SQLite's total_changes). */
   let seen: number | null = null
+  /** The cities' names, alphabetical, once every one is named; till then none. */
+  let cities: string[] | null = null
 
   const add = (market: string, names: string[], by: 1 | -1) => {
     for (const key of [market, EVERY]) {
@@ -108,34 +120,64 @@ export function listedPlaces(c: { store: Store; pinned: Pinned; places: Places; 
     return [...names]
   }
 
+  /** The name that finds this town, its own or its caption, or null. */
+  const cityName = (t: Place): string | null => {
+    const same = (at: Circle | null) => at !== null && at.lat === t.lat && at.lon === t.lon
+    if (same(townNamed(t.name))) return t.name
+    return t.caption !== t.name && same(captioned(t.caption)) ? t.caption : null
+  }
+
+  const turnMs = c.turnMs ?? TURN_MS
+
+  /** The listings' names brought up to date, if the file changed since: those gone go, the new are named. */
+  const nameListings = async (stop?: AbortSignal): Promise<void> => {
+    const changes = Number(c.store.get('SELECT total_changes() AS n')!.n)
+    if (changes === seen) return
+    // One queued to work out again is not listed till it is (listings.ts's waits).
+    const rows = c.store.all('SELECT entry, folder, id, market, role FROM listings l WHERE listed = 1 AND NOT EXISTS (SELECT 1 FROM relist r WHERE r.folder = l.folder AND r.id = l.id)')
+    const listed = new Set(rows.map((r) => String(r.entry)))
+    for (const [entry, was] of named) {
+      if (listed.has(entry)) continue
+      named.delete(entry)
+      add(was.market, was.names, -1)
+    }
+    let start = performance.now()
+    for (const r of rows) {
+      const entry = String(r.entry)
+      if (named.has(entry)) continue
+      if (performance.now() - start > turnMs) {
+        await nextTurn()
+        if (stop?.aborted) return
+        start = performance.now()
+      }
+      const names = namesOf(r)
+      named.set(entry, { market: String(r.market), names })
+      add(String(r.market), names, 1)
+    }
+    seen = changes
+  }
+
+  /** The cities named, all of them, or none if a stop ends it first. */
+  const nameCities = async (stop?: AbortSignal): Promise<void> => {
+    const names = new Set<string>()
+    let start = performance.now()
+    for (const t of c.places.biggest(c.people)) {
+      if (performance.now() - start > turnMs) {
+        await nextTurn()
+        if (stop?.aborted) return
+        start = performance.now()
+      }
+      const name = cityName(t)
+      if (name !== null) names.add(name)
+    }
+    cities = [...names].sort(byName)
+  }
+
   return {
-    /** Brought up to date with the listings listed, if the file changed since: those gone go, the new are named. */
+    /** Brought up to date with the listings listed, then, the first time, the cities named. */
     async update(stop?: AbortSignal): Promise<void> {
-      const changes = Number(c.store.get('SELECT total_changes() AS n')!.n)
-      if (changes === seen) return
-      // One queued to work out again is not listed till it is (listings.ts's waits).
-      const rows = c.store.all('SELECT entry, folder, id, market, role FROM listings l WHERE listed = 1 AND NOT EXISTS (SELECT 1 FROM relist r WHERE r.folder = l.folder AND r.id = l.id)')
-      const listed = new Set(rows.map((r) => String(r.entry)))
-      for (const [entry, was] of named) {
-        if (listed.has(entry)) continue
-        named.delete(entry)
-        add(was.market, was.names, -1)
-      }
-      const ms = c.turnMs ?? TURN_MS
-      let start = performance.now()
-      for (const r of rows) {
-        const entry = String(r.entry)
-        if (named.has(entry)) continue
-        if (performance.now() - start > ms) {
-          await nextTurn()
-          if (stop?.aborted) return
-          start = performance.now()
-        }
-        const names = namesOf(r)
-        named.set(entry, { market: String(r.market), names })
-        add(String(r.market), names, 1)
-      }
-      seen = changes
+      await nameListings(stop)
+      if (cities === null && !stop?.aborted) await nameCities(stop)
     },
 
     /** A market's list, or every market's: its `most` names with the most listings, in alphabetical order. */
@@ -148,5 +190,8 @@ export function listedPlaces(c: { store: Store; pinned: Pinned; places: Places; 
       }
       return list
     },
+
+    /** The cities' names, alphabetical: none till every one is named. */
+    cities: (): string[] => cities ?? [],
   }
 }

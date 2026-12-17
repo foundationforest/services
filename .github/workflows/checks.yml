@@ -20,7 +20,7 @@
 #             and reviews put in short transactions, against one long one, and a stop in the middle
 #             of them; what lists/removed.json removes; a file of an older layout; a stop mid-pass
 #             and mid-count; the guard's refusals; its pages, with text written to become markup;
-#             its place picker's names, each found again by searching for it; its README's tables
+#             its place picker's names and cities, each found again by searching for it; its README's tables
 #   notify    its type-check and its tests: every route on loopback against a stand-in Resend, with a
 #             clock the tests set, the morning in several zones, its limits and Resend's webhook; its
 #             README's tables. It uses nothing of the standard, so it fetches none
