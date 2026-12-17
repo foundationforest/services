@@ -2,14 +2,15 @@
 // stranger's text never becomes markup, in text or in an attribute; no page holds a script, and every
 // page is sent with a policy that allows none; GET / still answers JSON to a JSON reader; one market
 // lists Top rated unless Newest is asked; the notice shows in the banner on every page and at GET /
-// while it is set.
+// while it is set; a phone's top is one row, with Open the app at the end of a search page; the
+// front's Newest is short, with See all; the footer is one quiet line.
 
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, test } from 'node:test'
 import { type Body, type Entry, entry } from '@foundationforest/hosts'
 import { ANIMALS, animalOf, icon, loadIcons } from '../src/icons.ts'
-import { COLOURS, colourOf, esc, wantsHtml } from '../src/pages.ts'
+import { COLOURS, NEWEST, colourOf, esc, wantsHtml } from '../src/pages.ts'
 import { NO_PLACE } from '../src/search.ts'
 import { FILL_READS } from '../src/api.ts'
 import { PINNED, type Person, answer, fakeHost, fieldOf, handshake, ownProof, pagesOf, person, profileOf, roleAsking, startIndex, stopCurve } from './world.ts'
@@ -121,7 +122,7 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
   assert.doesNotMatch(photoCard, /class="facts"|[0-9] photos?\b|<img/)
   assert.match(photoCard, /<span class="pic m-[a-z]+ deep"><svg [^]*?<\/svg><\/span>/)
   assert.match((await page(url, `/listings/${shop.folder}/photo`)).html, new RegExp(`<dt>${PHOTO.label}</dt>|class="photos"`))
-  for (const words of ['Offers', 'Requests', 'Newest', 'Top rated', 'Everything', 'About', 'JSON']) assert.ok(search.html.includes(`>${words}</a>`), words)
+  for (const words of ['Offers', 'Requests', 'Newest', 'Top rated', 'Everything', 'About']) assert.ok(search.html.includes(`>${words}</a>`), words)
   assert.doesNotMatch(search.html, />All<\/a>/)
   // Offers or requests: the one chosen links to both, the other to itself.
   const offers = await page(url, `/listings?market=${M.market}&side=offers`)
@@ -252,6 +253,91 @@ test('a search page fills itself from the next cursors when its JSON pages come 
   for (let i = 1; i < 3; i++) cursor = (await (await fetch(`${three}/v1/listings?market=${M.market}&order=newest&after=${cursor}`)).json()).cursor
   assert.ok(filled.includes(`<a class="btn more" href="/listings?market=${M.market}&amp;after=${cursor}&amp;order=newest">More</a>`))
   assert.equal(cards((await page(await open(20), path)).html), FILL_READS)
+})
+
+/** The stylesheet's queries: a laptop's, and a phone's, below it. */
+const LAPTOP = '(min-width: 900px)'
+const PHONE = '(max-width: 899.98px)'
+
+/** The declarations of one rule of pages.css: outside every @media block, or inside the one of `media`. */
+function rule(selector: string, media?: string): string {
+  const css = readFileSync(new URL('../src/pages.css', import.meta.url), 'utf8').replace(/\/\*[^]*?\*\//g, '')
+  // A block ends at its first closing brace at the start of a line: the rules inside are indented.
+  const text = media === undefined ? css.replace(/@media [^{]*\{[^]*?\n\}/g, '') : css.slice(css.indexOf(`@media ${media} {`), css.indexOf('\n}', css.indexOf(`@media ${media} {`)))
+  assert.ok(media === undefined || css.includes(`@media ${media} {`), media)
+  const found = [...text.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1]!.split(',').map((x) => x.trim()).includes(selector))
+  assert.equal(found.length, 1, `${selector} in ${media ?? 'the base'}`)
+  return found[0]![2]!
+}
+
+test('a phone\'s top is one row: the mark, the search and the place\'s pin, filled while a place is set; Open the app at the end of a search page; the footer one quiet line', async (t) => {
+  const { url } = await world(t, [])
+  const front = (await page(url, '/')).html
+  const near = (await page(url, '/listings?where=Chamber%C3%AD')).html
+  // On a phone the mark, the search and the place, one row, and Open the app not there; on a laptop
+  // one row as before, Open the app at its end.
+  assert.match(rule('.top.with-find'), /grid-template-areas: "home bar near";/)
+  assert.match(rule('.top.with-find .home'), /grid-area: home;/)
+  assert.match(rule('.bar'), /grid-area: bar;/)
+  assert.match(rule('.near'), /grid-area: near;/)
+  assert.match(rule('.top.with-find .to-app'), /display: none;/)
+  assert.match(rule('.top.with-find', LAPTOP), /grid-template-areas: "home bar near \. app";/)
+  assert.match(rule('.top.with-find .to-app', LAPTOP), /display: inline-flex;/)
+  // The place on a phone: a round pin, its name read aloud, not shown, filled while a place is set,
+  // and the x for anywhere beside its open field; on a laptop the pill with its name, as before.
+  assert.match(rule('.near summary', PHONE), /width: 44px; height: 44px;/)
+  assert.match(rule('.near summary > span', PHONE), /clip-path: inset\(50%\);/)
+  assert.match(rule('.near summary .caret', PHONE), /display: none;/)
+  assert.match(rule('.near.set summary', PHONE), /background: var\(--btn-bg\);/)
+  assert.match(rule('.near details[open] ~ .clear', PHONE), /display: grid;/)
+  assert.match(rule('.near summary .within', LAPTOP), /display: inline;/)
+  assert.match(front, /<div class="near"><details><summary><svg [^]*?<\/svg><span>Anywhere<\/span>/)
+  assert.match(near, /<div class="near set"><details><summary><svg [^]*?<\/svg><span>Chamberí<span class="within">, Madrid<\/span><\/span>/)
+  // Open the app: in the top, for a laptop, and at the end of a search page, above the footer's line, for a phone.
+  const foot = (html: string) => /<footer class="foot">[^]*?<\/footer>/.exec(html)![0]
+  const line = '<p class="dots"><a href="https://github.com/foundationforest/services/tree/main/index">About</a><small>Place names from <a href="https://www.geonames.org">GeoNames</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, adapted</small></p>'
+  for (const html of [front, near]) {
+    assert.match(html, /<\/form><a class="to-app" href="https:\/\/app\.forest\.foundation">Open the app<\/a>\s*<\/header>/)
+    assert.equal(foot(html), `<footer class="foot">\n  <a class="to-app" href="https://app.forest.foundation">Open the app</a>\n  ${line}\n</footer>`)
+  }
+  assert.match(rule('.foot .to-app', LAPTOP), /display: none;/)
+  // A page with no search keeps Open the app in its one-row top, and its footer is the line alone.
+  const none = (await page(url, '/nowhere')).html
+  assert.match(none, /<header class="top">\s*<a class="home"[^]*?<\/a>\s*<a class="to-app" href="https:\/\/app\.forest\.foundation">Open the app<\/a>\s*<\/header>/)
+  assert.equal(foot(none), `<footer class="foot">\n  ${line}\n</footer>`)
+  // The footer's line is About and the place names' credit alone: no JSON, Forest, Privacy or Terms.
+  // The JSON is linked in the head, for a reader that asks, nowhere on the page, and answers there.
+  for (const html of [front, near, none]) assert.doesNotMatch(foot(html), /JSON|Privacy|Terms|>Forest<|\/v1\//)
+  assert.ok(near.includes('<link rel="alternate" type="application/json" href="/v1/listings?where=Chamber%C3%AD">'))
+  assert.doesNotMatch(near.slice(near.indexOf('<body>')), /\/v1\//)
+  assert.equal((await fetch(`${url}/v1/listings?where=Chamber%C3%AD`)).status, 200)
+})
+
+test('the front shows the NEWEST newest, a phone the first 6, then See all, the newest across markets', async (t) => {
+  const served: Entry[] = []
+  const host = await fakeHost((at) => pagesOf(served)(at))
+  t.after(() => host.server.close())
+  served.push(...(await folder(seller, host.url)))
+  for (let i = 0; i < 12; i++) served.push(entry(seller.writer, `listing/n${i}`, { title: `Listing ${i}` }, T + 100 + i))
+  // Each JSON page visits one listing, so each read of a page adds one card, as many as FILL_READS.
+  const started = await startIndex([host.url], { now: () => T + 3_600_000, choices: { searchScan: 1 } })
+  t.after(() => started.index.close())
+  await started.index.pass()
+  await started.index.pass()
+  assert.equal(NEWEST, 8)
+  assert.ok(FILL_READS > NEWEST)
+  const front = (await page(started.url, '/')).html
+  const newest = /<ol class="results newest">([^]*?)<\/ol>/.exec(front)![1]!
+  assert.deepEqual([...newest.matchAll(/<h2><a [^>]+>([^<]+)<\/a>/g)].map((m) => m[1]), [11, 10, 9, 8, 7, 6, 5, 4].map((i) => `Listing ${i}`))
+  assert.match(front, /<\/ol>\s*<a class="btn more" href="\/listings\?order=newest">See all<\/a>\s*<\/main>/)
+  assert.doesNotMatch(front, />More<\/a>/)
+  // A phone shows the first 6, so the end of the page is near.
+  assert.match(rule('.newest > :nth-child(n + 7)', PHONE), /display: none;/)
+  // See all: the newest across markets, a page of them with More.
+  const all = (await page(started.url, '/listings?order=newest')).html
+  assert.equal([...all.matchAll(/<li class="result card">/g)].length, FILL_READS)
+  assert.ok(all.includes('<h1>Everything</h1>'))
+  assert.match(all, /<a class="btn more" href="\/listings\?order=newest&amp;after=[^"]+">More<\/a>/)
 })
 
 test('GET / still answers JSON to a JSON reader, with the notice, and a page to a browser', async (t) => {

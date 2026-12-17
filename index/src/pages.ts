@@ -118,12 +118,16 @@ const SUPPORT = 'support@forest.foundation'
 /** What every page shares: the index's notice, the shapes, its clock and the hosts it reads. */
 export type PageContext = { notice: string | null; pinned: Pinned; now: number }
 
+/** Open the app, at the top of a page, and at the end of a search page on a phone. */
+const TO_APP = new Raw('<a class="to-app" href="https://app.forest.foundation">Open the app</a>')
+
 /**
  * A whole page: the banner while a notice is set, the header, the body, and the footer: one quiet
- * line of links, the place names' credit last, as GeoNames' license asks: its source, its license and
- * that the names were adapted. A page with no title of its own is "Forest index". On a search page
- * the header holds the search between the mark and Open the app: one row on a laptop, and on a phone
- * the mark and the search on one row, the place and Open the app under them.
+ * line, About and the place names' credit, as GeoNames' license asks: its source, its license and
+ * that the names were adapted. Its JSON is linked in its head, for a reader that asks, not on the
+ * page. A page with no title of its own is "Forest index". On a search page the header holds the
+ * search between the mark and Open the app: one row on a laptop; on a phone the mark, the search and
+ * the place's pin, one row, with Open the app at the end of the page, in the footer, instead.
  */
 function page(c: PageContext, title: string | null, json: string, body: Raw, find: Raw | null = null): string {
   return h`<!doctype html>
@@ -142,12 +146,11 @@ function page(c: PageContext, title: string | null, json: string, body: Raw, fin
 ${c.notice === null ? '' : h`<p class="banner">${c.notice}</p>\n`}<div class="wrap">
 <header class="top${find === null ? '' : ' with-find'}">
   <a class="home" href="/" aria-label="Forest index">${MARK}</a>
-  ${find ?? ''}<a class="to-app" href="https://app.forest.foundation">Open the app</a>
+  ${find ?? ''}${TO_APP}
 </header>
 ${body}
 <footer class="foot">
-  <a href="${README}">About</a><a href="${json}">JSON</a><a href="https://forest.foundation">Forest</a><a href="https://forest.foundation/privacy">Privacy</a><a href="https://forest.foundation/terms">Terms</a>
-  <small>Place names from <a href="https://www.geonames.org">GeoNames</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, adapted</small>
+  ${find === null ? '' : h`${TO_APP}\n  `}<p class="dots"><a href="${README}">About</a><small>Place names from <a href="https://www.geonames.org">GeoNames</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, adapted</small></p>
 </footer>
 </div>
 </body>
@@ -326,6 +329,14 @@ export type SearchShown =
   | { ok: { where: Where; listings: ListingShown[]; cursor: string | null } }
   | { said: string; why?: string; place?: true }
 
+/**
+ * How many of the newest the front page shows, two across on a laptop; a phone shows the first 6
+ * (pages.css), so its end is a short scroll away. See all is the same search across markets, newest
+ * first, with Offers or Requests and More.
+ */
+export const NEWEST = 8
+const SEE_ALL = '/listings?order=newest'
+
 /** How many listings a market lists, in words: "1 listing", "128 listings". */
 function countsOf(m: MarketShown): string {
   const n = m.offers + m.requests
@@ -333,10 +344,12 @@ function countsOf(m: MarketShown): string {
 }
 
 /**
- * The search bar, as the app's: the words, a round button, and under it or beside it the place, a
- * <details> that opens to its field, in the same form so its field is sent open or not; with a place
- * set, an x for the same search anywhere. It opens by itself where its words found no place. Its
- * field suggests `names` as a person types, a <datalist> the browser draws, with no script.
+ * The search bar, as the app's: the words, a round button, and beside it the place, a <details> that
+ * opens to its field, in the same form so its field is sent open or not; with a place set, an x for
+ * the same search anywhere. On a laptop the place is a pill with its name; on a phone a round pin,
+ * filled while a place is set (`set`), whose x shows beside its open field (pages.css). It opens by
+ * itself where its words found no place. Its field suggests `names` as a person types, a <datalist>
+ * the browser draws, with no script.
  */
 function findOf(c: PageContext, params: URLSearchParams, answer: SearchShown, names: string[]): Raw {
   const market = params.get('market')
@@ -352,7 +365,7 @@ function findOf(c: PageContext, params: URLSearchParams, answer: SearchShown, na
   const hidden = (name: string, value: string | null) => (value === null ? '' : h`<input type="hidden" name="${name}" value="${value}">`)
   return h`<form class="find" action="/listings" method="get" role="search">${hidden('market', market)}${hidden('side', side)}${hidden('order', params.get('order'))}
   <div class="bar">${ico('magnifying-glass', 'bold', 20)}<input name="q" type="search" value="${params.get('q') ?? ''}" placeholder="Search Forest" aria-label="Search" autocomplete="off" maxlength="200"><button class="go" type="submit" aria-label="Search">${ico('arrow-right', 'bold', 18)}</button></div>
-  <div class="near"><details${'said' in answer && answer.place ? new Raw(' open') : ''}><summary>${ico('map-pin', 'fill', 18)}<span>${place}</span>${ico('caret-down', 'bold', 14, 'caret')}</summary><div class="field"><input name="where" type="text" value="${where ?? ''}" placeholder="A town or a neighbourhood" aria-label="Near" autocomplete="off" maxlength="100"${names.length ? new Raw(' list="places"') : ''}><button class="btn" type="submit">Search</button>${
+  <div class="near${where === null ? '' : ' set'}"><details${'said' in answer && answer.place ? new Raw(' open') : ''}><summary>${ico('map-pin', 'fill', 18)}<span>${place}</span>${ico('caret-down', 'bold', 14, 'caret')}</summary><div class="field"><input name="where" type="text" value="${where ?? ''}" placeholder="A town or a neighbourhood" aria-label="Near" autocomplete="off" maxlength="100"${names.length ? new Raw(' list="places"') : ''}><button class="btn" type="submit">Search</button>${
     names.length ? h`<datalist id="places">${names.map((name) => h`<option>${name}`)}</datalist>` : ''
   }</div></details>${
     where === null ? '' : h`<a class="clear" href="${linkWith(params, { where: undefined })}" aria-label="Anywhere">${ico('x', 'bold', 16)}</a>`
@@ -379,9 +392,9 @@ function menuOf(params: URLSearchParams, markets: MarketShown[]): Raw {
 
 /**
  * The search page. With nothing asked, the front: a tile for each market that lists something, then
- * the newest. With a filter, the market as a menu (menuOf), the line its shape gives for what it is,
- * offers or requests, and in one market Top rated or Newest; across markets the menu says Everything,
- * with no line. Then the results and More; a search it refuses, one line why, alone. The search
+ * the NEWEST newest and See all. With a filter, the market as a menu (menuOf), the line its shape
+ * gives for what it is, offers or requests, and in one market Top rated or Newest; across markets the
+ * menu says Everything, with no line. Then the results and More; a search it refuses, one line why, alone. The search
  * itself is in the page's header. `params` is what was asked; `order` the order the answer is in;
  * `names`, the place picker's suggestions.
  */
@@ -404,6 +417,12 @@ export function searchPage(c: PageContext, params: URLSearchParams, answer: Sear
   let results: Raw
   if ('said' in answer) results = h`<p class="said">${answer.said}${answer.why === undefined ? '' : h`<br><small class="mute">${answer.why}</small>`}</p>`
   else if (!answer.ok.listings.length && answer.ok.cursor === null) results = h`<p class="none">${filtered ? 'Nothing found.' : 'Nothing here yet.'}</p>`
+  else if (front)
+    // The front's Newest: a few, so the end of the page is near on a phone, then the whole list.
+    results = h`<ol class="results newest">
+    ${answer.ok.listings.slice(0, NEWEST).map((l) => card(c, l, false))}
+  </ol>
+  <a class="btn more" href="${SEE_ALL}">See all</a>`
   else
     results = h`<ol class="results">
     ${answer.ok.listings.map((l) => card(c, l, market !== null))}
