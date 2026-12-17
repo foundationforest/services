@@ -2,7 +2,7 @@
 
 ## In short
 
-- **What:** A small helper. When a profile of yours has news, the host pings an address, and notify turns that into at most one email a morning that says only "there is news".
+- **What:** A small helper. When a profile of yours has news, the host pings an address, and notify turns that into at most one email a morning that says only "there is news". It also keeps a waitlist for free face checks: an email left there gets one email when they open again, and is then deleted.
 - **Why:** So a host never needs your email. Notify never learns which folders are yours: it knows your email, one random address per profile, and when each was pinged. Our app turns it on only when you ask.
 - **Holds:** An email never says who, what or which profile. The stop link removes your email and its addresses, with one press on its page. ([Promises](#promises))
 - **Stops:** Whoever runs both the host and notify can tie a folder to an email, and today we run both. ([Limits](#limits))
