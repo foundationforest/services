@@ -65,8 +65,9 @@
 //                  none is (`Face`)
 //   strays         the id of each face template Didit kept with no user that the verifier did not ask
 //                  it to keep, till the sweep purges it
-//   deletions      each number's hash whose face its person asked to delete: when it runs, 28 days
-//                  after the ask, and when it ran, so the app can say so; it goes 90 days after it ran
+//   deletions      each number's hash whose face its person asked to delete: when it was asked, as
+//                  it runs then, or at the next sweep Didit answers, and when it ran, so the app can
+//                  say so; it goes 90 days after it ran
 //
 // Nothing else: no face, no embedding, no name, no birth date, no document, none of the list beside a
 // signature, of a gift only a hash of its reference for its session's hour, and of a payment nothing of who paid or with what, no
@@ -199,12 +200,10 @@ export class Store {
   readonly #strays: StatementSync
   readonly #strayGone: StatementSync
   readonly #facesEnded: StatementSync
-  readonly #askDeletion: StatementSync
   readonly #deletion: StatementSync
   readonly #deleteNow: StatementSync
   readonly #forgetFace: StatementSync
   readonly #useFaceTries: StatementSync
-  readonly #undo: StatementSync
   readonly #deletionsDue: StatementSync
   readonly #ran: StatementSync
   readonly #forgetDeletions: StatementSync
@@ -313,15 +312,13 @@ export class Store {
     this.#strays = this.#db.prepare('SELECT template FROM strays')
     this.#strayGone = this.#db.prepare('DELETE FROM strays WHERE template = ?')
     this.#facesEnded = this.#db.prepare('SELECT owner, template FROM faces WHERE until <= ? ORDER BY until')
-    // Asked while one waits, the first stays; asked after one ran, it waits again.
-    this.#askDeletion = this.#db.prepare('INSERT INTO deletions (owner, runs_at, done_at) VALUES (?, ?, NULL) ON CONFLICT (owner) DO UPDATE SET runs_at = excluded.runs_at, done_at = NULL WHERE done_at IS NOT NULL')
     this.#deletion = this.#db.prepare('SELECT runs_at, done_at FROM deletions WHERE owner = ?')
     this.#deleteNow = this.#db.prepare('INSERT INTO deletions (owner, runs_at, done_at) VALUES (?, ?, NULL) ON CONFLICT (owner) DO UPDATE SET runs_at = excluded.runs_at, done_at = NULL')
     this.#forgetFace = this.#db.prepare("DELETE FROM signatures WHERE number = ? AND key = 'face'")
     this.#useFaceTries = this.#db.prepare('INSERT INTO face_tries (number, tries) VALUES (?, ?) ON CONFLICT (number) DO UPDATE SET tries = MAX(tries, excluded.tries)')
-    // Only before its day: from then the sweep may be running it, and a purge can't be taken back.
-    this.#undo = this.#db.prepare('DELETE FROM deletions WHERE owner = ? AND done_at IS NULL AND runs_at > ?')
-    this.#deletionsDue = this.#db.prepare('SELECT owner FROM deletions WHERE done_at IS NULL AND runs_at <= ? ORDER BY runs_at')
+    // Every one not yet run, whatever its `runs_at`, so one kept with a later day runs at the next
+    // sweep too: no deletion waits.
+    this.#deletionsDue = this.#db.prepare('SELECT owner FROM deletions WHERE done_at IS NULL ORDER BY runs_at')
     this.#ran = this.#db.prepare('UPDATE deletions SET done_at = ? WHERE owner = ? AND done_at IS NULL')
     this.#forgetDeletions = this.#db.prepare('DELETE FROM deletions WHERE done_at <= ?')
     this.#forgetPayments = this.#db.prepare('DELETE FROM payments WHERE at <= ?')
@@ -532,15 +529,10 @@ export class Store {
     }
   }
 
-  /** The person asks to delete their face, to run at `runsAt`: when it runs, the first such time while one waits. */
-  askDeletion(vendorData: string, runsAt: number): number {
-    this.#askDeletion.run(owner(vendorData), runsAt)
-    return this.#deletion.get(owner(vendorData))!.runs_at as number
-  }
-
   /**
-   * The number's face deleted at once, for a minor's own face (server.ts): a deletion due at `at`,
-   * also in place of one that waits, so the next sweep runs it and no undo can stop it.
+   * The number's face to delete at once, asked by its person (`POST /delete`, which runs it then) or
+   * for a minor's own face (server.ts): a deletion due at `at`, so the sweep runs it if nothing has.
+   * Asked again after one ran, it is due again.
    */
   deleteFaceNow(vendorData: string, at: number): void {
     this.#deleteNow.run(owner(vendorData), at)
@@ -560,15 +552,6 @@ export class Store {
     this.#useFaceTries.run(toBytes32(number), FACE_TRIES)
   }
 
-  /**
-   * The person no longer asks, at `at`: whether a deletion was waiting, its day not yet come. On its
-   * day it is no longer undone, even while Didit does not answer the sweep, so an undo never answers
-   * `undone` for a face the sweep is purging.
-   */
-  undoDeletion(vendorData: string, at: number): boolean {
-    return Number(this.#undo.run(owner(vendorData), at).changes) === 1
-  }
-
   /** What became of this number's ask to delete its face, if it asked and it did not go. */
   deletion(vendorData: string): Deletion | undefined {
     const row = this.#deletion.get(owner(vendorData))
@@ -576,9 +559,9 @@ export class Store {
     return row.done_at === null ? { state: 'requested', runsAt: row.runs_at as number } : { state: 'done', doneAt: row.done_at as number }
   }
 
-  /** The numbers, by `vendor_data`, whose face deletion is due at `at`, the oldest first. */
-  deletionsDue(at: number): string[] {
-    return this.#deletionsDue.all(at).map(vendorDataOf)
+  /** The numbers, by `vendor_data`, whose face deletion has not run yet, the oldest first. */
+  deletionsDue(): string[] {
+    return this.#deletionsDue.all().map(vendorDataOf)
   }
 
   /** The face deleted by its person, at `at`: Didit holds none of it, the file keeps that it was deleted, not its template's id, and the deletion has run. */

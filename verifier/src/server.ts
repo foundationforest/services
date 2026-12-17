@@ -53,18 +53,19 @@
 //                                                    list, how many free face tries it has left, and its
 //                                                    face's deletion: {state: "requested", runsOn} or
 //                                                    {state: "done", doneOn}, 90 days after, or null
-//   POST /delete        {number}                  -> 200 {deletion: {state: "requested", runsOn}}
-//                                                    its face deleted in 28 days, for a number whose
-//                                                    face Didit keeps: its template purged, and its
-//                                                    Didit user deleted, every session of it with it
-//   POST /delete/undo   {number}                  -> 200 {deletion: {state: "undone"}}  while it waits
+//   POST /delete        {number}                  -> 200 {deletion: {state: "done", doneOn}}
+//                                                    its face deleted at once, for a number whose face
+//                                                    Didit keeps: its Didit user deleted, every session
+//                                                    of it with it, and its template purged; when Didit
+//                                                    does not answer, {state: "requested", runsOn}, and
+//                                                    the sweep finishes it; nothing undoes it
 //
 // Errors are `{error: <code>}`, each code in codes.ts: 400 a malformed body, 402 a payment not held
 // (or not the one that opened the session), 403 a check that does not count (the code says why: one
 // of Didit's refusals or the verifier's, which never pass, and `expired`, so the app starts a new
 // session), 404 `not_found`, 409 a session already used for another number, a payment used up, its
 // strong tries of a country used, the free face tries used or a face Didit already keeps, nothing to
-// delete or no deletion to undo,
+// delete,
 // 413 a body over 4 KB, 502 Didit or Stripe failing the request (logged by its status and codes,
 // `why`), or Stripe's price not yet known, 503 the ID check not for sale (no Stripe). A refused or
 // failed request uses nothing up, but for an ID check's refusals that end its payment (`ends`), and a
@@ -129,14 +130,13 @@
 // keeping its face template (didit.ts) only when Didit held none of N and N's face has not ended
 // since, till that face's day; asks Didit about each session opened that gave no signature an hour,
 // then six, after it opened, and deletes one Didit refused at once, face and all; deletes any other a
-// day after it opened; 28 days
-// after its person asked to delete their face, purges N's template and deletes its Didit user, every
-// session of it with it; and, five years after Didit first kept a face, purges its template and
-// deletes the number's scrambled copies and the mark that its person deleted the face. N's face is
-// held only while Didit keeps its template: a session deleted that kept none, or a template past the
-// day Didit said, leaves N with none, as after a deletion. The hourly pass (`sweepUsers`) deletes each
-// Didit user whose newest session opened 25 hours ago or more, keeping N's one template, with no user,
-// while Didit holds N's face.
+// day after it opened; finishes each face deletion `POST /delete` could not, deleting N's Didit user,
+// every session of it with it, and purging N's template; and, five years after Didit first kept a
+// face, purges its template and deletes the number's scrambled copies and the mark that its person
+// deleted the face. N's face is held only while Didit keeps its template: a session deleted that kept
+// none, or a template past the day Didit said, leaves N with none, as after a deletion. The hourly
+// pass (`sweepUsers`) deletes each Didit user whose newest session opened 25 hours ago or more,
+// keeping N's one template, with no user, while Didit holds N's face.
 //
 // No request is logged, and the client's address is never read.
 
@@ -405,9 +405,6 @@ export const USER_KEPT_MS = OPEN_FOR_MS + SIGNED_FOR_MS
  */
 export const faceUntil = (at: number) => Math.floor((at + FACE_KEPT_MS) / OPEN_FOR_MS) * OPEN_FOR_MS
 
-/** 28 days: how long after the person asks the sweep deletes their face, so they can undo it till then. */
-export const DELETE_AFTER_MS = 28 * OPEN_FOR_MS
-
 /** 90 days: how long after a face deletion ran `POST /signature` still says so. */
 export const DELETED_KEPT_MS = 90 * OPEN_FOR_MS
 
@@ -449,6 +446,22 @@ export function under(age: number, birth: string, at: number): boolean {
 }
 
 /**
+ * A face deletion run, for the number under this `vendor_data`: its Didit user deleted, every session
+ * of it and any template kept on it with it, then its template, kept with no user, purged by its id;
+ * then the file keeps that its person deleted it, and that the deletion ran. The user goes first, and
+ * the template's id is read after: the hourly pass may keep that template with no user meanwhile, its
+ * id in the file before it does, so it is read and purged here, never left behind. Throws when Didit
+ * does not answer, the deletion still due, for the sweep. `POST /delete` runs it at once, the sweep
+ * any not yet run; two at once ask Didit twice, which deletes or purges nothing more.
+ */
+export async function runDeletion(store: Store, check: FaceCheck, vendorData: string, now: number): Promise<void> {
+  await check.deleteUser(vendorData)
+  const template = store.heldFace(vendorData, now)?.template
+  if (template) await check.purgeTemplates([template])
+  store.faceDeleted(vendorData, now)
+}
+
+/**
  * Every minute: each session whose signature was first signed an hour ago or more deleted in Didit,
  * keeping its face template when its number had none there (store.ts) and still has its face, for the
  * days left till that face's day (`keepDays`), and the template's id kept, with the day Didit says it
@@ -461,13 +474,12 @@ export function under(age: number, birth: string, at: number): boolean {
  * about each still open, an hour and six hours after it opened (`ASK_AFTER_MS`), and each it refused,
  * Declined or In Review, is kept with its code (`reasonFor`). Then each refused deleted in Didit at
  * once, face and all, without waiting for the app to ask. Its Didit user goes in the hourly pass
- * (`sweepUsers`). Then each face its person asked to delete 28 days ago: its template
- * purged by its id, and its Didit user deleted, every session of it and any template kept on it with
- * it; and, for each face whose five years since Didit first kept it are over, its template purged,
- * deleted by its person or not, and with it its number's scrambled copies and the mark of its
- * deletion. Then each template Didit kept unasked (`strays`), purged. Then each deletion that ran 90
- * days ago, each payment first used 30 days ago, and the reference of each gift whose session's hour
- * is over, forgotten. A deletion, a purge or a question Didit does not answer stays, for the next
+ * (`sweepUsers`). Then each face deletion not yet run (`runDeletion`), as one `POST /delete` could
+ * not finish, or a minor's own face; and, for each face whose five years since Didit first kept it
+ * are over, its template purged, deleted by its person or not, and with it its number's scrambled
+ * copies and the mark of its deletion. Then each template Didit kept unasked (`strays`), purged. Then
+ * each deletion that ran 90 days ago, each payment first used 30 days ago, and the reference of each
+ * gift whose session's hour is over, forgotten. A deletion, a purge or a question Didit does not answer stays, for the next
  * sweep. Logs without the session: how many deletions, purges and questions failed and why the last
  * did (`why`), and what Didit said it did with a face when it kept no template it was asked to, when
  * that is shaped as a code (`loggable`).
@@ -540,14 +552,9 @@ export async function sweep(deps: { store: Store; checks: Record<Check, FaceChec
   // Then each refused, deleted in Didit at once; its refusal stays, for the app, till its time ends.
   for (const { sessionId, kind: check } of store.refusedNotGone()) if ((await remove(sessionId, check)) !== null) store.gone(sessionId)
 
-  // A face deleted: its template purged by its id, then its Didit user, which takes any template Didit
-  // kept on it whose id the file does not have.
-  for (const vendorData of store.deletionsDue(now)) {
+  for (const vendorData of store.deletionsDue()) {
     try {
-      const template = store.heldFace(vendorData, now)?.template
-      if (template) await checks.face.purgeTemplates([template])
-      await checks.face.deleteUser(vendorData)
-      store.faceDeleted(vendorData, now)
+      await runDeletion(store, checks.face, vendorData, now)
     } catch (error) {
       failed.faces++
       failed.facesWhy = why(error)
@@ -1256,10 +1263,10 @@ export function handler(deps: VerifierDeps): Handler {
     const held = !again && minor ? store.heldFace(decision.vendorData, now()) : undefined
     if (!again) await sameFace(sessionId, decision, number, photo)
     if (minor && !again) {
-      // A minor's own face: deleted at the next sweep, as a deletion due now (none waits 28 days, and
-      // none can be undone), and the file's copy of its face signature gone, so it is never handed
-      // back. Its free face tries count as used, so it opens no new face check: the counter every
-      // try moves, and nothing that says the number is a minor's. Its gifts stay as they are.
+      // A minor's own face: deleted at the next sweep, as a deletion due now, and the file's copy of
+      // its face signature gone, so it is never handed back. Its free face tries count as used, so it
+      // opens no new face check: the counter every try moves, and nothing that says the number is a
+      // minor's. Its gifts stay as they are.
       // A request beside this one may have signed this session meanwhile (asked after midnight on the
       // birthday): that signature stands, and this one neither refuses nor deletes.
       if (store.holds(sessionId)) throw new HttpError(409, 'session_used')
@@ -1396,23 +1403,22 @@ export function handler(deps: VerifierDeps): Handler {
   }
 
   /**
-   * The person asks to delete their face, for a number whose face Didit holds, whatever signatures the
-   * file keeps for it: in 28 days the sweep purges its template and deletes its Didit user, every
-   * session of it with it (`sweep`). Asked again while it waits, the same day; after it ran, it waits
-   * again.
+   * The person deletes their face, for a number whose face Didit holds, whatever signatures the file
+   * keeps for it: at once, with the request (`runDeletion`), and nothing undoes it. The deletion is
+   * kept due first, so when Didit does not answer the answer says it is asked, and the sweep finishes
+   * it. Asked again before it ran, it is tried again; after it ran, only a face Didit holds again.
    */
   async function deleteFace(body: Record<string, unknown>): Promise<[number, unknown]> {
     const number = numberOf(fields(body, ['number']).number)
-    if (!store.faceKept(vendorData(number), now())) throw new HttpError(409, 'nothing_to_delete')
-    store.askDeletion(vendorData(number), now() + DELETE_AFTER_MS)
+    const owner = vendorData(number)
+    if (!store.faceKept(owner, now())) throw new HttpError(409, 'nothing_to_delete')
+    store.deleteFaceNow(owner, now())
+    try {
+      await runDeletion(store, checks.face.check, owner, now())
+    } catch (error) {
+      log(`verifier: a face deletion could not be finished in Didit, tried again at the next sweep (${why(error)})`)
+    }
     return [200, { deletion: deletionOf(number) }]
-  }
-
-  /** The person no longer asks to delete their face, while the deletion waits, before its day. */
-  async function undoDelete(body: Record<string, unknown>): Promise<[number, unknown]> {
-    const number = numberOf(fields(body, ['number']).number)
-    if (!store.undoDeletion(vendorData(number), now())) throw new HttpError(409, 'nothing_to_undo')
-    return [200, { deletion: { state: 'undone' } }]
   }
 
   const routes: Record<string, Route> = {
@@ -1424,7 +1430,6 @@ export function handler(deps: VerifierDeps): Handler {
     '/id/cancel': cancelId,
     '/signature': signatureBack,
     '/delete': deleteFace,
-    '/delete/undo': undoDelete,
   }
 
   const handle = (req: IncomingMessage, res: ServerResponse) => {
