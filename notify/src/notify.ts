@@ -14,9 +14,10 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { serve } from './api.ts'
 import { type ConfirmCode, linkKey, lock, open } from './links.ts'
-import { type Mailer, RESEND_URL, addContact, send, signedWebhook, toRemove } from './mail.ts'
+import { type Mailer, RESEND_URL, send, signedWebhook, toRemove } from './mail.ts'
 import { Store } from './store.ts'
 import { fill, textsFor } from './texts.ts'
+import { joinWaitlist } from './waitlist.ts'
 
 const DAY_MS = 86_400_000
 /** An email not confirmed this long after its newest confirmation message goes; so does that link. */
@@ -41,9 +42,7 @@ export type NotifyOptions = {
   sendHour: number
   /** Confirmation messages a day, over all emails. */
   maxConfirmsADay: number
-  /** The waitlist's segment at Resend: without it, `POST /v1/waitlist` is off. */
-  waitlistSegment?: string
-  /** Emails added to the waitlist a day. */
+  /** Emails added to the waitlist a day in UTC. */
   maxWaitlistADay: number
   /** Seconds after `POST /v1/seen` in which a ping to its addresses marks no news. */
   seenQuietSeconds: number
@@ -123,8 +122,6 @@ export class Notify {
   /** Work answered before it ended (an ask's message), so a test, or a stop, can wait for it. */
   private readonly working = new Set<Promise<unknown>>()
   private ticking: Promise<void> | null = null
-  /** The waitlist's adds on one day in UTC, in memory alone: nothing of the waitlist is in the file. */
-  private waitlisted = { day: '', count: 0 }
   private timer: NodeJS.Timeout | undefined
   private server: Server | undefined
 
@@ -338,23 +335,11 @@ export class Notify {
   // The waitlist
 
   /**
-   * `POST /v1/waitlist`: the request is answered the same before this runs. The email goes to the
-   * waitlist's segment at Resend, alone, unless the day's cap is reached; nothing of it is kept here.
+   * `POST /v1/waitlist`: its answer is the same whatever this does. The email is kept with when it was
+   * added, once, unless the day's cap is reached; its one email goes by hand (waitlist.ts).
    */
   waitlist(email: string): void {
-    this.later(this.addToWaitlist(email))
-  }
-
-  private async addToWaitlist(email: string): Promise<void> {
-    const today = utcDay(this.now())
-    if (this.waitlisted.day !== today) this.waitlisted = { day: today, count: 0 }
-    if (this.waitlisted.count >= this.o.maxWaitlistADay) return
-    // Counted before it goes, as a confirmation message is, and given back if refused.
-    this.waitlisted.count++
-    const outcome = await addContact(this.mailer, email, this.o.waitlistSegment!)
-    if (outcome === 'taken') return
-    this.log(`a waitlist address was ${outcome}`)
-    if (outcome === 'refused' && this.waitlisted.day === today) this.waitlisted.count--
+    joinWaitlist(this.store, email, this.now(), this.o.maxWaitlistADay)
   }
 
   // ------------------------------------------------------------------------------------------

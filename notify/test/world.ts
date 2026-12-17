@@ -16,8 +16,6 @@ export type Sent = { to: string; subject: string; text: string; headers: Record<
  * `POST /emails` keeps each message once a key, as Resend's idempotency keys do: the same key with
  * the same body answers as before and sends nothing; with another body, 409
  * `invalid_idempotent_request`. Each message is stamped with `clock` when it is taken.
- * `POST /contacts` keeps each contact's whole body, by its email; an email already a contact is
- * refused, 409.
  *
  * `refuse` makes it answer 500 to everything. `lose` drops the connection on the next message, its
  * answer lost: `'after'` once it has taken it, `'before'` without taking it. `before`, when set, runs
@@ -25,7 +23,6 @@ export type Sent = { to: string; subject: string; text: string; headers: Record<
  */
 export class FakeResend {
   readonly sent: Sent[] = []
-  readonly contacts = new Map<string, Record<string, unknown>>()
   refuse = false
   lose: 'after' | 'before' | false = false
   before: ((to: string) => Promise<void>) | undefined
@@ -44,12 +41,6 @@ export class FakeResend {
         if (this.refuse) return void res.writeHead(500).end()
         const text = Buffer.concat(parts).toString('utf8')
         const answer = (status: number, body: object) => void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
-        if (req.url === '/contacts') {
-          const b = JSON.parse(text) as { email: string }
-          if (this.contacts.has(b.email)) return answer(409, { name: 'validation_error' })
-          this.contacts.set(b.email, b)
-          return answer(201, { object: 'contact', id: randomBytes(8).toString('hex') })
-        }
         if (req.url !== '/emails') return answer(404, { name: 'not_found' })
         const key = String(req.headers['idempotency-key'])
         const before = this.keys.get(key)

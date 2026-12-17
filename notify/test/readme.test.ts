@@ -11,6 +11,7 @@ import { test } from 'node:test'
 import { CODES, ROUTES } from '../src/api.ts'
 import { CONFIRM_DAYS, MAX_ADDRESSES, MAX_SEEN, TICK_MINUTES } from '../src/notify.ts'
 import { Store } from '../src/store.ts'
+import { SEND_GAP_MS } from '../src/waitlist.ts'
 
 const README = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
 const section = (from: string, to: string) => README.slice(README.indexOf(from), README.indexOf(to))
@@ -52,4 +53,5 @@ test("README.md's choices are the code's", () => {
   assert.match(choices, new RegExp(`\\| \`MAX_ADDRESSES\` \\| ${MAX_ADDRESSES} \\|`))
   assert.match(choices, new RegExp(`\\| \`MAX_SEEN\` \\| ${MAX_SEEN.toLocaleString('en')} \\|`))
   assert.match(choices, new RegExp(`\\| \`TICK_MINUTES\` \\| ${TICK_MINUTES} minutes \\|`))
+  assert.match(choices, new RegExp(`\\| \`SEND_GAP_MS\` \\| ${SEND_GAP_MS} ms \\|`))
 })
