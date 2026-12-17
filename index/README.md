@@ -12,7 +12,7 @@
   5. **Ratings are about the work.** A review is a score and words, in one market. It counts only with a handshake too, once per writer, weighed by the writer's voice. Reviews never change trust.
 - **Why it stays good:** It holds no key and nothing private of yours, so the only thing that keeps you is that its answers are good. Everything it reads is public, so anyone can run another index on the same data. This one is free, and no place in its results can be bought.
 - **Holds:** No hidden input, beyond a link dropped by hand at the law's request, which its removed list records. No sign-up, no login, no request logged. Every folder it holds can be read, with the reason when it does not count. ([Promises](#promises))
-- **Stops:** It sees only the hosts on its list, and a profile at any other host does not count here. It cannot tell that two seeds are one person. A person can review their own other role in the same market. A handshake cannot be taken back. ([Limits](#limits))
+- **Stops:** It sees only the hosts on its list, and a profile at any other host does not count here. It cannot tell that two seeds are one person. A person can review their own other role in the same market. A handshake cannot be taken back. Nobody checks whether a report is fair. ([Limits](#limits))
 - **On the test network:** some of this runs differently until the real launch. [The list](https://github.com/foundationforest/.github/blob/main/profile/README.md#on-the-test-network) says what, and what replaces it.
 - **Try it:** open [index.forest.foundation](https://index.forest.foundation) in a browser to search. Asked for JSON, `GET /` describes it and where its lists are.
 - **The rules it follows:** [standards/indexes](https://github.com/foundationforest/standards/tree/main/indexes), which says what every index must publish.
@@ -981,6 +981,7 @@ loopback, its pages with text written to become markup, and holds this README's 
 - A listing's place within one millisecond is the index's own choice.
 - Until the next publication, Top rated gives a new profile's listings a score of 0.
 - A folder that fails every count holds back everyone's numbers. The worker waits for all folders to finish counting.
+- Nobody checks whether a report is fair: it counts on its writer's word, once its handshake holds, weighed by their voice.
 - A reporter who stops refreshing stops weighing down the one they reported.
 - A writer can spend their full voice on reports from each of their market profiles.
 - A tiny share can round to zero on the reports list.
