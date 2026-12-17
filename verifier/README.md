@@ -2,12 +2,13 @@
 
 ## In short
 
-- **What:** The verifier the Forest Foundation runs, at verifier.forest.foundation. It checks that you are one real person, by a selfie (free) or by a government ID (paid, and off in the test network), and signs for it. Your device then proves on each profile that a checked person is behind it. The verifier never learns which profiles are yours.
+- **What:** The verifier the Forest Foundation runs, at verifier.forest.foundation. It checks that you are one real person, by a selfie (free) or by a government ID (paid), and signs for it. Your device then proves on each profile that a checked person is behind it. The verifier never learns which profiles are yours.
 - **Ours to choose:** how it checks (a selfie through Didit, its check provider), that each person is checked only once, what it charges, and what it keeps. To count each person once, something has to be remembered: Didit keeps a template of your face, and any name an ID check left with it goes after about a day, and the verifier keeps a number only your seed makes, which face goes with it, and what it signed. After an ID check it also keeps scrambled copies of your name, birth date and document numbers. Every column is listed under [What it keeps](#what-it-keeps), and a test ties that list to the database.
 - **Why it stays good:** A check is only worth what indexes make of it. Every proof names the verifier that signed it, and each index sets how much that verifier counts. If this one fails you, another verifier can check you, and your profiles stay the same.
 - **Holds:** It keeps only what its table lists. It logs no request. Nothing it keeps ties you to a profile. It signs only for a check that passed. ([Promises](#promises))
-- **Stops:** It trusts Didit's decisions. A twin or a look-alike can be refused, and nobody reviews a refusal. A deleted face can be checked again on a new seed. An ID check is harder to repeat: its scrambled copies stay five years, with the gaps its Limits list. It is for people 18 and older: an ID check refuses anyone younger, and the face check refuses a face that looks under 16. ([Limits](#limits))
-- **Leaving:** you can delete your face, at once and for good. See [Leaving](#leaving).
+- **Stops:** It trusts Didit's decisions. A twin or a look-alike can be refused, and nobody reviews a refusal. An ID check's scrambled copies stay five years, so passing it twice takes one of the gaps its Limits list. It is for people 18 and older: an ID check refuses anyone younger, and the face check refuses a face that looks under 16. ([Limits](#limits))
+- **Leaving:** you can delete your face, for good. See [Leaving](#leaving).
+- **On the test network:** some of this runs differently until the real launch. [The list](https://github.com/foundationforest/.github/blob/main/profile/README.md#on-the-test-network) says what, and what replaces it.
 - **Try it:** the face check in the app. `GET https://verifier.forest.foundation/` shows its keys and the exact texts you agree to.
 - **The rules it follows:** [standards/verifiers](https://github.com/foundationforest/standards/tree/main/verifiers).
 
@@ -757,8 +758,7 @@ against the code.
 - A changed name on a new document matches no copy: a second ID signature, no face compared.
 - So do names written otherwise (no machine-readable zone, `Ø` for `OE`, another name first) and a number read otherwise (a space, a letter for a digit).
 - Someone who has Didit erase their data, not by `POST /delete`, can get an ID signature on another seed with another document.
-- A deleted face lets its person get a face signature on another seed at once, and again after each deletion, so one person can hold face signatures on many seeds.
-- Whoever knows a number can delete its face at once: the verifier knows a person only by their number and holds no key of theirs, so `POST /delete` is not signed.
+- Whoever knows a number can delete its face: the verifier knows a person only by their number and holds no key of theirs, so `POST /delete` is not signed.
 - A twin or look-alike is refused the face check, `known_face`, and the ID check too when they share the name and birth date and Didit's list names the twin's face.
 - One person can hold a face signature on one seed and an ID and a face one on another ([Didit](#didit)).
 - Two face checks finished at the same moment do not see each other.
