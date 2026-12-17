@@ -2,13 +2,13 @@
 
 One running copy of each service Forest needs, so it works from the first day: one for each layer that needs a server. Anyone can run another, and each app picks which ones it uses. None of them holds your seed or any key of yours, so none can take your profiles.
 
-Forest's own words are defined once, in [Words](https://github.com/foundationforest/standards/blob/main/WORDS.md). The map of all of Forest is on [the front page](https://github.com/foundationforest). For now Forest is a test network.
+Forest's own words are defined once, in [Words](https://github.com/foundationforest/standards/blob/main/WORDS.md). The map of all of Forest is on [the front page](https://github.com/foundationforest). For now Forest is a test network, and [a few things run differently](https://github.com/foundationforest/.github/blob/main/profile/README.md#on-the-test-network) until the real launch.
 
 Found a hole, or something unclear? [Open an issue](https://github.com/foundationforest/services/issues/new/choose), or write to support@forest.foundation.
 
 | Layer | Service | What it does for you | The rules it follows | Where | What it charges |
 |---|---|---|---|---|---|
-| Verification | [verifier](verifier/README.md) | Checks that you are one real person, and signs so your profiles can prove it without saying who you are. What it keeps to count each person once is listed in its README. | [standards/verifiers](https://github.com/foundationforest/standards/tree/main/verifiers) | verifier.forest.foundation | Face check free. A government ID check, which counts for more, is paid, and off in the test network |
+| Verification | [verifier](verifier/README.md) | Checks that you are one real person, and signs so your profiles can prove it without saying who you are. What it keeps to count each person once is listed in its README. | [standards/verifiers](https://github.com/foundationforest/standards/tree/main/verifiers) | verifier.forest.foundation | Face check free. A government ID check, which counts for more, is paid |
 | Storage | [host](host/README.md) | Keeps your profiles' folders and files and serves them to anyone. It also carries your conversations, locked (encrypted): it cannot read them. | [standards/hosts](https://github.com/foundationforest/standards/tree/main/hosts) | host.forest.foundation | A tiny amount per write, paid in credits that do not show who paid |
 | Ranking | [index](index/README.md) | Reads the hosts, checks everything itself, decides which profiles, listings and reviews count, and lets you search them. | [standards/indexes](https://github.com/foundationforest/standards/tree/main/indexes) | index.forest.foundation | Nothing |
 | Notifications | [notify](notify/README.md) | Sends you at most one email a morning when a profile of yours has news, so a host never needs your email. Our app turns it on only when you ask. | None: an app chooses it | notify.forest.foundation | Nothing |

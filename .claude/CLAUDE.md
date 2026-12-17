@@ -114,6 +114,11 @@ Plain words, no em-dashes.
 - Each level explains at its own altitude, and a fact lives once, at the lowest level that explains
   it. Who decides what is only in the repo README, which ends Who decides what, FAQ.
 - A question lives at the lowest level whose README explains the thing it is about.
+- What the test network does differently from the real launch is said once, in the front page's
+  list, On the test network (`foundationforest/.github`, `profile/README.md`), with what replaces it;
+  the list comes off at the real launch. Limits holds only what stays true at the real launch, and an
+  In short a row touches ends with one line pointing to the list. A README may still describe
+  test-only code and settings: they leave with their code.
 - A FAQ is only for what a newcomer would ask that the explanation cannot carry; when a question
   shows the explanation is missing something, the explanation changes.
 - Each piece's README (each service's), technical and precise, every term defined once
