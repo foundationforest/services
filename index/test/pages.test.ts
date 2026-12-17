@@ -5,10 +5,11 @@
 // while it is set.
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { after, test } from 'node:test'
 import { type Body, type Entry, entry } from '@foundationforest/hosts'
 import { ANIMALS, animalOf, icon, loadIcons } from '../src/icons.ts'
-import { colourOf, esc, wantsHtml } from '../src/pages.ts'
+import { COLOURS, colourOf, esc, wantsHtml } from '../src/pages.ts'
 import { NO_PLACE } from '../src/search.ts'
 import { FILL_READS } from '../src/api.ts'
 import { PINNED, type Person, answer, fakeHost, fieldOf, handshake, ownProof, pagesOf, person, profileOf, roleAsking, startIndex, stopCurve } from './world.ts'
@@ -27,7 +28,7 @@ const NOTICE = 'Test network <b>& "all"</b>'
 
 /** What a stranger writes, each a way text could try to become markup, a script or a style. */
 const HOSTILE = ['<script>alert(1)</script>', '"><img src=x onerror=alert(1)>', "' onmouseover='alert(1)", '<style>body{display:none}</style>', '</title><svg onload=alert(1)>']
-const TAGS = new Set(['html', 'head', 'meta', 'title', 'link', 'body', 'p', 'div', 'header', 'a', 'svg', 'polyline', 'line', 'path', 'form', 'input', 'label', 'span', 'button', 'nav', 'h1', 'h2', 'small', 'main', 'ol', 'li', 'time', 'img', 'ul', 'footer', 'article', 'dl', 'dt', 'dd', 'aside', 'section', 'strong', 'b', 'em', 'br', 'details', 'summary'])
+const TAGS = new Set(['html', 'head', 'meta', 'title', 'link', 'body', 'p', 'div', 'header', 'a', 'svg', 'polyline', 'line', 'path', 'form', 'input', 'label', 'span', 'button', 'nav', 'h1', 'h2', 'small', 'main', 'ol', 'li', 'time', 'img', 'ul', 'footer', 'article', 'dl', 'dt', 'dd', 'aside', 'section', 'strong', 'b', 'em', 'br', 'details', 'summary', 'datalist', 'option'])
 
 const [seller, buyer, shop] = await Promise.all([person(70, M.label), person(71, M.other), person(72, P.label)])
 
@@ -120,22 +121,29 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
   assert.doesNotMatch(photoCard, /class="facts"|[0-9] photos?\b|<img/)
   assert.match(photoCard, /<span class="pic m-[a-z]+ deep"><svg [^]*?<\/svg><\/span>/)
   assert.match((await page(url, `/listings/${shop.folder}/photo`)).html, new RegExp(`<dt>${PHOTO.label}</dt>|class="photos"`))
-  for (const words of ['All', 'Offers', 'Requests', 'Newest', 'Top rated', 'Everything', 'About this index', 'This page as JSON']) assert.ok(search.html.includes(`>${words}</a>`), words)
-  // Its markets: those that list something, and the one chosen; the front: a tile for each that lists something.
+  for (const words of ['Offers', 'Requests', 'Newest', 'Top rated', 'Everything', 'About', 'JSON']) assert.ok(search.html.includes(`>${words}</a>`), words)
+  assert.doesNotMatch(search.html, />All<\/a>/)
+  // Offers or requests: the one chosen links to both, the other to itself.
+  const offers = await page(url, `/listings?market=${M.market}&side=offers`)
+  assert.ok(offers.html.includes(`<li><a href="/listings?market=${M.market}" aria-current="true">Offers</a></li><li><a href="/listings?market=${M.market}&amp;side=requests">Requests</a></li>`))
+  // The place names' credit, small, as GeoNames' license asks: its source, its license, and that they were adapted.
+  assert.ok(search.html.includes('<small>Place names from <a href="https://www.geonames.org">GeoNames</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, adapted</small>'))
+  // Its markets: only those that list something, even the one chosen; the front: a tile for each that lists something.
   const listing = [M.market, P.market]
   const empty = PINNED.shapes.directory.markets.map((m) => m.name).filter((m) => !listing.includes(m))
   const row = (html: string) => [...html.matchAll(/<nav class="markets"[^]*?<\/nav>/g)][0]![0]
   assert.equal([...row(search.html).matchAll(/<a /g)].length, 3)
   assert.ok(row(search.html).includes(`<a class="m-${colourOf(M.market)} deep" href="/listings?market=${M.market}" aria-current="page">${icon(market(M.market), 'fill', 18)}`))
   const chosen = (await page(url, `/listings?market=${empty[0]}`)).html
-  assert.equal([...row(chosen).matchAll(/<a /g)].length, 4)
+  assert.equal([...row(chosen).matchAll(/<a /g)].length, 3)
+  assert.ok(!row(chosen).includes(`market=${empty[0]}`))
   assert.match(row((await page(url, '/listings?q=test')).html), /^<nav class="markets" aria-label="Markets"><a class="all" href="\/listings\?q=test" aria-current="page">Everything<\/a>/)
   assert.ok(chosen.includes('<p class="none">Nothing found.</p>'))
   const front = (await page(url, '/')).html
   holds({ headers: (await page(url, '/')).headers, html: front }, 'front')
   assert.doesNotMatch(front, /class="markets"|class="sort"/)
   assert.ok(front.includes(`<a class="tile m-${colourOf(M.market)} deep" href="/listings?market=${M.market}">${icon(market(M.market), 'fill', 24)}${icon(market(M.market), 'regular', 86, 'big')}<div><b>`))
-  assert.equal([...front.matchAll(/<a class="tile m-[a-z]+ deep" href="\/listings\?market=[a-z-]+">(<svg [^]*?<\/svg>){2}<div><b>[^<]+<\/b><span>1 offer<\/span><\/div><\/a>/g)].length, 2)
+  assert.equal([...front.matchAll(/<a class="tile m-[a-z]+ deep" href="\/listings\?market=[a-z-]+">(<svg [^]*?<\/svg>){2}<div><b>[^<]+<\/b><span>1 listing<\/span><\/div><\/a>/g)].length, 2)
   assert.ok(front.includes('<div class="head"><h1>Newest</h1></div>'))
   assert.ok(front.includes('<title>Forest index</title>'))
   // With no market chosen, a card's quiet line names its market.
@@ -153,10 +161,12 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
   assert.ok(one.html.includes(`href="/v1/listings/${seller.folder}/one"`))
   assert.ok(one.html.includes('<h2 id="rv">Reviews</h2>'))
   assert.ok(one.html.includes(`<strong>${seller.profileId.slice(0, 6)}…</strong>`))
-  // The lead: what kind it is, the price, not again as a row, and the date; the person as the app
-  // draws them, their animal from the listing's folder id, and three numbers, a word where there is none.
-  assert.match(one.html, /<p class="kind"><span class="pic m-[a-z]+ deep"><svg [^]*?<\/svg><\/span>[A-Z][^<]* · [A-Z][a-z ]* offers<\/p>/)
-  assert.match(one.html, /<p class="price">\$60<\/p>\s*<p class="mute dots"><time datetime="[0-9-]+">[0-9]+ [A-Z][a-z]+ [0-9]{4}<\/time><\/p>/)
+  // The way back to its market, with its square; the lead: the title, the price, not again as a row,
+  // and the date; the person as the app draws them, their animal from the listing's folder id, and
+  // three numbers, a word where there is none.
+  assert.ok(one.html.includes(`<a class="back" href="/listings?market=${M.market}">${icon('arrow-left', 'bold', 18)}<span class="pic m-${colourOf(M.market)} deep">${icon(market(M.market), 'fill', 15)}</span>${PINNED.shapes.market(M.market)!.name.charAt(0).toUpperCase()}${M.market.slice(1).replaceAll('-', ' ')}</a>`))
+  assert.doesNotMatch(one.html, /class="kind"/)
+  assert.match(one.html, /<h1>[^<]+<\/h1>\s*<p class="price">\$60<\/p>\s*<p class="mute dots"><time datetime="[0-9-]+">[0-9]+ [A-Z][a-z]+ [0-9]{4}<\/time><\/p>/)
   assert.ok(one.html.includes(`<span class="avatar m-${colourOf(M.market)}" aria-hidden="true">${icon(animalOf(seller.folder), 'regular', 27)}<span class="corner">${icon(market(M.market), 'fill', 11)}</span></span>`))
   assert.ok(one.html.includes(`<span class="avatar small m-${colourOf(M.market)}" aria-hidden="true">${icon(animalOf(buyer.profileId), 'regular', 21)}</span>`), 'a review\'s writer by their profile id')
   // Tell Forest: a mail to Forest naming the listing by its folder id and id, as the app's does.
@@ -182,10 +192,10 @@ test('the search and a listing\'s page, from their JSON, with a stranger\'s text
   assert.equal(bad.status, 400)
   holds(bad, '400')
   assert.match(bad.html, /<p class="said">This search could not be read\.<br><small class="mute">market: [^<]+<\/small><\/p>/)
-  // A place it does not know, in a person's words on the page; the JSON's why does not change.
+  // A place it does not know, in one short line on the page, alone; the JSON's why does not change.
   const nowhere = await page(url, '/listings?where=Qqzzx')
   assert.equal(nowhere.status, 400)
-  assert.ok(nowhere.html.includes('<p class="said">No place found for &quot;Qqzzx&quot;. Try a town&#39;s name.</p>'))
+  assert.ok(nowhere.html.includes('<main>\n  \n  <p class="said">No place found for “Qqzzx”.</p>\n</main>'))
   assert.ok(nowhere.html.includes('name="where" type="text" value="Qqzzx"'), 'the form stays filled')
   assert.deepEqual(await (await fetch(url + '/v1/listings?where=Qqzzx')).json(), { error: 'bad_request', why: NO_PLACE })
   assert.ok(bad.html.includes(`name="market" value="${esc(HOSTILE[1]!)}"`), 'the form stays filled')
@@ -288,15 +298,54 @@ test('a person\'s animal by the app\'s rule, and a market\'s icon that Phosphor 
   assert.match(icon('tag', 'regular', 20, 'big'), /^<svg class="big" width="20" height="20" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="[^"]+"\/><\/svg>$/)
 })
 
-test('a market\'s colour: its own, or one of seven from its name, the same each time; and what asks for a page', () => {
-  assert.equal(colourOf('tutoring'), 'pink')
-  assert.equal(colourOf('software-development'), 'orchid')
-  let n = 0
-  for (const c of 'pet-sitting') n = (n * 31 + c.codePointAt(0)!) >>> 0
-  assert.equal(colourOf('pet-sitting'), ['lavender', 'coral', 'lime', 'sky', 'pink', 'orchid', 'teal'][n % 7])
+test('a market\'s colour: its own, or one of eight from its name, the same each time, as the app picks it; and what asks for a page', () => {
+  const own = { tutoring: 'red', 'home-repair': 'orange', 'stays-work': 'gold', 'sports-coaching': 'teal', tours: 'blue', 'software-development': 'indigo', 'goods-selling': 'purple', 'language-exchange': 'pink' }
+  for (const [market, colour] of Object.entries(own)) assert.equal(colourOf(market), colour, market)
+  assert.deepEqual(COLOURS, ['red', 'orange', 'gold', 'teal', 'blue', 'indigo', 'purple', 'pink'])
+  for (const market of ['pet-sitting', 'home-cleaning', 'volunteering']) {
+    let h = 0
+    for (const c of market) h = (h * 31 + c.charCodeAt(0)) >>> 0
+    assert.equal(colourOf(market), COLOURS[h % 8], market)
+  }
   assert.equal(esc(`<a href="x" onclick='y'>&`), '&lt;a href=&quot;x&quot; onclick=&#39;y&#39;&gt;&amp;')
   assert.ok(wantsHtml('text/html,application/xhtml+xml'))
   assert.ok(!wantsHtml('application/json'))
   assert.ok(!wantsHtml('*/*'))
   assert.ok(!wantsHtml(undefined))
+})
+
+test('a request is drawn light, but in a market where no role offers, deep, as the app draws it; and Request leads its quiet line', async (t) => {
+  const looks = PINNED.shapes.directory.markets.find((m) => !m.roles.some((r) => r.listings === 'offers'))!
+  const partner = await person(74, `${looks.name}/${looks.roles[0]!.role}`)
+  const served: Entry[] = []
+  const { index, url, host: h } = await world(t, served)
+  served.push(...(await folder(buyer, h.url)), ...(await folder(partner, h.url)))
+  served.push(entry(buyer.writer, 'listing/wanted', { title: 'Wanted' }, T + 20), entry(partner.writer, 'listing/tandem', { title: 'Tandem' }, T + 21))
+  await index.pass()
+  await index.pass()
+  const front = (await page(url, '/')).html
+  assert.match(front, new RegExp(`<span class="pic m-${colourOf(M.market)} light">[^]*?<h2><a href="/listings/${buyer.folder}/wanted">Wanted</a></h2></div>\\s*<p class="facts dots"><span class="req">Request</span>`))
+  assert.match(front, new RegExp(`<span class="pic m-${colourOf(looks.name)} deep">[^]*?<h2><a href="/listings/${partner.folder}/tandem">Tandem</a></h2></div>\\s*<p class="facts dots"><span class="req">Request</span>`))
+  assert.match((await page(url, `/listings/${buyer.folder}/wanted`)).html, /<p class="mute dots"><span class="req">Request<\/span><time /)
+})
+
+test('the eight market colours: cream on each deep one at 4.6:1 or more, green on each light one at 7:1 or more', () => {
+  const css = readFileSync(new URL('../src/pages.css', import.meta.url), 'utf8')
+  const lum = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
+  }
+  const contrast = (a: string, b: string) => {
+    const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p)
+    return (x! + 0.05) / (y! + 0.05)
+  }
+  for (const colour of COLOURS) {
+    const deep = new RegExp(`--${colour}: (#[0-9a-f]{6});`).exec(css)?.[1]
+    const light = new RegExp(`--${colour}-light: (#[0-9a-f]{6});`).exec(css)?.[1]
+    assert.ok(deep && light, colour)
+    assert.ok(contrast(deep, '#f7f3e8') >= 4.6, `${colour} deep ${deep}: ${contrast(deep, '#f7f3e8')}`)
+    assert.ok(contrast(light, '#123b2b') >= 7, `${colour} light ${light}: ${contrast(light, '#123b2b')}`)
+    assert.ok(css.includes(`.m-${colour} { --m: var(--${colour}); --m-light: var(--${colour}-light); }`), colour)
+  }
+  assert.equal([...css.matchAll(/^\.m-[a-z]+ \{/gm)].length, 8)
 })

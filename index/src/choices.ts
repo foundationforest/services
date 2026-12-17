@@ -20,6 +20,8 @@ export const CHOICES = {
   searchMs: 100,
   /** Degrees of latitude and longitude a grid cell of the place index spans. */
   cellDegrees: 0.5,
+  /** Names of places a list of the place picker's suggestions gives at most, those with the most listings. */
+  placeNames: 200,
   /** Listings not listed a folder's answer shows, at most, by id: each says why at its own route too. */
   folderListings: 1000,
   /** Reviews, reports or connections a page of their routes holds. */

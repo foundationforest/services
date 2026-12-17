@@ -20,7 +20,6 @@ import type { Asked } from '@foundationforest/shapes'
 import { read, wordsOf } from '../../shapes/wording/read.mts'
 import { animalOf, icon } from './icons.ts'
 import type { Pinned } from './listings.ts'
-import { CREDIT } from './places.ts'
 
 /** Markup this file made: `h` puts it in as it is. Anything else it is given, it escapes. */
 export class Raw {
@@ -72,23 +71,25 @@ export function pageHeaders(hosts: readonly string[]): Record<string, string> {
 /** Whether a request's accept names HTML: a browser's does; the app's and an AI app's name JSON. */
 export const wantsHtml = (accept: string | undefined): boolean => /(^|,)\s*text\/html\s*(;|,|$)/i.test(accept ?? '')
 
-// A market's colour follows the app's rule, copied, since the two share a look and no code.
-const COLOURS = ['lavender', 'coral', 'lime', 'sky', 'pink', 'orchid', 'teal'] as const
+// A market's colour follows the app's rule, copied, since the two share a look and no code: eight
+// colours, one a market, and any other market one of the eight from its name.
+export const COLOURS = ['red', 'orange', 'gold', 'teal', 'blue', 'indigo', 'purple', 'pink'] as const
 const KNOWN: Record<string, (typeof COLOURS)[number]> = {
-  'goods-selling': 'lavender', 'stays-free': 'lavender',
-  'home-cleaning': 'coral', 'stays-work': 'coral',
-  'home-gardening': 'lime', volunteering: 'lime',
-  'home-repair': 'sky', tours: 'sky',
-  'language-exchange': 'pink', tutoring: 'pink',
-  'software-development': 'orchid',
+  tutoring: 'red',
+  'home-repair': 'orange',
+  'stays-work': 'gold',
   'sports-coaching': 'teal',
+  tours: 'blue',
+  'software-development': 'indigo',
+  'goods-selling': 'purple',
+  'language-exchange': 'pink',
 }
-/** A market's colour: its own, or one of the seven from its name, the same each time. */
+/** A market's colour: its own, or one of the eight from its name, the same each time, as the app picks it. */
 export function colourOf(market: string): string {
   if (Object.hasOwn(KNOWN, market)) return KNOWN[market]!
-  let n = 0
-  for (const c of market) n = (n * 31 + c.codePointAt(0)!) >>> 0
-  return COLOURS[n % 7]!
+  let h = 0
+  for (const c of market) h = (h * 31 + c.charCodeAt(0)) >>> 0
+  return COLOURS[h % COLOURS.length]!
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -109,7 +110,7 @@ const ico = (name: string | undefined, weight: 'regular' | 'fill' | 'bold', size
 
 const MARK = new Raw('<svg class="mark" viewBox="0 0 40 40" width="30" height="30" fill="none" stroke="currentColor" stroke-width="4" aria-hidden="true"><polyline points="8,12 20,3 32,12"/><polyline points="8,22 20,13 32,22"/><polyline points="8,32 20,23 32,32"/><line x1="20" y1="24" x2="20" y2="38"/></svg>')
 
-/** The index's README, which "About this index" and "What these mean" link. */
+/** The index's README, which About and "What these mean" link. */
 const README = 'https://github.com/foundationforest/services/tree/main/index'
 /** Where Tell Forest writes, as the app's does. */
 const SUPPORT = 'support@forest.foundation'
@@ -118,8 +119,9 @@ const SUPPORT = 'support@forest.foundation'
 export type PageContext = { notice: string | null; pinned: Pinned; now: number }
 
 /**
- * A whole page: the banner while a notice is set, the header, the body, and the footer: its links,
- * then the place names' credit. A page with no title of its own is "Forest index".
+ * A whole page: the banner while a notice is set, the header, the body, and the footer: one quiet
+ * line of links, the place names' credit last, as GeoNames' license asks: its source, its license and
+ * that the names were adapted. A page with no title of its own is "Forest index".
  */
 function page(c: PageContext, title: string | null, json: string, body: Raw): string {
   return h`<!doctype html>
@@ -142,8 +144,8 @@ ${c.notice === null ? '' : h`<p class="banner">${c.notice}</p>\n`}<div class="wr
 </header>
 ${body}
 <footer class="foot">
-  <nav><a href="${README}">About this index</a><a href="${json}">This page as JSON</a><a href="https://forest.foundation">Forest</a><a href="https://forest.foundation/privacy">Privacy</a><a href="https://forest.foundation/terms">Terms</a></nav>
-  <p>${CREDIT}</p>
+  <a href="${README}">About</a><a href="${json}">JSON</a><a href="https://forest.foundation">Forest</a><a href="https://forest.foundation/privacy">Privacy</a><a href="https://forest.foundation/terms">Terms</a>
+  <small>Place names from <a href="https://www.geonames.org">GeoNames</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, adapted</small>
 </footer>
 </div>
 </body>
@@ -168,8 +170,14 @@ const marketName = (name: string) => wordsOf(name)
 /** A market's icon, as its shape names it. */
 const iconOf = (c: PageContext, market: string | null): string | undefined => (market === null ? undefined : c.pinned.shapes.market(market)?.icon)
 
-/** A listing's market colour and side, for a square or a disc: deep for an offer, light for a request. */
-const paintOf = (l: ListingShown) => `m-${colourOf(l.market ?? '')} ${l.side === 'requests' ? 'light' : 'deep'}`
+/**
+ * A listing's market colour and side, for a square: deep for an offer, light for a request, and deep
+ * in a market where no role offers, as the app draws a profile there.
+ */
+function paintOf(c: PageContext, l: ListingShown): string {
+  const offers = c.pinned.shapes.market(l.market ?? '')?.roles.some((r) => r.listings === 'offers') ?? true
+  return `m-${colourOf(l.market ?? '')} ${l.side === 'requests' && offers ? 'light' : 'deep'}`
+}
 
 /** The fields a listing's label asks, as `ask` gives them, or none. */
 const askedOf = (c: PageContext, l: ListingShown): Asked[] => (l.market && l.role ? (c.pinned.fields(`${l.market}/${l.role}`) ?? []) : [])
@@ -272,7 +280,7 @@ function card(c: PageContext, l: ListingShown, inMarket: boolean): Raw {
   if (!inMarket && l.market !== null) parts.push(h`<span>${marketName(l.market)}</span>`)
   if (l.by.rating !== null) parts.push(starOf(l.by.rating))
   if (caption !== null) parts.push(h`<span>${caption}</span>`)
-  return h`<li class="result card"><span class="pic ${paintOf(l)}">${ico(iconOf(c, l.market), 'fill', 28)}</span>
+  return h`<li class="result card"><span class="pic ${paintOf(c, l)}">${ico(iconOf(c, l.market), 'fill', 28)}</span>
       <div class="text"><div class="line"><h2><a href="${listingPath(l)}">${titleOf(l)}</a></h2>${price === null ? '' : h`<span class="price">${price}</span>`}</div>${parts.length ? h`
       <p class="facts dots">${parts}</p>` : ''}</div></li>`
 }
@@ -319,18 +327,19 @@ export type SearchShown =
   | { ok: { where: Where; listings: ListingShown[]; cursor: string | null } }
   | { said: string; why?: string; place?: true }
 
-/** How many listings a market lists, in words: "3 offers · 1 request", a side with none left out. */
+/** How many listings a market lists, in words: "1 listing", "128 listings". */
 function countsOf(m: MarketShown): string {
-  const side = (n: number, one: string) => (n === 0 ? [] : [`${n} ${n === 1 ? one : `${one}s`}`])
-  return [...side(m.offers, 'offer'), ...side(m.requests, 'request')].join(' · ')
+  const n = m.offers + m.requests
+  return `${n} ${n === 1 ? 'listing' : 'listings'}`
 }
 
 /**
  * The search bar, as the app's: the words, a round button, and under it or beside it the place, a
  * <details> that opens to its field, in the same form so its field is sent open or not; with a place
- * set, an x for the same search anywhere. It opens by itself where its words found no place.
+ * set, an x for the same search anywhere. It opens by itself where its words found no place. Its
+ * field suggests `names` as a person types, a <datalist> the browser draws, with no script.
  */
-function findOf(c: PageContext, params: URLSearchParams, answer: SearchShown): Raw {
+function findOf(c: PageContext, params: URLSearchParams, answer: SearchShown, names: string[]): Raw {
   const market = params.get('market')
   const side = params.get('side')
   const where = params.get('where')
@@ -339,7 +348,9 @@ function findOf(c: PageContext, params: URLSearchParams, answer: SearchShown): R
   const hidden = (name: string, value: string | null) => (value === null ? '' : h`<input type="hidden" name="${name}" value="${value}">`)
   return h`<form class="find" action="/listings" method="get" role="search">${hidden('market', market)}${hidden('side', side)}${hidden('order', params.get('order'))}
   <div class="bar">${ico('magnifying-glass', 'bold', 20)}<input name="q" type="search" value="${params.get('q') ?? ''}" placeholder="Search Forest" aria-label="Search" autocomplete="off" maxlength="200"><button class="go" type="submit" aria-label="Search">${ico('arrow-right', 'bold', 18)}</button></div>
-  <div class="near"><details${'said' in answer && answer.place ? new Raw(' open') : ''}><summary>${ico('map-pin', 'fill', 18)}<span>${place}</span>${ico('caret-down', 'bold', 14, 'caret')}</summary><div class="field"><input name="where" type="text" value="${where ?? ''}" placeholder="A town or a neighbourhood" aria-label="Near" autocomplete="off" maxlength="100"><button class="btn" type="submit">Search</button></div></details>${
+  <div class="near"><details${'said' in answer && answer.place ? new Raw(' open') : ''}><summary>${ico('map-pin', 'fill', 18)}<span>${place}</span>${ico('caret-down', 'bold', 14, 'caret')}</summary><div class="field"><input name="where" type="text" value="${where ?? ''}" placeholder="A town or a neighbourhood" aria-label="Near" autocomplete="off" maxlength="100"${names.length ? new Raw(' list="places"') : ''}><button class="btn" type="submit">Search</button>${
+    names.length ? h`<datalist id="places">${names.map((name) => h`<option>${name}`)}</datalist>` : ''
+  }</div></details>${
     where === null ? '' : h`<a class="clear" href="${linkWith(params, { where: undefined })}" aria-label="Anywhere">${ico('x', 'bold', 16)}</a>`
   }</div>
 </form>`
@@ -347,11 +358,12 @@ function findOf(c: PageContext, params: URLSearchParams, answer: SearchShown): R
 
 /**
  * The search page. With nothing asked, the front: a tile for each market that lists something, then
- * the newest. With a filter, the markets that list something and the one chosen, what was understood,
- * side, and in one market Top rated or Newest. Then the results and More. `params` is what was asked;
- * `order` the order the answer is in.
+ * the newest. With a filter, the markets that list something, what was understood, offers or
+ * requests, and in one market Top rated or Newest. Then the results and More; a search it refuses,
+ * one line why, alone. `params` is what was asked; `order` the order the answer is in; `names`, the
+ * place picker's suggestions.
  */
-export function searchPage(c: PageContext, params: URLSearchParams, answer: SearchShown, markets: MarketShown[], order: 'top' | 'newest'): string {
+export function searchPage(c: PageContext, params: URLSearchParams, answer: SearchShown, markets: MarketShown[], order: 'top' | 'newest', names: string[]): string {
   const market = params.get('market')
   const side = params.get('side')
   const where = 'ok' in answer ? answer.ok.where : null
@@ -362,8 +374,9 @@ export function searchPage(c: PageContext, params: URLSearchParams, answer: Sear
   const filtered = [...params.keys()].some((k) => k !== 'order' && k !== 'after')
   const front = ![...params.keys()].some((k) => k !== 'after')
   const title = front ? 'Newest' : 'ok' in answer ? understood(params, where, c) : 'Search'
-  const sideLink = (value: string | undefined, words: string) =>
-    h`<li><a href="${linkWith(params, { side: value })}"${(side ?? undefined) === value ? new Raw(' aria-current="true"') : ''}>${words}</a></li>`
+  // Offers or requests: the one chosen, chosen again, gives both.
+  const sideLink = (value: string, words: string) =>
+    h`<li><a href="${linkWith(params, { side: side === value ? undefined : value })}"${side === value ? new Raw(' aria-current="true"') : ''}>${words}</a></li>`
   const orderLink = (value: 'top' | 'newest', words: string) =>
     h`<li><a href="${linkWith(params, { order: value === 'top' ? undefined : value })}"${order === value ? new Raw(' aria-current="true"') : ''}>${words}</a></li>`
   let results: Raw
@@ -381,19 +394,19 @@ export function searchPage(c: PageContext, params: URLSearchParams, answer: Sear
   ${listing.map((m) => h`<a class="tile m-${colourOf(m.name)} deep" href="${linkWith(new URLSearchParams(), { market: m.name })}">${ico(m.icon ?? undefined, 'fill', 24)}${ico(m.icon ?? undefined, 'regular', 86, 'big')}<div><b>${marketName(m.name)}</b><span>${countsOf(m)}</span></div></a>`)}
 </nav>`
       : ''
-    : h`<nav class="markets" aria-label="Markets"><a class="all" href="${linkWith(params, { market: undefined, order: undefined, ...fieldsOff(params) })}"${market ? '' : new Raw(' aria-current="page"')}>Everything</a>${markets
-        .filter((m) => m.offers + m.requests > 0 || m.name === market)
-        .map((m) =>
+    : h`<nav class="markets" aria-label="Markets"><a class="all" href="${linkWith(params, { market: undefined, order: undefined, ...fieldsOff(params) })}"${market ? '' : new Raw(' aria-current="page"')}>Everything</a>${listing.map((m) =>
           market === m.name
             ? h`<a class="m-${colourOf(m.name)} deep" href="${linkWith(params, { market: m.name, ...fieldsOff(params) })}" aria-current="page">${ico(m.icon ?? undefined, 'fill', 18)}${marketName(m.name)}</a>`
             : h`<a href="${linkWith(params, { market: m.name, ...fieldsOff(params) })}">${ico(m.icon ?? undefined, 'fill', 18)}${marketName(m.name)}</a>`,
         )}</nav>`
-  const head = front
-    ? h`<div class="head"><h1>${title}</h1></div>`
-    : h`<div class="head"><h1>${title}</h1><nav class="sort" aria-label="Show"><ul>${sideLink(undefined, 'All')}${sideLink('offers', 'Offers')}${sideLink('requests', 'Requests')}</ul>${
-        market ? h`<ul>${orderLink('top', 'Top rated')}${orderLink('newest', 'Newest')}</ul>` : ''
-      }</nav></div>`
-  const body = h`${findOf(c, params, answer)}
+  const head = 'said' in answer
+    ? ''
+    : front
+      ? h`<div class="head"><h1>${title}</h1></div>`
+      : h`<div class="head"><h1>${title}</h1><nav class="sort" aria-label="Show"><ul>${sideLink('offers', 'Offers')}${sideLink('requests', 'Requests')}</ul>${
+          market ? h`<ul>${orderLink('top', 'Top rated')}${orderLink('newest', 'Newest')}</ul>` : ''
+        }</nav></div>`
+  const body = h`${findOf(c, params, answer, names)}
 ${nav}
 <main>
   ${head}
@@ -461,9 +474,10 @@ function linkOf(text: string): Raw {
 export type ReviewsShown = { reports: number; reviews: Said[]; cursor: string | null }
 
 /**
- * A listing's page: what kind it is, its title, its first price, its place and date; photos, its
- * description as written, every other answer; the person and their reviews; and Tell Forest, a mail to
- * Forest naming it as the app's does, the way to report that Forest's online safety record lists.
+ * A listing's page: the way back to its market, with its square; its title, its first price, then
+ * Request for a request, its first place in full and its date; photos, its description as written,
+ * every other answer; the person and their reviews; and Tell Forest, a mail to Forest naming it as the
+ * app's does, the way to report that Forest's online safety record lists.
  */
 export function listingPage(c: PageContext, l: ListingShown, reviews: ReviewsShown | null, json: string): string {
   const title = titleOf(l)
@@ -473,21 +487,22 @@ export function listingPage(c: PageContext, l: ListingShown, reviews: ReviewsSho
   const place = firstOf(c, l, 'place')
   const photos = photosOf(c, l)
   const description = textOf(l.body?.description)
-  // The price on top is not said again as a row.
-  const rows = asked.filter((f) => answered(f) && f !== price && f.name !== 'title' && f.name !== 'description' && f.type !== 'photo')
+  // The price and the place on top are not said again as rows.
+  const rows = asked.filter((f) => answered(f) && f !== price && f !== place && f.name !== 'title' && f.name !== 'description' && f.type !== 'photo')
   const shown = reviews?.reviews.filter((r) => r.counts) ?? []
   const why = l.listed ? null : `${NOT_LISTED[l.why ?? ''] ?? 'This index does not list it.'}${l.says ? ` It says: ${l.says}` : ''}`
   const back = l.market ? `/listings?market=${encodeURIComponent(l.market)}` : '/listings'
   const tell = `mailto:${SUPPORT}?subject=${encodeURIComponent(`About the listing "${title}" at ${l.folder}/${l.id}`)}`
-  const body = h`<a class="back" href="${back}">${ico('arrow-left', 'bold', 18)}${l.market ? marketName(l.market) : 'Search'}</a>
+  const body = h`<a class="back" href="${back}">${ico('arrow-left', 'bold', 18)}${
+    l.market === null ? 'Search' : h`<span class="pic ${paintOf(c, l)}">${ico(iconOf(c, l.market), 'fill', 15)}</span>${marketName(l.market)}`
+  }</a>
 <article class="offer">
   <div class="main">
     ${why === null ? '' : h`<p class="said">${why}</p>`}
     <header class="lead">
-      ${l.market === null || l.role === null ? '' : h`<p class="kind"><span class="pic ${paintOf(l)}">${ico(iconOf(c, l.market), 'fill', 17)}</span>${marketName(l.market)} · ${wordsOf(l.role)} ${l.side}</p>`}
       <h1>${title}</h1>
       ${price ? h`<p class="price">${answerWords(c, l, price, false)}</p>` : ''}
-      <p class="mute dots">${place ? h`<span>${answerWords(c, l, place, false)}</span>` : ''}${dateOf(l.time, c.now, true)}</p>
+      <p class="mute dots">${l.side === 'requests' ? h`<span class="req">Request</span>` : ''}${place ? h`<span>${answerWords(c, l, place, true)}</span>` : ''}${dateOf(l.time, c.now, true)}</p>
     </header>
     ${photos.length ? h`<div class="photos">${photos.map((u) => h`<img src="${u}" alt="">`)}</div>` : ''}
     ${description === null ? '' : h`<p class="words">${description}</p>`}
