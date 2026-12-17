@@ -26,7 +26,7 @@ import { KEPT, LISTINGS, PROOFS, isListing } from './paths.ts'
 import { CREDIT, type Places } from './places.ts'
 import { by } from './publication.ts'
 import { loadIcons } from './icons.ts'
-import { CSS, FONT, ICON, ICON_180, type ListingShown, type PageContext, type ReviewsShown, type SearchShown, listingPage, notePage, orderOf, pageHeaders, searchPage, searchParams, wantsHtml } from './pages.ts'
+import { CSS, FONT, ICON, ICON_180, type ListingShown, NEWEST, type PageContext, type ReviewsShown, type SearchShown, listingPage, notePage, orderOf, pageHeaders, searchPage, searchParams, wantsHtml } from './pages.ts'
 import { NO_PLACE, parseQuery, search } from './search.ts'
 import type { Row, Store } from './store.ts'
 
@@ -551,13 +551,13 @@ type Filled = { listings: unknown[]; cursor: string | null }
  * A search page filled: a page of the JSON can come back short, even empty, with a cursor, when its
  * time runs out (the README's Search, step 5), as it does on listings not read from the disk for a
  * while. So the page reads on from each cursor, as the JSON's next page would, and adds what comes,
- * till it holds `searchPage` or the end, at most FILL_READS reads; More then goes on from the last
- * cursor read. Each read shows a profile id once, so one person can show again in a later read, as
- * on the JSON's next page; and a read can take the page past `searchPage`, never cut, since a cursor
- * names only where a read stopped.
+ * till it holds `want` (`searchPage`, or the front's NEWEST) or the end, at most FILL_READS reads;
+ * More then goes on from the last cursor read. Each read shows a profile id once, so one person can
+ * show again in a later read, as on the JSON's next page; and a read can take the page past `want`,
+ * never cut, since a cursor names only where a read stopped.
  */
-function fill(index: Index, asked: URLSearchParams, page: Filled): void {
-  for (let reads = 1; page.listings.length < index.choices.searchPage && page.cursor !== null && reads < FILL_READS; reads++) {
+function fill(index: Index, asked: URLSearchParams, page: Filled, want: number): void {
+  for (let reads = 1; page.listings.length < want && page.cursor !== null && reads < FILL_READS; reads++) {
     const next = new URLSearchParams(asked)
     next.set('after', page.cursor)
     const more = listings(index, next)
@@ -582,7 +582,9 @@ function searchAnswerPage(index: Index, c: PageContext, params: URLSearchParams)
     asked = new URLSearchParams([...params, ['order', 'newest']])
     out = listings(index, asked)
   }
-  if (out.status === 200) fill(index, asked, out.body as Filled)
+  // The front shows only the NEWEST newest, so it reads no further.
+  const front = ![...params.keys()].some((k) => k !== 'after')
+  if (out.status === 200) fill(index, asked, out.body as Filled, front ? Math.min(NEWEST, index.choices.searchPage) : index.choices.searchPage)
   const body = out.body as { why?: string; error?: string }
   // A refusal in a person's words: a place it does not know as such, any other with the API's own why
   // beneath, for a developer. The JSON's 400 and its why do not change.

@@ -608,7 +608,7 @@ give to the same question, so a page shows nothing its JSON does not:
 
 | Page | Drawn from | What it shows |
 |---|---|---|
-| `/listings?<filters>`, and `/` to a request whose `accept` names `text/html` | `GET /v1/listings`, `GET /v1/markets`, `GET /v1/places/listed`, `GET /v1/places/cities` | On top, the Forest mark, a search bar for words (`q`), the place (`where`), Anywhere till one is set, and Open the app: one row on a laptop, and on a phone the mark and the search bar on one row, the place, by its town's name alone, and Open the app under them. The place's field suggests, as a person types, the [places listings are in](#places-listings-are-in), in the market chosen or in all, then the world's cities. With nothing asked, a tile for each market that lists something, with how many listings, then the newest. With a filter, the market chosen as the page's heading, a menu that opens to Everything and each market that lists something, or Everything across markets; under a market, the line its shape gives for what it is (`summary`); offers or requests (the one chosen, chosen again, gives both), and in one market Top rated, unless Newest is asked (`order=newest`), as its JSON link says. Then a page of results, and More while the answer gives a cursor |
+| `/listings?<filters>`, and `/` to a request whose `accept` names `text/html` | `GET /v1/listings`, `GET /v1/markets`, `GET /v1/places/listed`, `GET /v1/places/cities` | On top, one row: the Forest mark, a search bar for words (`q`) and the place (`where`), on a laptop a pill with its name, Anywhere till one is set, then Open the app; on a phone a round pin, filled while a place is set, and Open the app at the end of the page instead. The place's field suggests, as a person types, the [places listings are in](#places-listings-are-in), in the market chosen or in all, then the world's cities. With nothing asked, a tile for each market that lists something, with how many listings, then the 8 newest, 6 on a phone, and See all: the newest across markets (`order=newest`). With a filter, the market chosen as the page's heading, a menu that opens to Everything and each market that lists something, or Everything across markets; under a market, the line its shape gives for what it is (`summary`); offers or requests (the one chosen, chosen again, gives both), and in one market Top rated, unless Newest is asked (`order=newest`), as its JSON link says. Then a page of results, and More while the answer gives a cursor |
 | `/listings/<folder id>/<listing id>` | `GET /v1/listings/<folder id>/<listing id>`, `GET /v1/profiles/<profile id>/reviews` | The way back to its market, with its market's square; the listing, with its first price on top, then Request for a request, its first place and its date; its person's confidence, rating and trust, reports when any count, and the reviews about them that count; one not listed says why; and Tell Forest, a mail to `support@forest.foundation` naming it by its folder id and id, as the app's does |
 
 - **Words.** An answer reads as the shapes' `wording/read.mts` reads it, a place by its caption and
@@ -622,9 +622,9 @@ give to the same question, so a page shows nothing its JSON does not:
   API's `why` beneath it.
 - **A page fills itself.** A page of the JSON can come back short, even empty, with a cursor
   ([Search](#search), step 5), as it does on listings not read from the disk for a while. A search
-  page reads on from each cursor, as the JSON's next page would, till it holds `searchPage` or the
-  end, at most 10 reads, and its More goes on from the last cursor read. Its JSON link is the first
-  read.
+  page reads on from each cursor, as the JSON's next page would, till it holds `searchPage` (the
+  front, the 8 it shows) or the end, at most 10 reads, and its More goes on from the last cursor
+  read. Its JSON link is the first read.
 - **A stranger's text stays text.** Every string from an entry is escaped, in text and in
   attributes. A contact is never a link, and a link answer is one only when it is http or https,
   with `rel="nofollow noopener noreferrer"`.
@@ -644,8 +644,10 @@ give to the same question, so a page shows nothing its JSON does not:
   `@phosphor-icons/core` (MIT), read at start and drawn inline; a name it lacks is drawn as `tag`. The
   font is Figtree, from `@fontsource-variable/figtree`, under the SIL Open Font License. The tab
   icon is the Forest mark, `src/icon.svg` and `src/icon-180.png`, the files forest.foundation serves.
-  The footer credits the place names as GeoNames' license asks: its source, its license, and that
-  they were adapted.
+  The footer is one quiet line: About, this README, and the place names' credit, as GeoNames'
+  license asks: its source, its license, and that they were adapted; on a phone a search page puts
+  Open the app above it. Each page names its JSON in its head (`<link rel="alternate"
+  type="application/json">`), for a reader that asks, not on the page.
 
 ### What it keeps
 
