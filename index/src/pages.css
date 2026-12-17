@@ -31,14 +31,16 @@
   --danger: #ef9a82;
   color-scheme: dark;
 
-  /* Markets. Deep: an offer, cream on it. Light: a request, green on it. */
-  --lavender: #6d54c8; --lavender-light: #cdbde9;
-  --coral: #bc4c2a;    --coral-light: #f0a48e;
-  --lime: #95660f;     --lime-light: #d3e49a;
-  --sky: #2c6cbd;      --sky-light: #aacaf0;
-  --pink: #c33c69;     --pink-light: #f4b6c8;
-  --orchid: #a5459a;   --orchid-light: #dc9dcd;
-  --teal: #167c7a;     --teal-light: #9fd5d1;
+  /* Markets, one colour each. Deep: an offer, cream on it at 4.6:1 or more. Light: a request, green
+     on it at 7:1 or more. */
+  --red: #af2833;    --red-light: #ffb0a9;
+  --orange: #a55b00; --orange-light: #fac9a3;
+  --gold: #826c00;   --gold-light: #e3d49c;
+  --teal: #097a7a;   --teal-light: #98e4e3;
+  --blue: #0174ac;   --blue-light: #a9e0fe;
+  --indigo: #504fc6; --indigo-light: #c5c8fe;
+  --purple: #994faf; --purple-light: #e9c5f5;
+  --pink: #b84379;   --pink-light: #ffc9e1;
   --on-deep: #f7f3e8;
   --on-light: #123b2b;
 
@@ -82,13 +84,14 @@ svg { flex: none; }
 .hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* A market's colour, deep for an offer and light for a request. */
-.m-lavender { --m: var(--lavender); --m-light: var(--lavender-light); }
-.m-coral { --m: var(--coral); --m-light: var(--coral-light); }
-.m-lime { --m: var(--lime); --m-light: var(--lime-light); }
-.m-sky { --m: var(--sky); --m-light: var(--sky-light); }
-.m-pink { --m: var(--pink); --m-light: var(--pink-light); }
-.m-orchid { --m: var(--orchid); --m-light: var(--orchid-light); }
+.m-red { --m: var(--red); --m-light: var(--red-light); }
+.m-orange { --m: var(--orange); --m-light: var(--orange-light); }
+.m-gold { --m: var(--gold); --m-light: var(--gold-light); }
 .m-teal { --m: var(--teal); --m-light: var(--teal-light); }
+.m-blue { --m: var(--blue); --m-light: var(--blue-light); }
+.m-indigo { --m: var(--indigo); --m-light: var(--indigo-light); }
+.m-purple { --m: var(--purple); --m-light: var(--purple-light); }
+.m-pink { --m: var(--pink); --m-light: var(--pink-light); }
 .deep { background: var(--m); color: var(--on-deep); }
 .light { background: var(--m-light); color: var(--on-light); }
 
@@ -105,7 +108,7 @@ svg { flex: none; }
 .said { padding: 12px 16px; border-radius: 16px; background: var(--on); font-size: 15px; }
 
 /* Search: the app's search pill, and the place under it. */
-.find { display: grid; gap: 10px; margin: 2px 0 22px; }
+.find { display: grid; gap: 10px; margin: 2px 0 16px; }
 .bar { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 6px 0 18px; border: var(--field-border); border-radius: 999px; background: var(--field-bg); }
 .bar:focus-within { border-color: var(--fg); }
 .bar > svg { color: var(--mute); }
@@ -123,6 +126,8 @@ svg { flex: none; }
 .near .field { display: flex; gap: 8px; margin-top: 8px; }
 .near .field input { flex: 1; min-width: 0; height: 44px; padding: 0 16px; border: var(--field-border); border-radius: 999px; background: var(--field-bg); color: var(--fg); font: 500 16px/1.4 var(--font); outline: 0; }
 .near .field input:focus { border-color: var(--fg); }
+/* The browser's suggestions show as a person types; its arrow for them is not drawn, so the picker keeps its look. */
+.near .field input::-webkit-calendar-picker-indicator, .near .field input::-webkit-list-button { display: none !important; }
 .near .field .btn { height: 44px; padding: 0 20px; font-size: 15.5px; }
 .near .clear { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: var(--mute); }
 .near .clear:hover { background: var(--on); color: var(--fg); }
@@ -136,34 +141,35 @@ svg { flex: none; }
 .tile b { position: relative; display: block; font: 700 16px/1.2 var(--font); letter-spacing: -0.005em; }
 .tile span { position: relative; display: block; margin-top: 2px; font-size: 12.5px; opacity: 0.85; }
 
-/* A search's markets: a row of chips, each with its icon. */
-.markets { display: flex; gap: 8px; margin: 0 calc(var(--pad) * -1) 20px; padding: 0 var(--pad) 2px; overflow-x: auto; scrollbar-width: none; }
+/* A search's markets: a row of chips, each with its icon; on a phone the one chosen first, so it shows. */
+.markets { display: flex; gap: 8px; margin: 0 calc(var(--pad) * -1) 16px; padding: 0 var(--pad) 2px; overflow-x: auto; scrollbar-width: none; }
 .markets::-webkit-scrollbar { display: none; }
 .markets a { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 14px 0 11px; border: var(--ghost-border); border-radius: 999px; font-size: 14.5px; font-weight: 600; text-decoration: none; white-space: nowrap; }
 .markets a.all { padding-left: 14px; }
 .markets a[aria-current] { border-color: transparent; }
 .markets a.all[aria-current] { background: var(--btn-bg); color: var(--btn-fg); }
+.markets a[aria-current]:not(.all) { order: -1; }
 
 .head { display: grid; gap: 10px; margin-bottom: 14px; }
 .head h1 { font: 700 26px/1.15 var(--font); letter-spacing: -0.015em; text-wrap: balance; }
-.sort { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 18px; font-size: 14.5px; font-weight: 600; }
+.sort { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 8px; font-size: 14.5px; font-weight: 600; }
 .sort ul { display: flex; gap: 4px; }
-.sort a { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border-radius: 999px; color: var(--mute); text-decoration: none; }
+.sort a { display: inline-flex; align-items: center; height: 32px; padding: 0 10px; border-radius: 999px; color: var(--mute); text-decoration: none; }
 .sort a[aria-current] { background: var(--on); color: var(--fg); }
 
-/* A result: its picture, or its market's icon on its market's colour, then the title with the
-   price, then one quiet line. */
+/* A result: its market's icon on its market's colour, then the title, the price under it on a phone
+   and beside it on a laptop, then one quiet line. */
 .results { display: grid; gap: 10px; }
 .result { position: relative; display: flex; align-items: center; gap: 14px; padding: 12px 16px 12px 12px; }
 .pic { display: grid; place-items: center; flex: none; width: 60px; height: 60px; border-radius: 14px; }
 .result .text { flex: 1; display: grid; gap: 3px; min-width: 0; }
-.result .line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.result .line { display: grid; gap: 1px; }
 .result h2 { font: 700 17px/1.3 var(--font); letter-spacing: -0.005em; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .result h2 a { text-decoration: none; }
 .result h2 a::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius-card); }
 .result .price { flex: none; font-weight: 700; white-space: nowrap; }
 .result .facts { font-size: 14px; color: var(--mute); }
-.result .facts .req { color: var(--fg); font-weight: 600; }
+.dots .req { color: var(--fg); font-weight: 600; }
 
 /* The parts of one quiet line, with a dot between two only when both sit on one line: each part stays
    whole where it fits a line, carries its dot before it, out in the gap, and the row clips the dot
@@ -176,12 +182,12 @@ svg { flex: none; }
 .none { padding: 44px 0 30px; text-align: center; color: var(--mute); }
 
 /* A listing */
-.back { display: inline-flex; align-items: center; gap: 6px; height: 40px; margin: 0 0 6px -4px; font-size: 14.5px; font-weight: 600; color: var(--mute); text-decoration: none; }
+.back { display: inline-flex; align-items: center; gap: 8px; height: 40px; margin: 0 0 6px -4px; font-size: 14.5px; font-weight: 600; text-decoration: none; }
+.back > svg { color: var(--mute); }
+.back .pic { width: 26px; height: 26px; border-radius: 8px; }
 .offer { display: grid; gap: 22px; padding-bottom: 12px; }
 .offer .main { display: grid; gap: 20px; }
 .lead { display: grid; gap: 8px; }
-.kind { display: flex; align-items: center; gap: 9px; font-size: 14.5px; font-weight: 600; }
-.kind .pic { width: 30px; height: 30px; border-radius: 9px; }
 .lead h1 { font: 700 30px/1.12 var(--font); letter-spacing: -0.02em; text-wrap: balance; }
 .lead .price { font: 700 22px/1.2 var(--font); }
 .photos { display: flex; gap: 10px; margin: 0 calc(var(--pad) * -1); padding: 0 var(--pad); overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
@@ -223,9 +229,12 @@ svg { flex: none; }
 .tell { display: inline-flex; align-items: center; gap: 7px; font-size: 14.5px; font-weight: 600; color: var(--mute); text-decoration: none; }
 .tell:hover { color: var(--fg); }
 
-.foot { margin-top: 56px; padding: 22px 0 34px; border-top: 1px solid var(--line); display: grid; gap: 10px; font-size: 13.5px; color: var(--mute); }
-.foot nav { display: flex; flex-wrap: wrap; gap: 6px 18px; }
-.foot p { font-size: 12.5px; }
+/* The footer: one quiet line of links, and the place names' credit, small, on its own line on a phone. */
+.foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-top: 44px; padding: 18px 0 28px; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--mute); }
+.foot a { text-decoration: none; }
+.foot a:hover { color: var(--fg); }
+.foot small { flex-basis: 100%; font-size: 11.5px; }
+.foot small a { text-decoration: underline; }
 
 /* A laptop: the search and its place on one line, the markets as a grid, results two across with
    room to read, and a listing with its person beside it. Not the phone page made wider. */
@@ -244,6 +253,7 @@ svg { flex: none; }
   .tile b { font-size: 18px; }
   .tile span { font-size: 13.5px; }
   .markets { flex-wrap: wrap; margin: 0 0 24px; padding: 0; overflow: visible; }
+  .markets a[aria-current]:not(.all) { order: 0; }
 
   .head { grid-template-columns: 1fr auto; align-items: end; margin-bottom: 18px; }
   .head h1 { font-size: 32px; }
@@ -251,6 +261,7 @@ svg { flex: none; }
   .results { grid-template-columns: repeat(2, 1fr); gap: 12px; }
   .result { padding: 14px 20px 14px 14px; }
   .pic { width: 72px; height: 72px; }
+  .result .line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
   .more, .none { grid-column: 1 / -1; }
 
   .offer { grid-template-columns: minmax(0, 1fr) 372px; gap: 30px 56px; align-items: start; }
@@ -263,5 +274,6 @@ svg { flex: none; }
   .photos img:only-child { grid-column: 1 / -1; aspect-ratio: 16 / 9; }
   .photos img:nth-child(n + 4) { display: none; }
   .fields div { grid-template-columns: 200px 1fr; }
+  .foot small { flex-basis: auto; margin-left: auto; }
   .reviews { grid-column: 1; }
 }

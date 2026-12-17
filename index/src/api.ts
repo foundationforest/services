@@ -47,6 +47,7 @@ export const ROUTES = [
   'GET /v1/listings/<folder id>/<listing id>',
   'GET /v1/listings/<folder id>/<listing id>/reviews?after=<cursor>',
   'GET /v1/places?q=<words>',
+  'GET /v1/places/listed?market=<market>',
   'GET /listings?<filters>',
   'GET /listings/<folder id>/<listing id>?after=<cursor>',
   'GET /pages.css',
@@ -104,8 +105,8 @@ const ok = (body: unknown): Answer => ({ status: 200, body })
 const fail = (status: number, error: string, why?: string): Answer => ({ status, body: why === undefined ? { error } : { error, why } })
 
 /** Each route by its first segment after /v1/, with how many segments follow it, and the last segment's words where a route ends in one. */
-const SEGMENTS: Record<string, number[]> = { reports: [0], trust: [0], folders: [1, 2], profiles: [1, 2], seen: [0], links: [0], removed: [0], markets: [0], listings: [0, 2, 3], places: [0] }
-const ENDS: Record<string, string[]> = { folders: ['feedback'], profiles: ['reviews', 'connections'], listings: ['reviews'] }
+const SEGMENTS: Record<string, number[]> = { reports: [0], trust: [0], folders: [1, 2], profiles: [1, 2], seen: [0], links: [0], removed: [0], markets: [0], listings: [0, 2, 3], places: [0, 1] }
+const ENDS: Record<string, string[]> = { folders: ['feedback'], profiles: ['reviews', 'connections'], listings: ['reviews'], places: ['listed'] }
 
 export function serve(index: Index): Server {
   // The pages' icons, read once: the fixed ones and each market's at the pinned shapes.
@@ -124,8 +125,8 @@ function answer(index: Index, req: IncomingMessage, res: ServerResponse): void {
       const [, kind, rest] = /^\/v1\/([a-z]+)((?:\/[^/]*)*)$/.exec(url.pathname) ?? []
       const ids = rest ? rest.slice(1).split('/') : []
       const sized = kind !== undefined && Object.hasOwn(SEGMENTS, kind) && SEGMENTS[kind]!.includes(ids.length)
-      // A route of the longest kind ends in one of its words: /reviews, /connections, /feedback.
-      const end = sized && ids.length === Math.max(...SEGMENTS[kind]!) && ids.length > 1 ? ids.at(-1)! : undefined
+      // A route of the longest kind ends in one of its words: /reviews, /connections, /feedback, /listed.
+      const end = sized && ids.length === Math.max(...SEGMENTS[kind]!) && ids.length > 0 ? ids.at(-1)! : undefined
       const known = url.pathname === '/' || (sized && (end === undefined || ENDS[kind]!.includes(end)))
       route = url.pathname === '/' ? '/' : known ? `/v1/${kind}${end ? `/${end}` : ''}` : '?'
       const q = url.searchParams
@@ -146,7 +147,7 @@ function answer(index: Index, req: IncomingMessage, res: ServerResponse): void {
       else if (kind === 'links') out = links(index, q)
       else if (kind === 'removed') out = removed(index, q)
       else if (kind === 'markets') out = ok(markets(index))
-      else if (kind === 'places') out = places(index, q)
+      else if (kind === 'places') out = end ? listedPlaces(index, q) : places(index, q)
       else if (end) out = listingReviews(index, ids[0]!, ids[1]!, q)
       else if (ids.length) out = listing(index, ids[0]!, ids[1]!)
       else out = listings(index, q)
@@ -478,6 +479,15 @@ function places(index: Index, params: URLSearchParams): Answer {
   )
 }
 
+/** The place picker's suggestions: the names of up to `placeNames` places listed listings are in, in one market or in every market. */
+function listedPlaces(index: Index, params: URLSearchParams): Answer {
+  for (const key of new Set(params.keys())) if (key !== 'market') return fail(400, 'bad_request', `${key}: not a parameter this route takes`)
+  const market = params.getAll('market')
+  if (market.length > 1) return fail(400, 'bad_request', 'market: given once at most')
+  if (market.length && !index.pinned.shapes.market(market[0]!)) return fail(400, 'bad_request', 'market: a market GET /v1/markets lists, by its name')
+  return ok({ market: market[0] ?? null, places: index.listedPlaces.names(market[0] ?? null) })
+}
+
 /** The files the pages load, served by the index itself: the stylesheet, the font and the two icons. */
 const ASSETS: Record<string, { bytes: Buffer; type: string }> = {
   '/pages.css': { bytes: CSS, type: 'text/css; charset=utf-8' },
@@ -576,9 +586,12 @@ function searchAnswerPage(index: Index, c: PageContext, params: URLSearchParams)
         : out.status !== 400
           ? { said: 'This index could not answer this search. Try again in a moment.' }
           : body.why === NO_PLACE
-            ? { said: `No place found for "${params.get('where') ?? ''}". Try a town's name.`, place: true }
+            ? { said: `No place found for “${params.get('where') ?? ''}”.`, place: true }
             : { said: 'This search could not be read.', ...(body.why !== undefined && { why: body.why }) }
-  return [out.status, searchPage(c, params, shown, markets(index).markets, order)]
+  // The place picker's suggestions, as GET /v1/places/listed gives them: the market's, or every market's.
+  const market = params.get('market')
+  const names = index.listedPlaces.names(market !== null && index.pinned.shapes.market(market) ? market : null)
+  return [out.status, searchPage(c, params, shown, markets(index).markets, order, names)]
 }
 
 /** A listing's page, from the answer GET /v1/listings/<folder id>/<listing id> gives, and its person's reviews from theirs. */

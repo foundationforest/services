@@ -21,6 +21,7 @@ import { CHOICES, type Choices } from './choices.ts'
 import { type CountContext, countTouched } from './count.ts'
 import { dropLinksOf, judgeMove, judgeQueued } from './feedback.ts'
 import { guardedFetch } from './fetch.ts'
+import { type ListedPlaces, listedPlaces } from './listed-places.ts'
 import { Pinned, relist, relistQueued } from './listings.ts'
 import { type Lists, type Removal, type Removed, removedOf } from './lists.ts'
 import { PROOFS, isKept } from './paths.ts'
@@ -83,6 +84,8 @@ export class Index {
   readonly pinned: Pinned
   readonly choices: Choices
   readonly places: Places
+  /** The names of the places listed listings are in, for the place picker. */
+  readonly listedPlaces: ListedPlaces
   private readonly turnMs: number | undefined
   private readonly fetch: typeof fetch
   private readonly afterPage: ReadContext['afterPage']
@@ -125,6 +128,7 @@ export class Index {
     this.afterPage = o.afterPage
     this.afterCount = o.afterCount
     this.turnMs = o.turnMs
+    this.listedPlaces = listedPlaces({ store: this.store, pinned: this.pinned, places: this.places, most: this.choices.placeNames, ...(o.turnMs !== undefined && { turnMs: o.turnMs }) })
     this.start()
   }
 
@@ -219,7 +223,8 @@ export class Index {
   /**
    * The listings, reviews, reports and connections a move of the shapes left to work out again, then
    * every folder and path touched, and every path with an entry that was ahead of the clock and is no
-   * more (a profile entry's, its whole folder), then what waited on a folder that changed.
+   * more (a profile entry's, its whole folder), then what waited on a folder that changed, then the
+   * names of the places listed listings are in (listed-places.ts).
    */
   async count(beforeRead = false): Promise<void> {
     const s = this.store
@@ -256,6 +261,7 @@ export class Index {
     if (this.drops.length && !stop.aborted) s.tx(() => this.drops.forEach((folder) => dropLinksOf(s, folder)))
     await relistQueued({ store: s, ...listings, stop })
     await judgeQueued({ store: s, ...feedback, stop })
+    await this.listedPlaces.update(stop)
     if (stop.aborted || s.get('SELECT 1 FROM touched UNION ALL SELECT 1 FROM touched_at LIMIT 1')) return
     const labels = this.pinned.shapes.labels
     await checkPending(s, labels, stop)
