@@ -680,7 +680,7 @@ starts at once; until its price is taken, the app cancels it with `POST /id/canc
 **Deleting a face.** `face.deletion`, which the app shows before `POST /delete`:
 
 > Deleting your face cannot be undone. Didit erases the template of your face and anything else it
-> still holds of your checks, usually at once. Your signatures keep working. The scrambled copies
+> still holds of your checks, usually that day. Your signatures keep working. The scrambled copies
 > from an ID check stay until five years after Didit first kept your face, so until then a new seed
 > still cannot get an ID signature with the same ID, the same as if you had kept your face.
 

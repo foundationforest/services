@@ -49,7 +49,7 @@ export const FACE_CONSENT = [
 
 /** What an app shows before the person asks to delete their face (`POST /delete`), served in `GET /` as `face.deletion`. */
 export const DELETION =
-  "Deleting your face cannot be undone. Didit erases the template of your face and anything else it still holds of your checks, usually at once. Your signatures keep working. The scrambled copies from an ID check stay until five years after Didit first kept your face, so until then a new seed still cannot get an ID signature with the same ID, the same as if you had kept your face."
+  "Deleting your face cannot be undone. Didit erases the template of your face and anything else it still holds of your checks, usually that day. Your signatures keep working. The scrambled copies from an ID check stay until five years after Didit first kept your face, so until then a new seed still cannot get an ID signature with the same ID, the same as if you had kept your face."
 
 /** The one line an app has the person tick, before either check, served in `GET /` as `agree`. */
 export const AGREE = 'I am 18 or older and I agree'

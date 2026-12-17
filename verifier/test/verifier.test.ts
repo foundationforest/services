@@ -324,7 +324,7 @@ test('GET /: the name; for each key, face, ID and strong, its verifier key and t
       for (const row of rows.slice(0, -1)) assert.match(row, /^[^.]+\. \S/, 'a label, then more')
       assert.match(rows.at(-1)!, /^[^.]+\.$/, 'the last row one sentence, no label')
     }
-    assert.equal(DELETION, "Deleting your face cannot be undone. Didit erases the template of your face and anything else it still holds of your checks, usually at once. Your signatures keep working. The scrambled copies from an ID check stay until five years after Didit first kept your face, so until then a new seed still cannot get an ID signature with the same ID, the same as if you had kept your face.")
+    assert.equal(DELETION, "Deleting your face cannot be undone. Didit erases the template of your face and anything else it still holds of your checks, usually that day. Your signatures keep working. The scrambled copies from an ID check stay until five years after Didit first kept your face, so until then a new seed still cannot get an ID signature with the same ID, the same as if you had kept your face.")
     for (const text of [CONSENT, FACE_CONSENT, DELETION]) {
       // In the new standard's words: a signature, never a stamp; and it claims nothing of a changed name.
       assert.equal(/stamp/i.test(text), false)
