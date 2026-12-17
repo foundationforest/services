@@ -11,9 +11,13 @@
 //              all emails: one row, till the round after that day
 //   asks       when each email was last sent a confirmation message, by a keyed hash of the email
 //              alone, for a day, so the day between two messages holds after the email is removed
+//   waitlist   each email left on the waitlist for free face checks, and when it was added, till its
+//              one email goes
 //
 // A copy of the file taken at any moment opens: a rollback journal (`journal_mode = DELETE`) with
-// `synchronous = FULL`. What it deletes is overwritten in the file (`secure_delete`).
+// `synchronous = FULL`. What it deletes is overwritten in the file (`secure_delete`). The waitlist's
+// one email is sent by a command run beside the service (send-waitlist.ts), a second process on the
+// same file: each waits up to `BUSY_MS` for the other's transaction to end.
 
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite'
 
@@ -46,7 +50,15 @@ const THIRD = `
   ALTER TABLE addresses ADD COLUMN seen INTEGER;
 `
 
-export const LAYOUTS = [FIRST, SECOND, THIRD]
+/** Layout 4: the waitlist for free face checks, each email alone with when it was added. */
+const FOURTH = `
+  CREATE TABLE waitlist (email TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID;
+`
+
+export const LAYOUTS = [FIRST, SECOND, THIRD, FOURTH]
+
+/** How long one process waits for the other's transaction on the file before it fails. */
+const BUSY_MS = 10_000
 
 export type Row = Record<string, SQLInputValue>
 
@@ -56,6 +68,7 @@ export class Store {
 
   constructor(file: string) {
     this.db = new DatabaseSync(file)
+    this.db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`)
     const pragma = (name: string) => (this.db.prepare(`PRAGMA ${name}`).get() as Record<string, number>)[name]!
     const tables = (this.db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'").get() as { n: number }).n
     const layout = tables === 0 ? 0 : pragma('user_version')

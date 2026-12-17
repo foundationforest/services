@@ -10,6 +10,7 @@
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/main.ts",
+    "send-waitlist": "node --disable-warning=ExperimentalWarning src/send-waitlist.ts",
     "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=tap test/*.test.ts",
     "check": "tsc --noEmit"
   },

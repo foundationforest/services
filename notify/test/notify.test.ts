@@ -1,20 +1,26 @@
 // The service on loopback, with a stand-in Resend and a clock the tests set: asking and confirming,
 // what a secret can do, pings, seen and its quiet time, the morning send, stop links and their one-click POST, the
-// limits on confirmation messages, a lost answer from Resend, the 7 days, the waitlist, and Resend's
-// webhook.
+// limits on confirmation messages, a lost answer from Resend, the 7 days, the waitlist and its one
+// email, and Resend's webhook.
 
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createHmac, randomBytes } from 'node:crypto'
-import { readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { after, before, beforeEach, describe, test } from 'node:test'
+import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { CONFIRM_DAYS, MAX_ADDRESSES, hashOf, localAt } from '../src/notify.ts'
 import { LAYOUTS, Store } from '../src/store.ts'
+import { sendWaitlist } from '../src/waitlist.ts'
 import { DAY, HOUR, NIGHT, World, ZONE } from './world.ts'
 
 let w: World
 let n = 0
+/** The app's origin, as a browser sends it. */
+const APP = 'https://app.forest.foundation'
 /** A fresh email for each test. */
 const fresh = () => `person${++n}@example.com`
 
@@ -135,20 +141,21 @@ describe('notify', () => {
     assert.equal(seen(), null)
   })
 
-  test('a file of layout 2 opens with what it held, and gains when an address was seen', async () => {
+  test('a file of layout 2 opens with what it held, and gains when an address was seen and the waitlist', async () => {
     const x = await World.start()
     const email = fresh()
     const { address } = await x.subscribed(email)
     await x.notify.close()
     await x.resend.close()
-    // The same file as layout 2 left it: the column dropped, its version set back.
+    // The same file as layout 2 left it: the column and the table dropped, its version set back.
     const file = new DatabaseSync(join(x.dir, 'notify', 'notify.sqlite'))
-    file.exec(`ALTER TABLE addresses DROP COLUMN seen; PRAGMA user_version = 2`)
+    file.exec(`ALTER TABLE addresses DROP COLUMN seen; DROP TABLE waitlist; PRAGMA user_version = 2`)
     file.close()
     const y = new Store(join(x.dir, 'notify', 'notify.sqlite'))
     try {
       assert.equal(Number(y.get('PRAGMA user_version')!.user_version), LAYOUTS.length)
       assert.deepEqual({ ...y.get('SELECT email, news, seen FROM addresses WHERE address = ?', address) }, { email, news: 0, seen: null })
+      assert.equal(Number(y.get('SELECT count(*) AS n FROM waitlist')!.n), 0)
     } finally {
       y.close()
       rmSync(x.dir, { recursive: true, force: true })
@@ -552,33 +559,41 @@ describe('notify', () => {
 })
 
 describe('the waitlist', () => {
-  const SEGMENT = 'b6d24b8e-af0b-4c3c-be0c-359bbd97381e'
   let v: World
   before(async () => {
-    v = await World.start({ waitlistSegment: SEGMENT })
+    v = await World.start()
   })
   after(() => v.close())
+  beforeEach(() => {
+    v.clock = NIGHT
+    v.resend.refuse = false
+  })
 
-  /** An add to the waitlist, as an app sends it: its whole answer, but the date. */
+  /** An add to the waitlist, as an app sends it from its origin: its whole answer, but the date. */
   const add = async (x: World, email: string) => {
-    const res = await x.req('POST', '/v1/waitlist', { email })
+    const res = await x.req('POST', '/v1/waitlist', { email }, undefined, { origin: APP })
     const headers: string[] = []
     res.headers.forEach((value, name) => void (name !== 'date' && name !== 'keep-alive' && headers.push(`${name}: ${value}`)))
-    const answer = { status: res.status, body: await res.text(), headers }
-    await x.notify.idle()
-    return answer
+    return { status: res.status, body: await res.text(), headers }
   }
+  const kept = (x: World) => x.notify.store.all('SELECT email, added FROM waitlist ORDER BY added, email').map((r) => ({ ...r }))
+  const sendOnce = (x: World) => sendWaitlist(x.notify.store, { base: x.resend.url, apiKey: 're_test', from: 'Forest <notifications@forest.foundation>', fetch }, 'https://app.example', () => x.clock, 0)
+  /** Empties the waitlist between tests. */
+  afterEach(() => void v.notify.store.run('DELETE FROM waitlist'))
 
-  test("an email goes to Resend's segment alone, with no message, and nothing is kept here", async () => {
+  test('a good email is kept once, with when it was added, and nothing else; no message goes', async () => {
     const email = fresh()
+    const first = await add(v, email)
+    assert.equal(first.status, 202)
+    assert.deepEqual(JSON.parse(first.body), { ok: true })
+    assert.ok(first.headers.includes('access-control-allow-origin: *'), 'readable from the app')
+    v.clock += HOUR
+    assert.equal((await add(v, email.toUpperCase())).status, 202)
     assert.equal((await add(v, email)).status, 202)
-    assert.deepEqual(v.resend.contacts.get(email), { email, segments: [{ id: SEGMENT }] }, 'the address alone, on that one segment')
+    assert.deepEqual(kept(v), [{ email, added: NIGHT }], 'one copy, its first time')
+    assert.deepEqual(v.notify.store.all('PRAGMA table_info(waitlist)').map((c) => c.name), ['email', 'added'])
+    await v.notify.idle()
     assert.equal(v.resend.sent.length, 0, 'no confirm step')
-    const db = v.notify.store
-    for (const { name } of db.all("SELECT name FROM sqlite_master WHERE type = 'table'")) {
-      assert.equal(Number(db.get(`SELECT count(*) AS n FROM ${String(name)}`)!.n), 0, `nothing in ${String(name)}`)
-    }
-    assert.ok(!readFileSync(join(v.dir, 'notify', 'notify.sqlite')).includes(Buffer.from(email)))
   })
 
   test('the same answer for a new and a known email', async () => {
@@ -590,36 +605,87 @@ describe('the waitlist', () => {
     assert.deepEqual(answers[1], answers[2])
   })
 
-  test("a day's cap, a refused add given back, and the next day in UTC again", async () => {
-    const x = await World.start({ waitlistSegment: SEGMENT, maxWaitlistADay: 2 })
+  test('a bad email is refused', async () => {
+    for (const body of [{ email: 'nobody' }, { email: 'a@example.com', more: 1 }, {}, { email: 7 }]) {
+      const res = await v.req('POST', '/v1/waitlist', body)
+      assert.equal(res.status, 400)
+      assert.deepEqual(await res.json(), { error: 'bad_request' })
+    }
+    assert.equal((await v.req('POST', '/v1/waitlist', 'not json')).status, 400)
+    assert.equal((await v.req('GET', '/v1/waitlist')).status, 405)
+    assert.deepEqual(kept(v), [])
+  })
+
+  test("a browser's preflight from the app's origin is let through", async () => {
+    const res = await v.req('OPTIONS', '/v1/waitlist', undefined, undefined, { origin: APP, 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' })
+    assert.equal(res.status, 204)
+    assert.equal(res.headers.get('access-control-allow-origin'), '*')
+    assert.match(res.headers.get('access-control-allow-methods')!, /\bPOST\b/)
+    assert.match(res.headers.get('access-control-allow-headers')!, /\bcontent-type\b/)
+  })
+
+  test("a day's cap, counted in the file, and the next day in UTC again", async () => {
+    const x = await World.start({ maxWaitlistADay: 2 })
     try {
       const [a, b, c] = [fresh(), fresh(), fresh()]
       for (const email of [a, a, b, c]) assert.equal((await add(x, email)).status, 202)
-      assert.deepEqual([...x.resend.contacts.keys()], [a, b], 'the second a refused, as a known contact, and given back; c past the cap')
+      assert.deepEqual(kept(x).map((r) => r.email), [a, b], 'the second a kept once; c past the cap, with the same answer')
+      await x.notify.close()
+      x.open({ maxWaitlistADay: 2 })
+      x.base = await x.notify.listen()
+      await add(x, c)
+      assert.equal(kept(x).length, 2, 'a restart keeps the count')
       x.clock += DAY
       await add(x, c)
-      assert.ok(x.resend.contacts.has(c))
+      assert.deepEqual(kept(x).map((r) => r.email), [a, b, c])
     } finally {
       await x.close()
     }
   })
 
-  test('a bad email is refused; without its setting there is no waitlist', async () => {
-    for (const body of [{ email: 'nobody' }, { email: 'a@example.com', more: 1 }, {}]) {
-      const res = await v.req('POST', '/v1/waitlist', body)
-      assert.equal(res.status, 400)
-      assert.deepEqual(await res.json(), { error: 'bad_request' })
+  test('the one email goes once to each, then each is deleted; one Resend refuses stays for the next run', async () => {
+    const emails = [fresh(), fresh(), fresh()]
+    for (const email of emails) await add(v, email)
+    v.resend.refuse = true
+    assert.deepEqual(await sendOnce(v), { sent: 0, kept: 3 })
+    assert.equal(kept(v).length, 3)
+    v.resend.refuse = false
+    assert.deepEqual(await sendOnce(v), { sent: 3, kept: 0 })
+    for (const email of emails) {
+      const got = v.resend.to(email)
+      assert.equal(got.length, 1)
+      assert.equal(got[0]!.subject, 'Face checks are open again on Forest')
+      assert.match(got[0]!.text, /^Face checks are open again on Forest: https:\/\/app\.example\n/)
     }
-    assert.equal((await v.req('GET', '/v1/waitlist')).status, 405)
-    const off = await World.start()
+    assert.deepEqual(kept(v), [])
+    const file = readFileSync(join(v.dir, 'notify', 'notify.sqlite'))
+    for (const email of emails) assert.ok(!file.includes(Buffer.from(email)), 'deleted, and overwritten in the file')
+    assert.deepEqual(await sendOnce(v), { sent: 0, kept: 0 })
+    assert.equal(v.resend.sent.filter((s) => emails.includes(s.to)).length, 3, 'nothing a second time')
+  })
+
+  test('a lost answer stays; run again that day, it goes once', async () => {
+    const email = fresh()
+    await add(v, email)
+    v.resend.lose = 'after'
+    assert.deepEqual(await sendOnce(v), { sent: 0, kept: 1 })
+    assert.deepEqual(await sendOnce(v), { sent: 1, kept: 0 })
+    assert.equal(v.resend.to(email).length, 1)
+    assert.deepEqual(kept(v), [])
+  })
+
+  test('the command makes no file where there is none', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'forest-notify-none-'))
     try {
-      const res = await off.req('POST', '/v1/waitlist', { email: fresh() })
-      assert.equal(res.status, 404)
-      assert.deepEqual(await res.json(), { error: 'not_found' })
-      await off.notify.idle()
-      assert.equal(off.resend.contacts.size, 0)
+      const run = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', fileURLToPath(new URL('../src/send-waitlist.ts', import.meta.url))], {
+        env: { PATH: process.env.PATH, DATA_DIR: dir, APP_URL: 'https://app.example', RESEND_API_KEY: 're_test' },
+        encoding: 'utf8',
+      })
+      assert.notEqual(run.status, 0)
+      assert.match(run.stderr, /no file at/)
+      assert.ok(!existsSync(join(dir, 'notify')))
     } finally {
-      await off.close()
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 })

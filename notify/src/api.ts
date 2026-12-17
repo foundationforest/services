@@ -148,10 +148,11 @@ async function answer(n: Notify, req: IncomingMessage, res: ServerResponse): Pro
     return signed ? json(res, 200, { ok: true }) : fail(res, 401, 'not_signed')
   }
 
-  // The waitlist for free face checks: the email goes to Resend, nothing is kept here, and the answer
-  // is the same whatever comes of it.
+  // The waitlist for free face checks: the email is kept till its one email, and the answer is the
+  // same whether it was new, known, or past the day's cap. It is always on, with no setting: the app
+  // offers it only while free face checks are out. Its one limit is the day's cap, not a count by
+  // network address, since this service keeps none.
   if (path === '/v1/waitlist') {
-    if (!n.o.waitlistSegment) return fail(res, 404, 'not_found')
     if (method !== 'POST') return fail(res, 405, 'method')
     const o = objectOf(body, ['email'], ['email'])
     const email = o && emailOf(o.email)

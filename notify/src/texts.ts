@@ -1,4 +1,4 @@
-// Every word a person reads from this service: the two emails and the pages behind their links,
+// Every word a person reads from this service: the three emails and the pages behind their links,
 // keyed by language. A language not here falls back to its first part (`pt-BR` to `pt`), then to
 // English. `{app}`, `{link}`, `{stop}` and `{email}` are filled in where they stand; nothing else is.
 
@@ -9,6 +9,9 @@ export type Texts = {
   /** The morning email. */
   newsSubject: string
   newsBody: string
+  /** The waitlist's one email, when free face checks open again. */
+  waitlistSubject: string
+  waitlistBody: string
   /** The page a confirm link opens, its button, and what follows. */
   confirmTitle: string
   confirmAsk: string
@@ -44,6 +47,12 @@ export const TEXTS: Record<string, Texts> = {
       'Open Forest: {app}',
       '',
       'You get at most one of these emails a morning. To stop them: {stop}',
+    ].join('\n'),
+    waitlistSubject: 'Face checks are open again on Forest',
+    waitlistBody: [
+      'Face checks are open again on Forest: {app}',
+      '',
+      'You left this email when free face checks ran out. It is deleted once this message goes.',
     ].join('\n'),
     confirmTitle: 'Confirm your email',
     confirmAsk: 'Forest will email {email} at most once a morning, when there is news for you.',
