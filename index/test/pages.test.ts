@@ -407,7 +407,7 @@ test('a market\'s colour: its own, or one of eight from its name, the same each 
   const own = { tutoring: 'red', 'home-repair': 'orange', 'stays-work': 'gold', 'sports-coaching': 'teal', tours: 'blue', 'software-development': 'indigo', 'goods-selling': 'purple', 'language-exchange': 'pink' }
   for (const [market, colour] of Object.entries(own)) assert.equal(colourOf(market), colour, market)
   assert.deepEqual(COLOURS, ['red', 'orange', 'gold', 'teal', 'blue', 'indigo', 'purple', 'pink'])
-  for (const market of ['pet-sitting', 'home-cleaning', 'volunteering']) {
+  for (const market of ['pet-sitting', 'weaving', 'dog-walking']) {
     let h = 0
     for (const c of market) h = (h * 31 + c.charCodeAt(0)) >>> 0
     assert.equal(colourOf(market), COLOURS[h % 8], market)
