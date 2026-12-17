@@ -128,7 +128,7 @@ export class Index {
     this.afterPage = o.afterPage
     this.afterCount = o.afterCount
     this.turnMs = o.turnMs
-    this.listedPlaces = listedPlaces({ store: this.store, pinned: this.pinned, places: this.places, most: this.choices.placeNames, ...(o.turnMs !== undefined && { turnMs: o.turnMs }) })
+    this.listedPlaces = listedPlaces({ store: this.store, pinned: this.pinned, places: this.places, most: this.choices.placeNames, people: this.choices.cityPeople, ...(o.turnMs !== undefined && { turnMs: o.turnMs }) })
     this.start()
   }
 

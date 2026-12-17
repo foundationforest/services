@@ -327,6 +327,17 @@ longer listed goes, and what is newly listed is named, in turns of about 50 ms w
 answered between. Measured on 1,047 listings with the place file in [Its place names](#its-place-names),
 naming them all took about 1 s; they gave 106 names, which a page holds in 1.7 KB.
 
+After them the field suggests the world's cities, so a person finds their own by typing it, with
+listings there or not: each town of the place file where at least `cityPeople` people live, given
+at `GET /v1/places/cities`. Each is named by its own name where `where` finds that very town by it,
+else by its caption where that does, so the Valencia in Spain is "Valencia, Spain", since
+"Valencia" finds the bigger one in Venezuela; else it is left out. They come from the place file
+alone, which never changes while it is open, so they are named once, after the listings at the
+first count after a start, in the same turns, and given once every one is. A page's field holds the
+places listings are in, then the cities not among them, each in alphabetical order, as a browser
+suggests them in the order given. Measured on the same file: 1,210 towns of 500,000 people or more
+gave 1,209 names, one left out, in about 0.6 s, which a page holds in 19.6 KB.
+
 ### Reviews, reports and connections
 
 Each is an entry in its writer's folder, counted again when its path is, as a listing is. Everything
@@ -597,18 +608,18 @@ give to the same question, so a page shows nothing its JSON does not:
 
 | Page | Drawn from | What it shows |
 |---|---|---|
-| `/listings?<filters>`, and `/` to a request whose `accept` names `text/html` | `GET /v1/listings`, `GET /v1/markets`, `GET /v1/places/listed` | A search bar for words (`q`), with the place (`where`) under it, Anywhere till one is set, whose field suggests, as a person types, the [places listings are in](#places-listings-are-in), in the market chosen or in all. With nothing asked, a tile for each market that lists something, with how many listings, then the newest. With a filter, the markets that list something, offers or requests (the one chosen, chosen again, gives both), and in one market Top rated, unless Newest is asked (`order=newest`), as its JSON link says. Then a page of results, and More while the answer gives a cursor |
+| `/listings?<filters>`, and `/` to a request whose `accept` names `text/html` | `GET /v1/listings`, `GET /v1/markets`, `GET /v1/places/listed`, `GET /v1/places/cities` | On top, the Forest mark, a search bar for words (`q`), the place (`where`), Anywhere till one is set, and Open the app: one row on a laptop, and on a phone the mark and the search bar on one row, the place, by its town's name alone, and Open the app under them. The place's field suggests, as a person types, the [places listings are in](#places-listings-are-in), in the market chosen or in all, then the world's cities. With nothing asked, a tile for each market that lists something, with how many listings, then the newest. With a filter, the market chosen as the page's heading, a menu that opens to Everything and each market that lists something, or Everything across markets; under a market, the line its shape gives for what it is (`summary`); offers or requests (the one chosen, chosen again, gives both), and in one market Top rated, unless Newest is asked (`order=newest`), as its JSON link says. Then a page of results, and More while the answer gives a cursor |
 | `/listings/<folder id>/<listing id>` | `GET /v1/listings/<folder id>/<listing id>`, `GET /v1/profiles/<profile id>/reviews` | The way back to its market, with its market's square; the listing, with its first price on top, then Request for a request, its first place and its date; its person's confidence, rating and trust, reports when any count, and the reviews about them that count; one not listed says why; and Tell Forest, a mail to `support@forest.foundation` naming it by its folder id and id, as the app's does |
 
 - **Words.** An answer reads as the shapes' `wording/read.mts` reads it, a place by its caption and
   a market by its name in words; a listing with no title shows the start of its description. A
-  result shows its market's icon, never a photo, which is the original file at the person's host
-  and heavy on a phone twenty at a time; its title with its first price; and, of what it has,
-  Request for a request, its market where none is chosen, its person's rating and its first place's
-  caption, a dot between two parts only where both sit on one line. A filter left empty is not
-  given. Till this index has published its first numbers, a market lists Newest. A search it refuses
-  says so in one line, alone: a place it does not know as such, any other with the API's `why`
-  beneath it.
+  result shows its market's icon on its market's colour, never a photo, which is the original file
+  at the person's host and heavy on a phone twenty at a time; its title with its first price; and,
+  of what it has, Request for a request, its market where none is chosen, its person's rating and
+  its first place's caption, a dot between two parts only where both sit on one line. A filter left
+  empty is not given. Till this index has published its first numbers, a market lists Newest. A
+  search it refuses says so in one line, alone: a place it does not know as such, any other with the
+  API's `why` beneath it.
 - **A page fills itself.** A page of the JSON can come back short, even empty, with a cursor
   ([Search](#search), step 5), as it does on listings not read from the disk for a while. A search
   page reads on from each cursor, as the JSON's next page would, till it holds `searchPage` or the
@@ -626,7 +637,8 @@ give to the same question, so a page shows nothing its JSON does not:
 - **The look** is the Forest app's, `src/pages.css`, light or dark as the device says, with the
   banner on top of every page while `NOTICE` is set. Each market has one of eight colours, the
   app's, and a market it does not name gets one from its name, by the app's rule: deep, with cream
-  text, for an offer and in a market where no role offers; light, with green text, for a request.
+  text, for its tile and every square of its listings, offers and requests alike, since Request on a
+  result's line says which; light, with green text, for a person's disc.
   Each market's icon is the one its shape names, and a person is drawn as the app draws them: one of seven animals, picked from their folder id, or
   a review's writer from their profile id, by the app's rule. Icons are Phosphor's, from
   `@phosphor-icons/core` (MIT), read at start and drawn inline; a name it lacks is drawn as `tag`. The
@@ -767,6 +779,7 @@ where `giver` names its folder; a connection's `counts` and `why` take in `back`
 | `GET /v1/listings/<folder id>/<listing id>/reviews?after=<cursor>` | `{ folder, id, reviews: [<said>], cursor }`: the reviews that name this listing among each writer's newest about each profile id, so one replaced by a newer review elsewhere no longer shows here; newest first, `feedbackPage` a page, whether the listing is held or not |
 | `GET /v1/places?q=<words>` | `{ places: [{ name, context, caption, country, lat, lon, radiusKm }] }`: up to 8 towns found for these words, best first, as [Place names](#place-names) finds them, for a place picker: the name that matched, its context, its caption, its country in two letters, and its place, `lat` and `lon` in decimal text as the shapes write them; none for fewer than 2 letters, more than 100 characters or no match. `q` given once, and nothing else |
 | `GET /v1/places/listed?market=<market>` | `{ market, places: [<name>] }`: the [places listings are in](#places-listings-are-in), in one market, or in every market with no `market`, `placeNames` names at most, in alphabetical order, as the place picker suggests them; `market` once, and nothing else |
+| `GET /v1/places/cities` | `{ people, cities: [<name>] }`: the cities the place picker suggests after the [places listings are in](#places-listings-are-in), each town where at least `people` (`cityPeople`) live, by the name that finds it, in alphabetical order; none till every one is named after a start; nothing asked |
 | `GET /listings?<filters>` | The search page, `text/html`, from `GET /v1/listings` with the same filters, each left empty not given, and in one market `order=top` unless an order is asked, filled from the next cursors while short: a 400 says so in plain words, with its `why` beneath but for a place it does not know |
 | `GET /listings/<folder id>/<listing id>?after=<cursor>` | A listing's page, `text/html`, from `GET /v1/listings/<folder id>/<listing id>`, with its person's reviews from `GET /v1/profiles/<profile id>/reviews?after=<cursor>`; 404 for one it does not hold |
 | `GET /pages.css` | The pages' stylesheet |
@@ -795,6 +808,7 @@ How much to read, show and keep is in `src/choices.ts`.
 | Time a search takes at most a page | `searchMs` | 100 ms |
 | Side of a grid cell of the place index | `cellDegrees` | 0.5 degrees of latitude and of longitude, about 55 km north to south; one that does not divide 360 stops the start |
 | Names of places a list of the place picker's suggestions gives at most, those with the most listings | `placeNames` | 200 |
+| People at least in each city the place picker suggests after them | `cityPeople` | 500,000: 1,209 names, 19.6 KB a page |
 | Listings not listed a folder's answer shows | `folderListings` | 1,000 |
 | Reviews, reports or connections a page of their routes | `feedbackPage` | 20 |
 | Days a proof counts from a signing | `proofDays` | 30 |
@@ -1007,12 +1021,15 @@ loopback, its pages with text written to become markup, and holds this README's 
   town's name, and one past 30 degrees of arc from every town has none.
 - Its pages are in English, the shapes' words.
 - The place picker's names live in memory: after a start, it suggests fewer till the first count
-  has named every listing listed, about 1 ms each, and each count that changed the file reads every
-  listed listing's entry id again.
-- A list of the place picker's suggestions gives the `placeNames` places with the most listings: a
-  place with fewer is found by typing its name, with no suggestion.
+  has named every listing listed, about 1 ms each, and no city till it has named them all, about
+  0.6 s; and each count that changed the file reads every listed listing's entry id again.
+- A list of the place picker's suggestions gives the `placeNames` places with the most listings,
+  then the cities of `cityPeople` people or more: a place with fewer listings, or a smaller town, is
+  found by typing its name, with no suggestion.
 - A context names states and countries as GeoNames does, countries in English, whatever the language
   of the name typed.
+- A browser suggests a place's name only as it is written: in Chrome "bogota" suggests no Bogotá,
+  though searching it finds it.
 
 ## FAQ
 

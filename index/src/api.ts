@@ -48,6 +48,7 @@ export const ROUTES = [
   'GET /v1/listings/<folder id>/<listing id>/reviews?after=<cursor>',
   'GET /v1/places?q=<words>',
   'GET /v1/places/listed?market=<market>',
+  'GET /v1/places/cities',
   'GET /listings?<filters>',
   'GET /listings/<folder id>/<listing id>?after=<cursor>',
   'GET /pages.css',
@@ -106,7 +107,7 @@ const fail = (status: number, error: string, why?: string): Answer => ({ status,
 
 /** Each route by its first segment after /v1/, with how many segments follow it, and the last segment's words where a route ends in one. */
 const SEGMENTS: Record<string, number[]> = { reports: [0], trust: [0], folders: [1, 2], profiles: [1, 2], seen: [0], links: [0], removed: [0], markets: [0], listings: [0, 2, 3], places: [0, 1] }
-const ENDS: Record<string, string[]> = { folders: ['feedback'], profiles: ['reviews', 'connections'], listings: ['reviews'], places: ['listed'] }
+const ENDS: Record<string, string[]> = { folders: ['feedback'], profiles: ['reviews', 'connections'], listings: ['reviews'], places: ['listed', 'cities'] }
 
 export function serve(index: Index): Server {
   // The pages' icons, read once: the fixed ones and each market's at the pinned shapes.
@@ -125,7 +126,7 @@ function answer(index: Index, req: IncomingMessage, res: ServerResponse): void {
       const [, kind, rest] = /^\/v1\/([a-z]+)((?:\/[^/]*)*)$/.exec(url.pathname) ?? []
       const ids = rest ? rest.slice(1).split('/') : []
       const sized = kind !== undefined && Object.hasOwn(SEGMENTS, kind) && SEGMENTS[kind]!.includes(ids.length)
-      // A route of the longest kind ends in one of its words: /reviews, /connections, /feedback, /listed.
+      // A route of the longest kind ends in one of its words: /reviews, /connections, /feedback, /listed, /cities.
       const end = sized && ids.length === Math.max(...SEGMENTS[kind]!) && ids.length > 0 ? ids.at(-1)! : undefined
       const known = url.pathname === '/' || (sized && (end === undefined || ENDS[kind]!.includes(end)))
       route = url.pathname === '/' ? '/' : known ? `/v1/${kind}${end ? `/${end}` : ''}` : '?'
@@ -147,7 +148,7 @@ function answer(index: Index, req: IncomingMessage, res: ServerResponse): void {
       else if (kind === 'links') out = links(index, q)
       else if (kind === 'removed') out = removed(index, q)
       else if (kind === 'markets') out = ok(markets(index))
-      else if (kind === 'places') out = end ? listedPlaces(index, q) : places(index, q)
+      else if (kind === 'places') out = end === 'cities' ? cities(index, q) : end ? listedPlaces(index, q) : places(index, q)
       else if (end) out = listingReviews(index, ids[0]!, ids[1]!, q)
       else if (ids.length) out = listing(index, ids[0]!, ids[1]!)
       else out = listings(index, q)
@@ -488,6 +489,13 @@ function listedPlaces(index: Index, params: URLSearchParams): Answer {
   return ok({ market: market[0] ?? null, places: index.listedPlaces.names(market[0] ?? null) })
 }
 
+/** The cities the place picker suggests after the places listings are in: every town where at least `cityPeople` live, by the name that finds it. */
+function cities(index: Index, params: URLSearchParams): Answer {
+  const key = params.keys().next().value
+  if (key !== undefined) return fail(400, 'bad_request', `${key}: not a parameter this route takes`)
+  return ok({ people: index.choices.cityPeople, cities: index.listedPlaces.cities() })
+}
+
 /** The files the pages load, served by the index itself: the stylesheet, the font and the two icons. */
 const ASSETS: Record<string, { bytes: Buffer; type: string }> = {
   '/pages.css': { bytes: CSS, type: 'text/css; charset=utf-8' },
@@ -588,9 +596,12 @@ function searchAnswerPage(index: Index, c: PageContext, params: URLSearchParams)
           : body.why === NO_PLACE
             ? { said: `No place found for “${params.get('where') ?? ''}”.`, place: true }
             : { said: 'This search could not be read.', ...(body.why !== undefined && { why: body.why }) }
-  // The place picker's suggestions, as GET /v1/places/listed gives them: the market's, or every market's.
+  // The place picker's suggestions: the places listings are in, the market's or every market's, as
+  // GET /v1/places/listed gives them, then the cities GET /v1/places/cities gives that are not among them.
   const market = params.get('market')
-  const names = index.listedPlaces.names(market !== null && index.pinned.shapes.market(market) ? market : null)
+  const listed = index.listedPlaces.names(market !== null && index.pinned.shapes.market(market) ? market : null)
+  const known = new Set(listed)
+  const names = [...listed, ...index.listedPlaces.cities().filter((name) => !known.has(name))]
   return [out.status, searchPage(c, params, shown, markets(index).markets, order, names)]
 }
 

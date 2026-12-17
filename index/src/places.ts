@@ -255,6 +255,8 @@ export function openPlaces(file: string) {
     // A number is bound as a real: z's are cast back to integers, as the index on z holds them.
     many: db.prepare(`select count(*) as n from (select 1 from places where z between cast(? as integer) and cast(? as integer) limit ${LEAF + 1})`),
     inside: db.prepare('select id, lat, lon from places where z between cast(? as integer) and cast(? as integer)'),
+    // The file numbers its towns biggest first: by id is by how many live there, most first.
+    byId: db.prepare('select * from places order by id'),
     kept: db.prepare('select key, value from about'),
   })
   let s: ReturnType<typeof statements>
@@ -418,6 +420,18 @@ export function openPlaces(file: string) {
     where(question: string): Found | null {
       const first = find(question)[0]
       return first ? { lat: first.lat, lon: first.lon, radiusKm: first.radiusKm, name: first.caption } : null
+    },
+    /**
+     * Every town where at least `people` live, biggest first, each with its own name and its caption:
+     * read in the file's order, which is theirs, up to the first smaller one.
+     */
+    biggest(people: number): Place[] {
+      const out: Place[] = []
+      for (const r of s.byId.iterate()) {
+        if ((r.people as number) < people) break
+        out.push(shown(r))
+      }
+      return out
     },
     /** A circle's name, or null: for a point off the globe or with no town within FAR_KM, or a radius that is no number of kilometres. */
     caption(circle: Circle): string | null {

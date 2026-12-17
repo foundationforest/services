@@ -1,7 +1,8 @@
 // The place picker's suggestions: the names of the places listed listings are in, a list for each
 // market and one for every market, each a name that, searched for as `where`, finds the listing it
 // came from; given at GET /v1/places/listed and held by a search page's <datalist>; gone with their
-// listings; the `placeNames` with the most listings.
+// listings; the `placeNames` with the most listings. Then the cities of `cityPeople` people or more,
+// each by the name that finds that very town, given at GET /v1/places/cities and held after them.
 
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
@@ -28,9 +29,9 @@ const CHIAPAS = { lat: '16.0611', lon: '-93.369', radiusKm: 1 }
 const MONTERREY = { lat: '25.6844', lon: '-100.3172', radiusKm: 5 }
 const SEA = { lat: '-50', lon: '-120', radiusKm: 2 }
 
-async function world(t: { after: (fn: () => unknown) => void }, placeNames?: number) {
+async function world(t: { after: (fn: () => unknown) => void }, choices: { placeNames?: number; cityPeople?: number } = {}) {
   const host = await startHost()
-  const started = await startIndex([host.url], placeNames === undefined ? {} : { choices: { placeNames } })
+  const started = await startIndex([host.url], { choices })
   t.after(async () => {
     await started.index.close()
     await host.close()
@@ -75,12 +76,14 @@ test('the place picker suggests the places listed listings are in, each by a nam
   ]) assert.deepEqual(await get(url, path!), { status: 400, body: { error: 'bad_request', why } })
   assert.equal((await get(url, '/v1/places/other')).status, 404)
 
-  // A search page holds its market's list, or every market's, as the browser's suggestions for the place's field; none, none.
+  // A search page holds its market's list, or every market's, as the browser's suggestions for the
+  // place's field, then the cities not among them; a market whose listings are elsewhere, the cities alone.
+  const cities = (await get(url, '/v1/places/cities')).body.cities as string[]
+  const options = (names: string[]) => names.map((n) => `<option>${n}`).join('')
   const market = await page(url, `/listings?market=${A.market}`)
-  assert.ok(market.includes('autocomplete="off" maxlength="100" list="places"><button class="btn" type="submit">Search</button><datalist id="places"><option>Madrid<option>Monterrey, Chiapas</datalist></div>'))
-  assert.ok((await page(url, '/')).includes('<datalist id="places"><option>Madrid<option>Monterrey<option>Monterrey, Chiapas</datalist>'))
-  const none = await page(url, `/listings?market=${other}`)
-  assert.doesNotMatch(none, /<datalist|list="places"/)
+  assert.ok(market.includes(`autocomplete="off" maxlength="100" list="places"><button class="btn" type="submit">Search</button><datalist id="places">${options(['Madrid', 'Monterrey, Chiapas', ...cities.filter((c) => c !== 'Madrid')])}</datalist></div>`))
+  assert.ok((await page(url, '/')).includes(`<datalist id="places">${options(['Madrid', 'Monterrey', 'Monterrey, Chiapas', ...cities.filter((c) => c !== 'Madrid' && c !== 'Monterrey')])}</datalist>`))
+  assert.ok((await page(url, `/listings?market=${other}`)).includes(`<datalist id="places">${options(cities)}</datalist>`))
 
   // A listing that goes takes its name with it, once a count has run.
   await put(host.url, entry(a.writer, 'listing/chiapas', null, T + 7))
@@ -90,8 +93,29 @@ test('the place picker suggests the places listed listings are in, each by a nam
 })
 
 test('a list gives the placeNames names with the most listings', async (t) => {
-  const { url } = await world(t, 1)
+  const { url } = await world(t, { placeNames: 1 })
   // Madrid has two listings, each Monterrey one.
   assert.deepEqual((await get(url, '/v1/places/listed')).body.places, ['Madrid'])
   assert.deepEqual((await get(url, `/v1/places/listed?market=${B.market}`)).body.places, ['Madrid'])
+})
+
+test('then the cities: every town of cityPeople people or more, each by the name that finds that very town, else by its caption', async (t) => {
+  const { url, index } = await world(t)
+  // The sample's towns of 500,000 people or more, by their own names, in alphabetical order.
+  const big = { people: 500_000, cities: ['Athens', 'Bangkok', 'Dhaka', 'Madrid', 'Mexico City', 'Monterrey', 'Munich', 'Rome', 'Tokyo', 'Vienna'] }
+  assert.deepEqual((await get(url, '/v1/places/cities')).body, big)
+  // Each, searched for, finds that town: the biggest of its name.
+  for (const name of big.cities) assert.deepEqual(index.places.where(name)?.name.split(', ')[0], name, name)
+  assert.deepEqual(await get(url, '/v1/places/cities?q=ma'), { status: 400, body: { error: 'bad_request', why: 'q: not a parameter this route takes' } })
+})
+
+test('a city that shares its name with a bigger one is given by its caption, which finds it', async (t) => {
+  const { url, index } = await world(t, { cityPeople: 100_000 })
+  const { cities } = (await get(url, '/v1/places/cities')).body as { cities: string[] }
+  // Madrid in Colombia, of 135,000 people, by its caption, since "Madrid" finds Spain's; Monterrey in
+  // Chiapas is too small to be suggested; sections of a city count as towns do.
+  assert.ok(cities.includes('Madrid') && cities.includes('Madrid, Cundinamarca'))
+  assert.ok(cities.includes('Chamberí') && !cities.includes('Monterrey, Chiapas'))
+  assert.deepEqual(index.places.where('Madrid, Cundinamarca'), { lat: 4.7325, lon: -74.2642, radiusKm: 3, name: 'Madrid, Cundinamarca' })
+  assert.deepEqual(cities, [...cities].sort(new Intl.Collator('en').compare))
 })
